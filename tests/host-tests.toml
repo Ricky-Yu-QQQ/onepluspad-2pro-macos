@@ -1122,6 +1122,20 @@ python3 ports/opd2515/tests/source.py "$OUT/provider"
 '''
 
 [[test]]
+name = "opd2515-status"
+paths = ["ports/opd2515/", "pins/opd2515.lock.toml", "pins/erhaistatus.lock.toml"]
+needs = ["OPD2515_SOURCE", "OPD2515_STATUS"]
+run = '''
+python3 ports/opd2515/tests/checkout.py provider "$OPD2515_SOURCE" "$OUT"
+python3 ports/opd2515/tests/checkout.py status "$OPD2515_STATUS" "$OUT"
+if [[ "$(uname -s)" = Darwin ]]; then
+    python3 ports/opd2515/status.py "$OUT/provider" "$OUT/status" "$OUT/mini-snapshot"
+else
+    echo "Source revisions checked. Snapshot compilation requires the macOS SDK."
+fi
+'''
+
+[[test]]
 name = "board-dir"
 paths = ["tests/build/test_board_dir.py", "tools/board.py", "tools/build", "tools/build-support/", "tools/boot-hook.py", "tools/installer/layout.py", "drivers/soc/usb/host/board-header.py", "boards/erhai/"]
 run = "python3 tests/build/test_board_dir.py"

@@ -1014,6 +1014,7 @@ HEREDOC = re.compile(r'<<-?\s*([\'"]?)(\w+)\1')
 # release does.
 INPUTS = {
     'OPD2515_SOURCE': {'pin': ('pins/opd2515.lock.toml', 'provider'), 'about': 'the OPD2515 board source git store'},
+    'OPD2515_STATUS': {'pin': ('pins/opd2515.lock.toml', 'status'), 'about': 'the ErhaiStatus source git store'},
     'APFSPROGS': {'pin': ('pins/image-tools.lock.toml', 'apfsprogs'), 'about': 'a git store of the apfsprogs commit'},
     'TURNIPMETAL': {'pin': ('pins/turnipmetal.lock.toml', 'source'), 'about': "a git store of the TurnipMetal commit"},
     'KERNEL_COLLECTION': {'about': 'the kernel collection tools/build links from the tested commit, with its .natives.json beside it'},

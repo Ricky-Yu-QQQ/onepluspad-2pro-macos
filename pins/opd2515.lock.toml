@@ -7,3 +7,7 @@ commit = "c13ecf5416836881c29d683a1c25670e3d1e8982"
 [unixnu]
 url = "https://github.com/GuangYiDing/UniXNU.git"
 commit = "0fa722002fcb040bffda0ca516e6ceb0a513e1fe"
+
+[status]
+url = "https://github.com/yzddmr6/ErhaiStatus.git"
+commit = "79b82ac4b22aec2ba0040de53908d1d63ff064f6"
