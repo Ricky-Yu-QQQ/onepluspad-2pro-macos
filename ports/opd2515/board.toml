@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+# These are additional tables for the provider board, consumed by tools/board.py.
+# Opd2515DisplayProto.h, BOE XN254. Physical panel size is independent of HID calibration.
+[display.panel]
+active = [1680, 2520]
+size_mm = [124, 186]
+mode = "command"
+
+# Only geometry is exported to common/touch. No Erhai pin assignments or reservations.
+[tlmm]
+reserved_ranges = []

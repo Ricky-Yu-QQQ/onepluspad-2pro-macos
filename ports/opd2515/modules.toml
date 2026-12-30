@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+# Paths are relative to the staged board/opd2515. UniXNU supplies ArmDT and
+# the Mini's native drivers in static archives, outside the kernel collection.
+drivers = "package"
+firmware = "../../inputs"
+pins = "."
+modules = []
+group = {}
+
+# The names below index link checks only. None is a kernel collection input.
+# Each row maps an Erhai module to one Mini object and its exported symbol.
+# This checks the presence of the code, not protocol or feature equivalence.
+# ErhaiKeyboard is the physical keyboard cover and has no Mini counterpart.
+[native]
+ARMPlatformStandIn = ["ArmDTPlatform.o", "_armdt_platform_clock_register"]
+Sm8750Gpu = ["Opd2515GpuProbe.o", "_opd2515_gpu_set_dcvs"]
+Sm8750Thermal = ["Opd2515ThermalPower.o", "_opd2515_coord_session"]
+NativeUfs = ["Opd2515UfsBlockStorage.late.o", "_opd2515_ufs_storage_probe"]
+NativeRamBlock = ["NativeRamBlock.late.o", "__ZN14NativeRamBlock5startEP9IOService"]
+NativeGopDisplay = ["NativeGOPPresenter.late.o", "_native_gop_presenter_create"]
+SoftwareAES = ["SoftwareAesProbe.o", "_opd2515_software_aes_probe"]
+ErhaiBootMailbox = ["Opd2515BootGuard.o", "_opd2515_boot_guard_init"]
+Sm8750Video = ["Opd2515VideoProbe.o", "_opd2515_video_init"]
+Sm8750Dpu = ["Opd2515DpuProbe.o", "_opd2515_dpu_flip"]
+ErhaiButtons = ["Opd2515Buttons.o", "_opd2515_buttons_init"]
+ErhaiTouch = ["Opd2515TouchHid.late.o", "_opd2515_hid_consumer_set"]
+Sm8750Policy = ["Opd2515Sleep.o", "_opd2515_sleep_depth"]
+Sm8750Dwc3 = ["Opd2515Usb.o", "_opd2515_usb_console_sleep"]
+Sm8750Wifi = ["Opd2515Wifi.o", "_opd2515_wifi_autostart"]
+Sm8750WifiEthernet = ["Opd2515WifiNet.o", "_opd2515_wifi_net_attach"]
+Sm8750AirLink = ["Opd2515WifiAwdl.o", "_opd2515_wifi_awdl_start"]
+Sm8750Bluetooth = ["Opd2515Bluetooth.o", "_opd2515_bt_init"]
+ErhaiAdsp = ["Opd2515Rproc.o", "_opd2515_adsp_get_audio_dma"]
+ErhaiAudio = ["Opd2515AudioDevice.late.o", "_opd2515_audio_init"]
+ErhaiAudioOutput = ["Opd2515AudioDevice.late.o", "_opd2515_audio_set_sink"]
+ErhaiPower = ["Opd2515Battery.late.o", "_opd2515_battery_init"]
+Sm8750UsbHost = ["Opd2515Usb.o", "_opd2515_usb_init"]
+Sm8750Dp = ["Opd2515Dp.o", "_opd2515_dp_init"]
+ErhaiPump = ["Opd2515FastChg.o", "_opd2515_fastchg_init"]
+ErhaiPenCharger = ["Opd2515PenChg.o", "_opd2515_penchg_init"]
+ErhaiBacklight = ["Opd2515Backlight.late.o", "_opd2515_backlight_attach"]
+Sm8750Sensors = ["Opd2515Sensors.o", "_opd2515_sensors_init"]
+Sm8750UsbHostStackA2 = ["Opd2515XhciHost.late.o", "_opd2515_xhci_enter"]
+Sm8750XhciHost = ["Opd2515XhciHost.late.o", "_opd2515_xhci_devon"]
+Sm8750Torch = ["Opd2515Flash.o", "_opd2515_flash_set_torch_ma"]
+Sm8750Camera = ["Opd2515CameraService.late.o", "_opd2515_camera_publish_service"]
+
+# Additional Mini endpoints, including both ends of input and sleep handling.
+[additional]
+"Opd2515Dp.o" = "_opd2515_dp_console"
+"Opd2515TouchProbe.o" = "_opd2515_touch_get_hwmon"
+"Opd2515SensorHid.late.o" = "_opd2515_sensor_hid_init"
+"Opd2515Lpm.o" = "_opd2515_lpm_init"
+"Opd2515Battery.late.o" = "_opd2515_battery_by_hand"
+"Opd2515UfsPark.o" = "_opd2515_ufs_link"
+"Opd2515UfsBlockStorage.late.o" = "_opd2515_esp_notify_rw_changed"
+"Opd2515BtService.o" = "_opd2515_bt_default_mac"
+"Opd2515AudioDevice.late.o" = "_opd2515_audio_dp_is_running"
+"Opd2515VideoProbe.o" = "_opd2515_video_get_hwmon"

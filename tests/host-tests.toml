@@ -1113,6 +1113,15 @@ paths = ["tests/build/test_kc_hooks.py", "tools/build-support/kc/kc-hooks.py", "
 run = "python3 tests/build/test_kc_hooks.py"
 
 [[test]]
+name = "opd2515-board"
+paths = ["ports/opd2515/", "pins/opd2515.lock.toml", "boards/erhai/modules.toml", "tools/build", "tools/board.py", "drivers/common/touch/", "drivers/soc/thermal/Governor.h", "drivers/soc/thermal/Scmi.h", "drivers/soc/gpu/Sm8750Gpu/adreno830/A830Governor.h", "drivers/soc/gpu/Sm8750Gpu/adreno830/platform/sm8750/Sm8750BandwidthVotes.h"]
+needs = ["OPD2515_SOURCE"]
+run = '''
+python3 ports/opd2515/tests/checkout.py provider "$OPD2515_SOURCE" "$OUT"
+python3 ports/opd2515/tests/source.py "$OUT/provider"
+'''
+
+[[test]]
 name = "board-dir"
 paths = ["tests/build/test_board_dir.py", "tools/board.py", "tools/build", "tools/build-support/", "tools/boot-hook.py", "tools/installer/layout.py", "drivers/soc/usb/host/board-header.py", "boards/erhai/"]
 run = "python3 tests/build/test_board_dir.py"

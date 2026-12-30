@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+# Source checkouts only. No firmware, device data or app binaries.
+[provider]
+url = "https://github.com/Ricky-Yu-QQQ/OPPO-Pad-Mini-macOS-Release.git"
+commit = "c13ecf5416836881c29d683a1c25670e3d1e8982"
+
+[unixnu]
+url = "https://github.com/GuangYiDing/UniXNU.git"
+commit = "0fa722002fcb040bffda0ca516e6ceb0a513e1fe"
