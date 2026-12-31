@@ -77,10 +77,18 @@ struct ChannelDesc {
   constexpr uint32_t fullScale() const { return gen == Gen::gen4 ? kFullScaleGen4 : kFullScaleGen3; }
 };
 
+#if defined(XNU_SOC_SM8845)
+// alor-pmic-overlay.dtsi does not identify sys-therm-3 as a skin sensor.
+constexpr ChannelDesc xo={"xo","pmk8550_sys_therm_0",0x44,Gen::gen3,1360,200};
+constexpr ChannelDesc secondary={"sys-therm-3","pm8550_sys_therm_3",0x144,Gen::gen3,1360,200};
+constexpr const char *secondaryKey = "sys-therm-3-mC";
+#else
 constexpr ChannelDesc xo={"xo","xo-therm",0x44,Gen::gen3,1360,200};
 // sm8750-erhai.dts pmk8550_vadc channel@144: PM8550 (SID 1) skin NTC, set up as xo-therm. Telemetry only: the stock
 // zone on it (sys-therm-2, 60 C) skips GPU snapshots and cools nothing.
-constexpr ChannelDesc skin={"skin","skin-therm",0x144,Gen::gen3,1360,200};
+constexpr ChannelDesc secondary={"skin","skin-therm",0x144,Gen::gen3,1360,200};
+constexpr const char *secondaryKey = "skin-mC";
+#endif
 constexpr uint16_t kDecimations[3] = {85, 340, 1360};
 constexpr uint32_t kSettleUs[16] = {15, 100, 200, 300, 400, 500, 600, 700, 1000, 2000, 4000, 8000, 16000, 32000, 64000, 128000};
 

@@ -190,9 +190,9 @@ inline void commandBytes(const ChannelDesc &c, const uint8_t found[kConfigBytes]
   out[2] = kTimeImmediate;
   out[3] = uint8_t((found[3] & ~(kDigCalMask | kDigDecMask)) | kCalRatiometric << kDigCalShift |
                    uint8_t(decimationIndex(c.decimation)) << kDigDecShift);
-  out[4] = kFastAvgEnable | 0;  // one sample
+  out[4] = uint8_t((found[4] & ~0x07u) | kFastAvgEnable);  // one sample
   out[5] = c.channel();
-  out[6] = uint8_t(settleIndex(c.settleUs)) & kSettleMask;
+  out[6] = uint8_t((found[6] & ~kSettleMask) | (uint8_t(settleIndex(c.settleUs)) & kSettleMask));
 }
 
 // What the SDAM holds before the first conversion (reads only).

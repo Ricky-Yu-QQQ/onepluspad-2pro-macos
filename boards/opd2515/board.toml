@@ -23,3 +23,11 @@ product-name = "OPPO Pad Mini"
 product-soc-name = "SM8845"
 fdr-product-type = "Mac17,11"
 sub-product-type = "Mac17,11"
+
+[thermal]
+# Ivy oplus-chg-ivy-common.dtsi, PMK8550 ADC5 Gen3. Verify PM8550 GPIO2 is in its
+# normal high-impedance state with bias and output disabled before relying on battery readings.
+connectors = [
+    { name = "usb-connector", label = "usb_con_therm_adc", reg = 0x747, gen = 3, settle_us = 200, decimation = 1360 },
+    { name = "battery-connector", label = "batt_con_therm_adc", reg = 0x149, gen = 3, settle_us = 200, decimation = 1360 },
+]

@@ -597,9 +597,9 @@ void Sm8750Thermal::poll() {
             }
         }
         if (adcReady) {
-            err = adc.convert(adc::skin, reading);
-            if (err == adc::Err::none) setProperty("skin-mC", uint64_t(uint32_t(reading.milliC)), 32);
-            else removeProperty("skin-mC");
+            err = adc.convert(adc::secondary, reading);
+            if (err == adc::Err::none) setProperty(adc::secondaryKey, uint64_t(uint32_t(reading.milliC)), 32);
+            else removeProperty(adc::secondaryKey);
             if (adc.stopped != adc::Err::none) adcReady = false;
         }
         readConnectors();
