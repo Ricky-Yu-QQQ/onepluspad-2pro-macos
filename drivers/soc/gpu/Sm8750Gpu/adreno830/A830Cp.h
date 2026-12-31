@@ -114,7 +114,7 @@ class A830Cp final {
     IOReturn write64(uint16_t step,uint32_t reg,uint64_t value);
     IOReturn aperture(uint16_t step,uint32_t pipe,uint32_t slice=0);
     IOReturn pipeWrite(uint16_t step,uint32_t pipe,uint32_t reg,uint32_t value);
-    IOReturn pipeRead(uint16_t step,uint32_t pipe,uint32_t reg,uint32_t *value);
+    IOReturn pipeRead(uint16_t step,uint32_t pipe,uint32_t reg,uint32_t *value,uint32_t slice);
     IOReturn barrier(uint16_t step);
     void lock();
     void unlock();

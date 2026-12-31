@@ -255,6 +255,14 @@
 #define A8XX_CP_IB2_BASE_HI             0x00905u
 #define A8XX_CP_IB2_REM_SIZE            0x00906u
 
+/* KGSL gen8_get_cp_*fault_status reads the first active slice. The SQE
+ * selector write, CP_PIPE_STATUS and IB registers keep the default bank. */
+static inline uint32_t a830FaultReadSlice(uint32_t reg,uint32_t first)
+{
+    return reg==A8XX_CP_HW_FAULT_STATUS_PIPE || reg==A8XX_CP_INTERRUPT_STATUS_PIPE ||
+           reg==A8XX_CP_PROTECT_STATUS_PIPE || reg==A8XX_CP_SQE_STAT_DATA_PIPE ? first : 0;
+}
+
 #define A8XX_CP_CONTEXT_SWITCH_CNTL_STOP (1u << 0)
 #define A8XX_CP_CONTEXT_SWITCH_CNTL_BUSY (1u << 4)      /* gen80000_sqe.fw：开始保存时写 0x10，恢复时写 0x11，全部恢复完写 0 */
 #define A8XX_CP_CONTEXT_SWITCH_CNTL_LEVEL(level) (((uint32_t)(level) & 3u) << 6)

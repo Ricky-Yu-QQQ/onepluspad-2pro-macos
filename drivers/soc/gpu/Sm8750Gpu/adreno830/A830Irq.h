@@ -178,6 +178,7 @@ struct A830IrqConfig {
     const A830IrqPlatform *platform;   /* null: a830IrqArmCpu() */
     A830Fence *fence;    /* signalled on CP_CACHE_FLUSH_TS (bit20); its retire state decides retire_call */
     A830IrqHooks hooks;
+    uint32_t first_slice=0;   /* first active slice, CP fault reads only */
 };
 
 /* Counters of the interrupt path (relaxed; status block counters are updated as well). */
@@ -230,6 +231,7 @@ class A830Irq final {
     bool keepAlive(bool on);      /* IFPC: KEEPALIVE and the AHB fence poll; false when the fence stayed closed */
     bool gxAcquire();             /* thread context: GX may be read (on, and kept alive under IFPC); gxRelease() follows only if true */
     void gxRelease();
+    void selectPipe(unsigned pipe,uint32_t slice=0);
     uint32_t readPipe(unsigned pipe,uint32_t dword);    /* under lockMmio */
     void writePipe(unsigned pipe,uint32_t dword,uint32_t value);
     void report(A830FaultKind kind,uint16_t reason,uint32_t int_status,uint64_t detail,A830FaultReport *out);

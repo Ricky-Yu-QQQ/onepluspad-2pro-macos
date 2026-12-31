@@ -87,10 +87,10 @@ IOReturn A830Cp::pipeWrite(uint16_t step,uint32_t pipe,uint32_t reg,uint32_t val
     const IOReturn status=aperture(step,pipe);
     return status?status:write(step,reg,value);
 }
-IOReturn A830Cp::pipeRead(uint16_t step,uint32_t pipe,uint32_t reg,uint32_t *value)
+IOReturn A830Cp::pipeRead(uint16_t step,uint32_t pipe,uint32_t reg,uint32_t *value,uint32_t slice)
 {
     *value=0;
-    const IOReturn status=aperture(step,pipe,step==A830CpStepPwrup?io_.first_slice:0);
+    const IOReturn status=aperture(step,pipe,pipe?slice:0);
     return status?status:read(step,reg,value);
 }
 /* The device MMIO lock; entering it forgets the cached aperture, so the first pipe access of every locked operation writes
@@ -269,7 +269,7 @@ IOReturn A830Cp::readPipe(uint8_t pipe,uint32_t reg,uint32_t *value)
     if(!attached_)return kIOReturnNotReady;
     if(pipe>A8XX_PIPE_DDE_BV)return kIOReturnBadArgument;
     lock();
-    IOReturn status=pipeRead(A830CpStepNonctxt,pipe,reg,value);
+    IOReturn status=pipeRead(A830CpStepNonctxt,pipe,reg,value,a830FaultReadSlice(reg,io_.first_slice));
     const IOReturn back=aperture(A830CpStepNonctxt,A8XX_PIPE_NONE);
     unlock();
     return status?status:back;
@@ -429,13 +429,19 @@ void A830Cp::dumpLocked()
     const uint32_t pipes[2]={A8XX_PIPE_BR,A8XX_PIPE_BV};
     for(unsigned p=0;p<2;++p) {
         A830CpStallPipe &pipe=d.pipe[p];
-        if(aperture(A830CpStepMeInit,pipes[p])) {ok=false;break;}
-        get(A8XX_CP_HW_FAULT_STATUS_PIPE,&pipe.hw_fault);get(A8XX_CP_INTERRUPT_STATUS_PIPE,&pipe.interrupt);
-        get(A8XX_CP_PIPE_STATUS_PIPE,&pipe.pipe_status);get(A8XX_CP_SQE_STATUS_PIPE,&pipe.sqe_status);
-        get(A8XX_CP_PROTECT_STATUS_PIPE,&pipe.protect_status);
+        auto sample=[&](uint32_t reg,uint32_t *value) {
+            if(aperture(A830CpStepMeInit,pipes[p],a830FaultReadSlice(reg,io_.first_slice)))return false;
+            get(reg,value);
+            return true;
+        };
+        if(!sample(A8XX_CP_HW_FAULT_STATUS_PIPE,&pipe.hw_fault) ||
+           !sample(A8XX_CP_INTERRUPT_STATUS_PIPE,&pipe.interrupt) ||
+           !sample(A8XX_CP_PIPE_STATUS_PIPE,&pipe.pipe_status) ||
+           !sample(A8XX_CP_SQE_STATUS_PIPE,&pipe.sqe_status) ||
+           !sample(A8XX_CP_PROTECT_STATUS_PIPE,&pipe.protect_status)) {ok=false;break;}
         for(uint32_t i=0;i<SqeStatCount;++i) {
-            if(io_.write32(io_.cookie,A8XX_CP_SQE_STAT_ADDR_PIPE,i)) {ok=false;break;}
-            get(A8XX_CP_SQE_STAT_DATA_PIPE,&pipe.sqe_stat[i]);
+            if(aperture(A830CpStepMeInit,pipes[p]) || io_.write32(io_.cookie,A8XX_CP_SQE_STAT_ADDR_PIPE,i) ||
+               !sample(A8XX_CP_SQE_STAT_DATA_PIPE,&pipe.sqe_stat[i])) {ok=false;break;}
         }
     }
     if(aperture(A830CpStepMeInit,A8XX_PIPE_NONE))ok=false;
@@ -501,7 +507,7 @@ IOReturn A830Cp::patchPwrup(void *page)
             if(triplets>=a830tables::triplets) {s=kIOReturnIOError;break;}
             dynamic[triplets*3]=A8XX_CP_APERTURE_CNTL_HOST_PIPE(pipe);
             dynamic[triplets*3+1]=entry.offset;
-            s=pipeRead(A830CpStepPwrup,pipe,entry.offset,&dynamic[triplets*3+2]);
+            s=pipeRead(A830CpStepPwrup,pipe,entry.offset,&dynamic[triplets*3+2],io_.first_slice);
             if(s)break;
             ++triplets;
         }

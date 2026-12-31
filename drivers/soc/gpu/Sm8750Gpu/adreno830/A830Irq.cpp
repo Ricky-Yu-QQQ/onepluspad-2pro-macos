@@ -160,15 +160,28 @@ void A830Irq::unlockMmio()
 
 /* Pipe-banked registers: CP_APERTURE_CNTL_HOST selects the pipe and goes back to 0 after use (ARCHITECTURE 4.8). The caller
  * holds lockMmio() and writes the aperture back to 0 when it is done. */
+void A830Irq::selectPipe(unsigned pipe,uint32_t slice)
+{
+    gpuWrite(A8XX_CP_APERTURE_CNTL_HOST,A8XX_CP_APERTURE_CNTL_HOST_PIPE(pipe)|A8XX_CP_APERTURE_CNTL_HOST_SLICE(slice));
+#if defined(XNU_SOC_SM8845)
+    /* Complete the selector write before using or releasing this bank. */
+#if defined(__aarch64__) || defined(__arm64__)
+    __asm__ volatile("dsb sy" ::: "memory");
+#else
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+#endif
+#endif
+}
+
 uint32_t A830Irq::readPipe(unsigned pipe,uint32_t dword)
 {
-    gpuWrite(A8XX_CP_APERTURE_CNTL_HOST,A8XX_CP_APERTURE_CNTL_HOST_PIPE(pipe));
+    selectPipe(pipe,a830FaultReadSlice(dword,config_.first_slice));
     return gpuRead(dword);
 }
 
 void A830Irq::writePipe(unsigned pipe,uint32_t dword,uint32_t value)
 {
-    gpuWrite(A8XX_CP_APERTURE_CNTL_HOST,A8XX_CP_APERTURE_CNTL_HOST_PIPE(pipe));
+    selectPipe(pipe);
     gpuWrite(dword,value);
 }
 
@@ -466,7 +479,7 @@ void A830Irq::snapshot(A830FaultReport *out)
         r.ib1_rem=readPipe(A8XX_PIPE_BR,A8XX_CP_IB1_REM_SIZE);
         r.ib2_base=readPipe(A8XX_PIPE_BR,A8XX_CP_IB2_BASE)|uint64_t(readPipe(A8XX_PIPE_BR,A8XX_CP_IB2_BASE_HI))<<32;
         r.ib2_rem=readPipe(A8XX_PIPE_BR,A8XX_CP_IB2_REM_SIZE);
-        gpuWrite(A8XX_CP_APERTURE_CNTL_HOST,A8XX_CP_APERTURE_CNTL_HOST_PIPE(A8XX_PIPE_NONE));
+        selectPipe(A8XX_PIPE_NONE);
         unlockMmio();
         gxRelease();
     }

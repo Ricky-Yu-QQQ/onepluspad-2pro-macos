@@ -1350,6 +1350,9 @@ IOReturn stageFence(Adreno830Device *d,Adreno830Failure *f)
     const Adreno830Board *b=d->board;
     adreno830_status_step(A830S8StepStart);
     A830IrqConfig irq={};
+#if defined(XNU_SOC_SM8845)
+    irq.first_slice=d->topology.firstSlice;
+#endif
     irq.gpu=a830MmioDirect(d->win[A830WinGpu].base);
     irq.gmu=a830MmioDirect(d->win[A830WinGmu].base);
     irq.cx_misc=a830MmioDirect(d->win[A830WinCxMisc].base);

@@ -69,6 +69,9 @@ Rig *fresh(bool with_hooks=true,const A830IrqPlatform *platform=nullptr,bool wit
     EXPECT(rig->fence.start(fc)==kIOReturnSuccess);
     A830IrqConfig config{};
     config.gpu=rig->gpu.mmio();
+#if defined(XNU_SOC_SM8845)
+    config.first_slice=1;
+#endif
     if(with_gmu)config.gmu=rig->gmu.mmio();
     if(with_cx)config.cx_misc=rig->cx.mmio();
     config.platform=platform;
@@ -212,6 +215,24 @@ void cpHwErrorIsGlobal()
     EXPECT(sink.report.fence==3 && sink.report.smmu_fsr==2 && sink.report.gx_read);
     /* the bottom half took the MMIO lock for the aperture and wrote the aperture back to 0 */
     EXPECT(sink.locks>=1 && sink.locks==sink.unlocks && rig->gpu.apertureNow()==0);
+    uint32_t aperture=0;
+    unsigned faults=0,opcodeWrites=0,ibs=0;
+    for(const auto &a:bottom) {
+        if(a.dword==A8XX_CP_APERTURE_CNTL_HOST && a.write) {aperture=a.value;continue;}
+        if(!aperture)continue;
+        const bool fault=!a.write && (a.dword==0x8b3 || a.dword==0x8b7 || a.dword==0x84f || a.dword==0x8f1);
+        const bool opcode=a.write && a.dword==0x8f0;
+        const bool ib=!a.write && a.dword>=0x900 && a.dword<=0x906;
+        EXPECT(fault || opcode || ib);
+        faults+=fault;opcodeWrites+=opcode;ibs+=ib;
+        EXPECT((aperture&0xf000u)==0x1000u || (aperture&0xf000u)==0x2000u);
+#if defined(XNU_SOC_SM8845)
+        EXPECT((aperture&~0xf000u)==(fault?0x10000u:0));
+#else
+        EXPECT(!(aperture&~0xf000u));
+#endif
+    }
+    EXPECT(faults==7 && opcodeWrites==1 && ibs==6 && aperture==0);
     EXPECT(touched(bottom,A8XX_CP_APERTURE_CNTL_HOST,true) && rig->gpu.maskNow()==0);
     EXPECT(a830_fault_last.kind==A830IrqFaultCpHwError && adreno830_status.faults==1);
 }

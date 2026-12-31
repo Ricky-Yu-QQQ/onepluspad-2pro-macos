@@ -40,7 +40,7 @@ struct Model {
     std::vector<std::pair<uint32_t,uint32_t>> reads;        /* register, pipe */
     std::vector<Event> log;
     uint32_t aperture=0,rptr=0,wptr=0,sqeStatAddr[8]={};
-    bool capture=false;
+    bool capture=false,diagnose=false;
     unsigned slice=0;
     unsigned switchFault=0,p2sWait=0;
     bool switchIssued=false;
@@ -87,6 +87,7 @@ int write32(void *cookie,uint32_t reg,uint32_t value)
         m.aperture=value;
     }
     const uint32_t pipe=pipeOf(m.aperture);
+    if(m.diagnose && reg!=A8XX_CP_APERTURE_CNTL_HOST)CHECK(!(m.aperture>>16));
     m.writes.push_back({reg,value,pipe,m.depth==1,m.secure});
     if(m.pipeRegs.count(reg)) {
         CHECK(pipe!=0);   /* a pipe register is never written with the aperture at PIPE_NONE */
@@ -115,6 +116,12 @@ int read32(void *cookie,uint32_t reg,uint32_t *value)
     m.reads.push_back({reg,pipe});
     m.log.push_back({'r',reg,m.depth==1});
     if(m.capture)CHECK((m.aperture>>16)==(pipe?m.slice:0));
+    if(m.diagnose) {
+        const bool fault=reg==0x8b3 || reg==0x8b7 || reg==0x84f || reg==0x8f1;
+        if((m.aperture>>16)!=(fault && pipe?m.slice:0))
+            std::fprintf(stderr,"slice mismatch at register %#x aperture %#x (slice %u), read %zu\n",reg,m.aperture,m.slice,m.reads.size());
+        CHECK((m.aperture>>16)==(fault && pipe?m.slice:0));
+    }
     if(m.failRead && m.reads.size()==m.failRead)return 1;
     if(m.capture) {*value=0xa5000000u|(pipe<<20)|reg;return 0;}
     if(auto f=m.forced.find(reg);f!=m.forced.end()) {*value=f->second;return 0;}
@@ -154,6 +161,15 @@ struct Smmu {unsigned routes=0,sticky=0;IOReturn result=kIOReturnSuccess;uint32_
 IOReturn lpacRoute(void *cookie,uint32_t *readback) {CHECK(cookie==&smmu);++smmu.routes;*readback=smmu.s2cr;return smmu.result;}
 void recordSticky(void *cookie) {CHECK(cookie==&smmu);++smmu.sticky;}
 A830CpSmmu smmuCheck{&smmu,lpacRoute,recordSticky};
+A830CpIo diagnosticIo()
+{
+    A830CpIo io=cpio;
+    m.diagnose=true;
+#if defined(XNU_SOC_SM8845)
+    m.slice=io.first_slice=1;
+#endif
+    return io;
+}
 void reset()
 {
     m=Model{};smmu=Smmu{};
@@ -434,7 +450,8 @@ int main()
      * (SQE PC BR 0xE3 / BV 0x4A: the missing-LPAC-route signature) with the aperture back at 0. A hang bit is reason 18. */
     {
         reset();NativeAdrenoRing r;A830Cp cp;
-        CHECK(attachRing(r)==kIOReturnSuccess && cp.attach(&cpio,&r,&smmuCheck)==kIOReturnSuccess);
+        auto io=diagnosticIo();
+        CHECK(attachRing(r)==kIOReturnSuccess && cp.attach(&io,&r,&smmuCheck)==kIOReturnSuccess);
         m.consume=false;
         uint32_t fence=0;
         CHECK(cp.startCp(0x301000,&fence)==kIOReturnTimeout && fence==10);
@@ -525,10 +542,13 @@ int main()
     /* Pipe registers through their apertures under the lock, aperture back at 0. */
     {
         reset();NativeAdrenoRing r;A830Cp cp;
-        CHECK(attachRing(r)==kIOReturnSuccess && cp.attach(&cpio,&r,nullptr)==kIOReturnSuccess);
+        auto io=diagnosticIo();
+        CHECK(attachRing(r)==kIOReturnSuccess && cp.attach(&io,&r,nullptr)==kIOReturnSuccess);
         m.piped[{2u,0x84fu}]=0x8e09;
         uint32_t value=0;
         CHECK(cp.readPipe(2,0x84f,&value)==kIOReturnSuccess && value==0x8e09 && m.aperture==0);
+        for(auto offset:{0x8b3u,0x8b7u,0x8b9u,0x84fu,0x900u,0x901u,0x902u,0x904u,0x905u,0x906u})
+            CHECK(cp.readPipe(1,offset,&value)==kIOReturnSuccess && m.aperture==0);
         cp.writePipe(1,0x8e09,expectedGmem);
         CHECK(m.piped.count({1u,0x8e09u})==0 && m.aperture==0 && m.locks==m.unlocks);
         ++cases;
