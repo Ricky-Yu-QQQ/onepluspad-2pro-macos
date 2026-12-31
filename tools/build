@@ -1246,7 +1246,8 @@ def graphics_compile(output, inputs, script, image):
 
 def graphics_version(*, image=''):
     """What the Metal driver's bundle, its firmware loader and its probe are built from."""
-    return product_key([PIN['mac_sdk'], PIN['container']['image'], image, turnipmetal()['version']()],
+    return product_key([PIN['mac_sdk'], PIN['container']['image'], image, turnipmetal()['version'](),
+                        list(board_files()['gpu_firmware']())],
                        REPO / 'tools/build-support/graphics.py', REPO / 'userland/firmware-loader', REPO / 'userland/metal-probe')
 
 

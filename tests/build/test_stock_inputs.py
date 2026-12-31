@@ -74,6 +74,28 @@ class StockFirmware(unittest.TestCase):
                 pins = runpy.run_path(str(TOOLS / 'board.py'))['gpu_firmware']()
                 self.assertEqual(list(pins), [prefix + slot for slot in SLOTS])
 
+    def test_loader_and_graphics_key_follow_board_names(self):
+        def build():
+            with patch.dict(os.environ, MACOS_SDK='/macos-sdk'):
+                main = runpy.run_path(str(TOOLS / 'build-support/graphics.py'))['main']
+                commands = []
+                with patch.dict(main.__globals__, run=lambda *args: commands.append(args)):
+                    main()
+                flags = [a for a in commands[0] if str(a).startswith('-DADRENO_NAMES=')]
+                key = runpy.run_path(str(TOOLS / 'build'))['graphics_version']()
+                return flags, key
+
+        keys = set()
+        for name, prefix in [('erhai', 'gen80000_'), ('opd2515', 'gen80900_')]:
+            with patch.dict(os.environ, BOARD_DIR=str(ROOT / 'boards' / name)):
+                flags, key = build()
+                self.assertEqual(flags, ['-DADRENO_NAMES=' + ','.join(f'"{prefix}{s}"' for s in SLOTS)])
+                keys.add(key)
+        self.assertEqual(len(keys), 2)
+        self.assertIn(build()[1], keys)
+        self.header([row.replace('gen80900', 'other') for row in self.rows])
+        self.assertNotIn(build()[1], keys)
+
     def test_both_paths_reject_partial_or_inconsistent_pins(self):
         g, s, a, z = self.rows
         for rows in ([g, s, a], [g, s, s, z], [g, a, s, z], [g, s, a, z, g],

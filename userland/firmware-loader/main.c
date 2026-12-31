@@ -11,11 +11,13 @@ static int finished;
 
 static int send_firmware(io_service_t gpu)
 {
-    const char *const names[] = {"gen80000_gmu.bin", "gen80000_sqe.fw", "gen80000_aqe.fw", "gen80000_zap.mbn"};
-    CFMutableDictionaryRef files = CFDictionaryCreateMutable(NULL, 4, &kCFTypeDictionaryKeyCallBacks,
+    const char *const names[] = {ADRENO_NAMES};
+    enum { count = sizeof(names) / sizeof(names[0]) };
+    _Static_assert(count == 4, "expected GMU, SQE, AQE and ZAP");
+    CFMutableDictionaryRef files = CFDictionaryCreateMutable(NULL, count, &kCFTypeDictionaryKeyCallBacks,
                                                               &kCFTypeDictionaryValueCallBacks);
     if (!files) return 1;
-    for (unsigned i = 0; i < 4; ++i) {
+    for (unsigned i = 0; i < count; ++i) {
         char path[128];
         snprintf(path, sizeof(path), "/Library/Firmware/Adreno830/%s", names[i]);
         FILE *fp = fopen(path, "rb");

@@ -3,6 +3,7 @@
 """Build and sign the GPU's firmware loader and the Metal driver's probe in the build container."""
 import os
 from pathlib import Path
+import runpy
 import subprocess
 
 USERLAND = Path(__file__).resolve().parents[2] / 'userland'
@@ -32,8 +33,9 @@ def frameworks(*names):
 
 
 def main():
+    pins = runpy.run_path(str(USERLAND.parent / 'tools/board.py'))['gpu_firmware']()
     program('adreno-firmware', 'org.unixnu.adreno-firmware', [USERLAND / 'firmware-loader/main.c'],
-            frameworks('CoreFoundation', 'IOKit'))
+            frameworks('CoreFoundation', 'IOKit'), '-DADRENO_NAMES=' + ','.join(f'"{name}"' for name in pins))
     program('erhai-metal-probe', 'org.erhai.metal-probe', [USERLAND / 'metal-probe/main.m', USERLAND / 'metal-probe/registry.m'],
             ['-lz', *frameworks('Foundation', 'Metal', 'IOKit', 'IOSurface', 'Security', 'CoreFoundation'), '-lobjc'],
             '-fobjc-arc', '-fblocks')
