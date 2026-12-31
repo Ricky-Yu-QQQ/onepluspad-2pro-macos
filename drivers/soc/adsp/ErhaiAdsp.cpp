@@ -36,6 +36,7 @@ bool publish(){
 // All changes come from the DSP thread. QRTR has released its lock here.
 // Publish the new level first; arbitrary IOKit observers run off the DSP thread.
 extern "C" void erhai_adsp_charger_domain(uint32_t state,uint32_t generation) {
+    if(!SM8750_ADSP_CHARGER_PD)return;
     if(domainState==state && domainGeneration==generation)return;
     domainState=state;domainGeneration=generation;++sequence;
     publish();thread_call_enter(notify);
@@ -57,10 +58,17 @@ class ErhaiAdsp : public IOService {
 public:
     bool start(IOService *provider) override {
         if (!IOService::start(provider) || owner) return false;
-        notify=thread_call_allocate_with_options(notifyClients,this,THREAD_CALL_PRIORITY_KERNEL,THREAD_CALL_OPTIONS_ONCE);
-        if(!notify)return false;
+        if (SM8750_ADSP_CHARGER_PD) {
+            notify=thread_call_allocate_with_options(notifyClients,this,THREAD_CALL_PRIORITY_KERNEL,THREAD_CALL_OPTIONS_ONCE);
+            if(!notify)return false;
+        }
         owner=this;
-        if(!publish()){owner=nullptr;thread_call_free(notify);notify=nullptr;return false;}
+        if (SM8750_ADSP_CHARGER_PD && !publish()) {
+            owner=nullptr;
+            thread_call_free(notify);
+            notify=nullptr;
+            return false;
+        }
         retain();
         setProperty("IOPlatformWakeAction", 80000u, 32);
         sm8750_adsp_start();

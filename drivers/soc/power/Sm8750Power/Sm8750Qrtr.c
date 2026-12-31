@@ -22,7 +22,10 @@ enum {kLocalNode = 1, kLocatorPort = 1, kServregPort = 2};
 static const char *const kAudio[] = {"avs/audio", NULL};
 static const char *const kGps[] = {"gps/gps_service", NULL};
 static const QcomPdDomain kDomains[] = {
-    {"msm/adsp/audio_pd", 74, kAudio},   {"msm/adsp/root_pd", 74, NULL}, {"msm/adsp/charger_pd", 74, NULL},
+    {"msm/adsp/audio_pd", 74, kAudio},   {"msm/adsp/root_pd", 74, NULL},
+#if SM8750_ADSP_CHARGER_PD
+    {"msm/adsp/charger_pd", 74, NULL},
+#endif
     {"msm/adsp/sensor_pd", 74, NULL},    {"msm/cdsp/root_pd", 76, NULL}, {"msm/modem/root_pd", 180, kGps},
 };
 
@@ -42,6 +45,7 @@ static uint16_t gTxn = 1;
 
 static void pdState(uint32_t state, const char *how)
 {
+    if (!SM8750_ADSP_CHARGER_PD) return;
     const uint32_t was = gPdState;
     __atomic_store_n(&gPdState, state, __ATOMIC_RELEASE);
     if (state == SERVREG_STATE_UP && was != SERVREG_STATE_UP) __atomic_fetch_add(&gPdUps, 1, __ATOMIC_RELEASE);
@@ -52,6 +56,7 @@ static void pdState(uint32_t state, const char *how)
 /* The ADSP's notifier among the announced services (another domain's notifier may be announced first): its index, or -1. */
 static int notifier(void)
 {
+    if (!SM8750_ADSP_CHARGER_PD) return -1;
     for (uint32_t i = 0; i < gQrtr.remote_count; ++i)
         if (gQrtr.remote[i].service == SERVREG_NOTIFIER_SERVICE && (gQrtr.remote[i].instance >> 8) == SERVREG_ADSP_INSTANCE) return (int)i;
     return -1;
@@ -305,7 +310,7 @@ void sm8750_qrtr_start(void)
     IOLockLock(lock);
     qcom_qrtr_init(&gQrtr, kLocalNode, send, NULL);
     qcom_qrtr_add_service(&gQrtr, QCOM_SERVLOC_SERVICE, QCOM_SERVLOC_INSTANCE, kLocatorPort, locator, NULL);
-    qcom_qrtr_add_client(&gQrtr, kServregPort, servregReceive, NULL);
+    if (SM8750_ADSP_CHARGER_PD) qcom_qrtr_add_client(&gQrtr, kServregPort, servregReceive, NULL);
     for (unsigned i = 0; i < SM8750_QRTR_MAX_PORTS; ++i)   /* the ports clients opened before the router existed */
         if (gPorts.port[i].used && !gPorts.port[i].closing) qcom_qrtr_add_client(&gQrtr, gPorts.port[i].number, clientRx, NULL);
     gStarted = 1;

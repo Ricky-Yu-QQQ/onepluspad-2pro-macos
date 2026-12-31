@@ -6,6 +6,14 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "Sm8750AdspContract.h"
+
+/* alor.dtsi pmic-glink is on the early SoCCP, outside the ADSP's service registry. */
+#if defined(XNU_SOC_SM8845)
+#define SM8750_ADSP_CHARGER_PD 0
+#else
+#define SM8750_ADSP_CHARGER_PD 1
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
