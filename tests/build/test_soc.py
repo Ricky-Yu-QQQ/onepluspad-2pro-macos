@@ -32,19 +32,8 @@ class PlatformBuild(unittest.TestCase):
         self.stamp = self.kernel.with_name('kernel.inputs.sha256')
 
     def test_menu_inputs_are_from_one_board(self):
-        # Fixture-only until the board supplies a v8 button observer and a display scale.
         toml = self.board / 'board.toml'
-        source = toml.read_text() + """
-[adt.chosen.u32]
-display-scale = 2
-
-[spmi]
-spmi_core = 0x0c400000
-spmi_cnfg = 0x0c42a000
-spmi_obsv = 0x0c4c0000
-spmi_chnl = 0x0c900000
-"""
-        toml.write_text(source)
+        source = toml.read_text()
         modules = self.board / 'modules.toml'
         modules.write_text(modules.read_text().replace('../../firmware/vendor/opd2515', './vendor'))
         (self.board / 'vendor').mkdir()
@@ -62,6 +51,8 @@ spmi_chnl = 0x0c900000
             text, key = inputs()
             macros = {row.split()[1]: row.split()[2] for row in text.splitlines() if row.startswith('#define')}
             self.assertEqual(macros['ERHAI_SPMI_CONFIG'], '0xc42a000UL')
+            self.assertEqual(macros['ERHAI_DISPLAY_SCALE'], '0x2U')
+            self.assertNotIn('ERHAI_TOUCH_TLMM', macros)
             self.assertEqual(macros['ERHAI_RAMOOPS_BASE'], '0x0ULL')
             for name in ('SDAM_PPID', 'SDAM_OFFSET', 'SDAM_STAGE_OFFSET', 'REBOOT_REASON_PPID'):
                 self.assertEqual(macros['ERHAI_' + name], '0x0U')

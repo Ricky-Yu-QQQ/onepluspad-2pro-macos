@@ -6,7 +6,7 @@ name = "onepluspad-2pro-macos"
 product_zh = "OPPO Pad Mini"
 
 # Original OPD2515 CN01 16.0.8.310 UEFI PT_LOAD and extracted SecParti.cfg.
-# Only used for offline input checks. No stage0, console or installer layout.
+# Offline checks and diagnostic firmware only. No stage0, fixed console or installer layout.
 [boot.firmware]
 base = 0xA7000000
 size = 0x2A8000
@@ -20,6 +20,10 @@ packed_data_ramdisk = true
 [adt.root.string]
 model = "Mac17,11"
 compatible = "K114cAP"
+
+[adt.chosen.u32]
+# Panel native size 1680 x 2520 at 2x.
+display-scale = 2
 
 [adt.chosen.string]
 osenvironment = "main"
@@ -72,6 +76,14 @@ vendor_id = 0x610
 product_id = 0x8845
 uuid = "4E474F50-4449-5350-0000-000000008845"
 logical_sizes = [[840, 1260], [720, 1080], [672, 1008], [600, 900], [560, 840]]
+
+[spmi]
+# Alor bus 0, AP EE 0. The menu's cnfg slot reads chnl_owner on v8.
+# A.32 /soc/arbiter@c400000 and spmi@c426000, spmi-pmic-arb.c:1559-1574.
+spmi_core = 0x0c400000
+spmi_cnfg = 0x0c42a000
+spmi_obsv = 0x0c4c0000
+spmi_chnl = 0x0c900000
 
 [input]
 # pmk8550.dtsi PON and ivy-oplus-tp-25928-alor.dtsi PM8550 GPIO6.

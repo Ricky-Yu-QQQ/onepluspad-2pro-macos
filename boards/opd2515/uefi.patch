@@ -72,3 +72,17 @@ diff --git a/Platforms/OnePlus/erhaiPkg/erhai.dsc b/Platforms/OnePlus/erhaiPkg/e
    #
    # DDR Memory
    #
+@@ -71,10 +73,10 @@
+ 
+   #
+   # Simple Frame Buffer
+-  # erhai panel: XN242_P_D_A0024_vid, 3392x2400
++  # Ivy XN254 P D A0040, packed 32bpp assumed for offline builds
+   #
+-  gSiliciumPkgTokenSpaceGuid.PcdFrameBufferWidth|3392
+-  gSiliciumPkgTokenSpaceGuid.PcdFrameBufferHeight|2400
++  gSiliciumPkgTokenSpaceGuid.PcdFrameBufferWidth|1680
++  gSiliciumPkgTokenSpaceGuid.PcdFrameBufferHeight|2520
+   gSiliciumPkgTokenSpaceGuid.PcdFrameBufferColorDepth|32
+ 
+   #

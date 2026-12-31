@@ -251,6 +251,17 @@ class IvyMemoryTest(MemoryProbe):
         self.assertEqual(table['QUP1'], (0x01900000, 0x01b00000))
         self.assertEqual(table['APSS_HM'], (0x17000000, 0x1f000000))
         dsc = (self.root / 'Platforms/OnePlus/erhaiPkg/erhai.dsc').read_text()
+        cfg = runpy.run_path(str(REPO / 'tools/board.py'))['CONFIG']
+        panel = cfg['display']
+        width, height, depth = [int(re.search(rf'\.PcdFrameBuffer{prop}\|(\d+)', dsc)[1])
+                                for prop in ('Width', 'Height', 'ColorDepth')]
+        self.assertEqual([width, height], panel['panel']['active'])
+        scale = cfg['adt']['chosen']['u32']['display-scale']
+        self.assertEqual([width, height], [v * scale for v in panel['hidpi']['logical_sizes'][0]])
+        self.assertEqual(depth, 32)
+        self.assertEqual(width * 4, panel['survey']['stride'])
+        start, end = table['Display_Reserved']
+        self.assertLessEqual(width * height * 4, end - start)
         for name, first, size in [('Distributor', 0x17000000, 0x10000), ('Redistributors', 0x17080000, 0x200000)]:
             pcd = re.findall(rf'\.PcdGic{name}Base\|(0x\w+)', dsc)
             self.assertEqual([int(value, 16) for value in pcd], [first])
