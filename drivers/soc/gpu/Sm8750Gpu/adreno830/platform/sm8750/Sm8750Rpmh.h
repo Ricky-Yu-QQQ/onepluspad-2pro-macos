@@ -55,7 +55,11 @@ enum {
     Sm8750RpmhDdrChannels = 4,              /* Linux sm8750.c qns_llcc and ebi */
     Sm8750RpmhAcvGpuPerfmode = 1 << 2,      /* GMU bandwidth table only */
     Sm8750RpmhAcvPerfmodeKbps = 10687500,   /* GMU table: DDR level 7 and above */
+#if defined(XNU_SOC_SM8845)
+    Sm8750RpmhAcvHlosEnable = 0,             /* alor.c: no enable_mask */
+#else
     Sm8750RpmhAcvHlosEnable = 1 << 0,       /* host ACV: Linux sm8750.c bcm_acv.enable_mask */
+#endif
     Sm8750RpmhBcmVoteMask = 0x3fff,
     Sm8750RpmhDdrDefaultLevel = A830_DDR_BOOT,         /* pagani-gpu-ddr default (author's measured vote); floor = same */
 };
@@ -129,7 +133,7 @@ int Sm8750RpmhRailRequest(const Sm8750RpmhResources *res, uint32_t mx_hlvl, uint
 int Sm8750RpmhGmuBwRequest(const Sm8750RpmhResources *res, uint32_t kbps, Sm8750RpmhRequest *out);
 int Sm8750RpmhGmuCn0Vote(const Sm8750CmdDbBcm *cn0, uint32_t kbps, uint32_t *word);
 /* Host DDR vote (apps DRV-2, HLOS identity): SH0/MC0 are keepalive, so 0 kBps still votes
- * x = y = 1 and never valid 0; ACV y = BIT(0) for any bandwidth, valid 0 only at 0 kBps. */
+ * x = y = 1 and never valid 0. Only SM8750 asserts an ACV enable bit. */
 int Sm8750RpmhHostDdrRequest(const Sm8750RpmhResources *res, uint32_t average_kbps, uint32_t peak_kbps, Sm8750RpmhRequest *out);
 /* Host CN0 vote: always 0x60000001 (keepalive; 0x40000000 belongs to the GMU CNOC table). */
 int Sm8750RpmhHostCn0Request(const Sm8750RpmhResources *res, Sm8750RpmhRequest *out);

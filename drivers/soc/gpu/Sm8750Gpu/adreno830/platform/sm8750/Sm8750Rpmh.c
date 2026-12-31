@@ -126,7 +126,10 @@ static int ddr_request(const Sm8750RpmhResources *res, uint64_t average, uint32_
         if (i == 2) {                       /* ACV: a fixed BCM, an enable bit and no bandwidth */
             uint32_t bit = use == HostVote ? (uint32_t)Sm8750RpmhAcvHlosEnable :
                 peak >= (uint32_t)Sm8750RpmhAcvPerfmodeKbps ? (uint32_t)Sm8750RpmhAcvGpuPerfmode : 0;
-            data = average || peak ? Sm8750BcmCommand(commit, 1, 0, bit) : Sm8750BcmCommand(commit, 0, 0, 0);
+            /* Alor's HLOS ACV has only a perf-mode mask. These untagged
+             * requests carry no ACV bit. GMU ACV still has valid-zero rows. */
+            int valid = (average || peak) && (use == GmuTable || bit);
+            data = Sm8750BcmCommand(commit, valid, 0, valid ? bit : 0);
         } else {
             uint32_t x = bcm_vote(bcm[i], average, buswidth[i] * Sm8750RpmhDdrChannels), y = bcm_vote(bcm[i], peak, buswidth[i]);
             if (!x && !y && use == HostVote)

@@ -54,6 +54,16 @@ static void tables(const Adreno830Board &board, bool gbx)
     for (unsigned i = 22; i < 69; ++i) assert(!votes.acd[i]);
     assert(votes.ddr_levels == 11 && votes.ddr_kbps[6] == 10687500 && votes.ddr_kbps[10] == 18671875);
     assert(votes.bw[A830BwDdrData+5*8+2] == 0x60000000 && votes.bw[A830BwDdrData+6*8+2] == 0x60000004);
+    Sm8750RpmhResources res{};
+    assert(Sm8750RpmhResourcesParse(db, &res) == Sm8750RpmhOk);
+    for (auto rate : votes.ddr_kbps) {
+        Sm8750RpmhRequest host{};
+        assert(Sm8750RpmhHostDdrRequest(&res, 0, rate, &host) == Sm8750RpmhOk);
+        assert(host.count == 3 && host.cmd[2].data == 0x40000000);
+        assert((host.cmd[0].data & (1 << 29)) && (host.cmd[1].data & (1 << 29)));
+        assert(Sm8750RpmhHostDdrRequest(&res, rate, 0, &host) == Sm8750RpmhOk);
+        assert(host.cmd[2].data == 0x40000000);
+    }
     assert(votes.bw[A830BwCnocData] == 0x40000000);
     assert(votes.bw[A830BwCnocData+6] == (0x60000000 | 20 << 14 | 20));
 }

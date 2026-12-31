@@ -1144,8 +1144,15 @@ IOReturn stageGmu(Adreno830Device *d,Adreno830Failure *f)
         if(!fatal && d->acd_ready && d->hfi.failure().step==A830S5StepM1+2) {
             d->acd_ready=false;
             const int rc=resendAcdState(d,0);
+#if defined(XNU_SOC_SM8845)
+            /* Gen8.9: if the AOP accepted ACD, failed HFI setup is fatal.
+             * QMP availability and the user's disable knob remain optional. */
+            IOLog("Sm8750Gpu: ACD setup failed (AOP reset rc %d)\n",rc);
+            return r;
+#else
             IOLog("Sm8750Gpu: gpu acd: the GMU refused the ACD table (value %#x): AOP told val 0 (rc %d), the next start runs without ACD\n",
                   unsigned(d->hfi.failure().value),rc);
+#endif
         }
         if(fatal || attempt>=3)return r;
         /* Not one acknowledgement with the Linux queue layout: the KGSL layout on the next attempt (4.7.5). */
