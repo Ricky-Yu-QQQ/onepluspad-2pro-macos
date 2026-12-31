@@ -8,6 +8,7 @@
 struct AlorGpuTopology {
     uint32_t chipId;
     uint32_t gmemBytes;
+    uint32_t firstSlice;
 };
 
 constexpr AlorGpuTopology alorTopology(uint32_t raw, uint32_t enabled)
@@ -16,7 +17,7 @@ constexpr AlorGpuTopology alorTopology(uint32_t raw, uint32_t enabled)
     const unsigned field = slices << 4;
     if (!raw || !slices || slices > 2 || ((raw & 0xf0u) && (raw & 0xf0u) != field))
         return {};
-    return {raw | field, slices * 1216u * 1024u};
+    return {raw | field, slices * 1216u * 1024u, static_cast<uint32_t>(__builtin_ctz(enabled & 7u))};
 }
 // Only this exact two-slice KGSL part has a matching entry in pinned Mesa.
 constexpr bool alorMesaProfile(AlorGpuTopology hw)

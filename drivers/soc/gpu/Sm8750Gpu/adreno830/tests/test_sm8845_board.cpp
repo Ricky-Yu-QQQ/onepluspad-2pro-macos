@@ -28,6 +28,8 @@ static_assert(alorTopology(rawId, 0xfffffffbu).gmemBytes == 2432 * 1024);
 static_assert(alorTopology(rawId, 4).gmemBytes == 1216 * 1024);
 static_assert(alorTopology(rawId, 5).gmemBytes == 2432 * 1024);
 static_assert(alorTopology(rawId, 6).gmemBytes == 2432 * 1024);
+static_assert(alorTopology(rawId, 3).firstSlice == 0 && alorTopology(rawId, 5).firstSlice == 0);
+static_assert(alorTopology(rawId, 6).firstSlice == 1);
 static_assert(!alorTopology(rawId, 7).chipId && !alorTopology(rawId, 8).chipId);
 static_assert(alorTopology(0x44030a20, 3).chipId == 0x44030a20);
 static_assert(alorMesaProfile(alorTopology(rawId, 3)) && alorMesaProfile(alorTopology(rawId, 5)));

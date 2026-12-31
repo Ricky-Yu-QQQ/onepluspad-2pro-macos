@@ -1196,6 +1196,9 @@ IOReturn bindCp(Adreno830Device *d,Adreno830Failure *f)
     if(!d->mmio_mutex)d->mmio_mutex=os().mutex_alloc?os().mutex_alloc():nullptr;
     d->cp_io={nullptr,dwordWrite,dwordRead,dwordBarrier,cpSleep,cpDelay,cpNow,d->mmio_mutex?mmioLock:nullptr,
               d->mmio_mutex?mmioUnlock:nullptr};
+#if defined(XNU_SOC_SM8845)
+    d->cp_io.first_slice=d->topology.firstSlice;
+#endif
     d->cp_smmu={nullptr,cpLpacRoute,cpRecordSticky};
     const IOReturn r=d->cp.attach(&d->cp_io,&d->rings[A830Rings::Desktop],&d->cp_smmu);
     if(r!=kIOReturnSuccess)return refuse(f,A830S6StepAttach,A830ReasonArgument,0,r,0,r);

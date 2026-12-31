@@ -34,6 +34,7 @@ struct A830CpIo {
     uint64_t (*now_us)(void *cookie);                             /* monotonic; bounds every wait */
     void (*lock)(void *cookie);                                   /* optional: the device MMIO (aperture) lock */
     void (*unlock)(void *cookie);
+    uint32_t first_slice=0;   /* first active slice for host reads, gen8_first_slice */
 };
 /* The SMMU side of the start check (A830Smmu, ARCHITECTURE 4.5.5, 4.9). */
 struct A830CpSmmu {
@@ -111,7 +112,7 @@ class A830Cp final {
     IOReturn write(uint16_t step,uint32_t reg,uint32_t value);
     IOReturn read(uint16_t step,uint32_t reg,uint32_t *value);
     IOReturn write64(uint16_t step,uint32_t reg,uint64_t value);
-    IOReturn aperture(uint16_t step,uint32_t pipe);
+    IOReturn aperture(uint16_t step,uint32_t pipe,uint32_t slice=0);
     IOReturn pipeWrite(uint16_t step,uint32_t pipe,uint32_t reg,uint32_t value);
     IOReturn pipeRead(uint16_t step,uint32_t pipe,uint32_t reg,uint32_t *value);
     IOReturn barrier(uint16_t step);
@@ -164,10 +165,10 @@ public:
     void dumpStall(Adreno830Status *status);
     /* S7 step 8: CP_SET_SECURE_MODE 0 through the ring (fenced WPTR), then waitIdle(timeout_us). */
     IOReturn exitSecure(uint32_t timeout_us);
-    /* S7 step 9: RB_GC_GMEM_PROTECT (BR) = the non-context table's value (0x0C000000) once the GPU is non-secure; aperture 0. */
+    /* S7 step 9: RB_GC_GMEM_PROTECT (BR) = the non-context table's board-specific value once the GPU is non-secure; aperture 0. */
     IOReturn programGmemProtect();
     /* S7 step 10 (a8xx_patch_pwrup_reglist): reads the IFPC and pwrup lists (aperture 0) and the dynamic list for every pipe
-     * BR..DDE_BV in its mask (aperture = pipe), then packs page (4096 bytes, the CPU view of GPU VA 0x301000) with
+     * BR..DDE_BV in its mask (read the first slice, serialize only the pipe), then packs page (4096 bytes, the CPU view of GPU VA 0x301000) with
      * NativeAdrenoPwrup::buildGen8 and a barrier. */
     IOReturn patchPwrup(void *page);
     /* S7 step 11 (a8xx_set_hwcg on): RBBM_CGC_0_PC = 0x702, the AO HWCG table (GMU), RBBM_CLOCK_CNTL_GLOBAL = 1,

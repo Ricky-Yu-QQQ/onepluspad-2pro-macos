@@ -279,6 +279,7 @@
 
 /* CP_APERTURE_CNTL_HOST [MESA a8xx_aperture_cntl]：PIPEID [15:12]、SLICEID [18:16]、USESLICEID bit23 */
 #define A8XX_CP_APERTURE_CNTL_HOST_PIPE(p) (((uint32_t)(p) & 0xFu) << 12)
+#define A8XX_CP_APERTURE_CNTL_HOST_SLICE(s) (((uint32_t)(s) & 7u) << 16)
 #define A8XX_PIPE_NONE                  0u             /* 写 0 即清 aperture */
 #define A8XX_PIPE_BR                    1u
 #define A8XX_PIPE_BV                    2u

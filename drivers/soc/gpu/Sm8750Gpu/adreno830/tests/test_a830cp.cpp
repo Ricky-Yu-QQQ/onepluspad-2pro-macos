@@ -8,6 +8,9 @@
 #include "A830Clock.h"
 #include "A830Cp.h"
 #include "A830CpTables.h"
+#if defined(XNU_SOC_SM8845)
+#include "platform/sm8845/AlorGpuTopology.h"
+#endif
 #include "A830Regs.h"
 #include "Adreno830Status.h"
 #include "NativeAdrenoPwrup.h"
@@ -37,6 +40,8 @@ struct Model {
     std::vector<std::pair<uint32_t,uint32_t>> reads;        /* register, pipe */
     std::vector<Event> log;
     uint32_t aperture=0,rptr=0,wptr=0,sqeStatAddr[8]={};
+    bool capture=false;
+    unsigned slice=0;
     unsigned switchFault=0,p2sWait=0;
     bool switchIssued=false;
     bool sqeRunning=false,consume=true,secure=true,p2s=true,gxAck=true,cxAck=true,meInit=false;
@@ -77,7 +82,8 @@ int write32(void *cookie,uint32_t reg,uint32_t value)
     m.log.push_back({'w',reg,m.depth==1});
     if(reg==A8XX_CP_APERTURE_CNTL_HOST) {
         CHECK(m.depth==1);   /* the aperture only moves under the device MMIO lock */
-        CHECK(!(value&~0xf000u) && pipeOf(value)<=7);
+        CHECK(!(value&~0x1f000u) && pipeOf(value)<=7);
+        CHECK(pipeOf(value) || !value);
         m.aperture=value;
     }
     const uint32_t pipe=pipeOf(m.aperture);
@@ -108,7 +114,9 @@ int read32(void *cookie,uint32_t reg,uint32_t *value)
     const uint32_t pipe=pipeOf(m.aperture);
     m.reads.push_back({reg,pipe});
     m.log.push_back({'r',reg,m.depth==1});
+    if(m.capture)CHECK((m.aperture>>16)==(pipe?m.slice:0));
     if(m.failRead && m.reads.size()==m.failRead)return 1;
+    if(m.capture) {*value=0xa5000000u|(pipe<<20)|reg;return 0;}
     if(auto f=m.forced.find(reg);f!=m.forced.end()) {*value=f->second;return 0;}
     if(m.pipeRegs.count(reg)) {
         /* Reads of a pipe register with the aperture at 0 happen where both drivers do them (the static power-up lists
@@ -225,6 +233,19 @@ int attachRing(NativeAdrenoRing &r)
 int main()
 {
     unsigned cases=0;
+#if defined(XNU_SOC_SM8845)
+    for(unsigned mask:{3u,5u,6u}) {
+        reset();NativeAdrenoRing r;A830Cp cp;A830CpIo io=cpio;
+        io.first_slice=alorTopology(0x44030a00,mask).firstSlice;
+        CHECK(attachRing(r)==kIOReturnSuccess && cp.attach(&io,&r)==kIOReturnSuccess);
+        m.capture=true;m.slice=mask==6;
+        uint8_t page[4096];
+        CHECK(cp.patchPwrup(page)==kIOReturnSuccess && cp.pwrupPatched());
+        CHECK(m.aperture==0 && m.locks==m.unlocks && m.depth==0);
+        CHECK(m.reads.size()==77+49+60);
+        ++cases;
+    }
+#endif
     /* S6 hardware init: the exact write sequence and values (steps 1-16 with the generated tables), every pipe register
      * under its aperture, the aperture only moved under the lock and back at 0, the halt read-backs recorded. */
     {

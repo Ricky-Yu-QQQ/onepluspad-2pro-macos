@@ -70,11 +70,11 @@ IOReturn A830Cp::barrier(uint16_t step)
     io_error_=true;
     return fail(step,A830ReasonUnexpectedState,0,0,0,kIOReturnIOError);
 }
-/* CP_APERTURE_CNTL_HOST = pipe << 12 (slice 0, no slice select), skipped when it already holds that value; a barrier
- * follows so the pipe access after it is routed by it (KGSL gen8_host_aperture_set). */
-IOReturn A830Cp::aperture(uint16_t step,uint32_t pipe)
+/* gen8_host_aperture_set. Reads can name the first active slice without setting USESLICEID.
+ * A barrier follows each change so the next access is routed by it. */
+IOReturn A830Cp::aperture(uint16_t step,uint32_t pipe,uint32_t slice)
 {
-    const uint32_t value=A8XX_CP_APERTURE_CNTL_HOST_PIPE(pipe);
+    const uint32_t value=A8XX_CP_APERTURE_CNTL_HOST_PIPE(pipe)|A8XX_CP_APERTURE_CNTL_HOST_SLICE(slice);
     if(value==aperture_)return kIOReturnSuccess;
     aperture_=ApertureUnknown;
     IOReturn status=kIOReturnSuccess;
@@ -90,7 +90,7 @@ IOReturn A830Cp::pipeWrite(uint16_t step,uint32_t pipe,uint32_t reg,uint32_t val
 IOReturn A830Cp::pipeRead(uint16_t step,uint32_t pipe,uint32_t reg,uint32_t *value)
 {
     *value=0;
-    const IOReturn status=aperture(step,pipe);
+    const IOReturn status=aperture(step,pipe,step==A830CpStepPwrup?io_.first_slice:0);
     return status?status:read(step,reg,value);
 }
 /* The device MMIO lock; entering it forgets the cached aperture, so the first pipe access of every locked operation writes
