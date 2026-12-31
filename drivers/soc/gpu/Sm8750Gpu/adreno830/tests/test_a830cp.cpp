@@ -157,12 +157,20 @@ std::vector<Expect> hwInitSequence()
     add(0xf08,0x04000000);add(0xf09,0);add(0xae10,0x04000000);add(0xae11,0);       /* 4 */
     for(uint32_t reg:{0xe08u,0xe06u,0xf06u,0xf04u}) {add(reg,0xfffff000u);add(reg+1,0x1ffffu);}   /* 5 */
     add(0x460,1);add(0x500,1);add(0x1fc41,4);add(0x8d0,1);                         /* 6 */
-    add(0x8700,0x60,2);add(0x8700,0x60,1);add(0x8e08,0x6,1);add(0x8f00,0x20006,1);add(0xae02,0x26);add(0xb604,0x6);   /* 7 */
+    add(0x8700,0x60,2);add(0x8700,0x60,1);
+#if defined(XNU_SOC_SM8845)
+    add(0x8e08,0x46,1);add(0x8f00,0x28040,1);
+#else
+    add(0x8e08,0x6,1);add(0x8f00,0x20006,1);
+#endif
+    add(0xae02,0x26);add(0xb604,0x6);                                              /* 7 */
     const uint32_t bicubic[20]={0,0x3fe05ff4,0x3fa0ebee,0x3f5193ed,0x3f0243f0,0,0x3fd093e8,0x3f4133dc,0x3ea1dfdb,0x3e0283e0,
         0x0000ac2b,0x0000f01d,0x00114412,0x0021980a,0x0051ec05,0x0000380e,0x3ff09001,0x3fc10bfa,0x3f9193f7,0x3f7227f7};
     for(uint32_t i=0;i<20;++i)add(0xb606+i,bicubic[i]);                            /* 8 */
     add(0xe11,0x81);                                                               /* 9 */
+#if !defined(XNU_SOC_SM8845)
     add(0x3c02,0x09249249);add(0x3c01,0x02492500);                     /* 9a (SCID 9) */
+#endif
     for(uint32_t pipe:{0u,1u,2u,4u,5u,6u,7u})                                      /* 10 */
         for(uint32_t i=0;i<A830_HWINIT_NONCTXT_COUNT;++i)
             if(A830HwInitNonctxt[i].pipes&(1u<<pipe))add(A830HwInitNonctxt[i].offset,A830HwInitNonctxt[i].value,pipe);
@@ -210,7 +218,12 @@ int main()
         reset();NativeAdrenoRing r;A830Cp cp;
         CHECK(attachRing(r)==kIOReturnSuccess && cp.attach(&cpio,&r,&smmuCheck)==kIOReturnSuccess);
         A830HwInitConfig config=A830HwInitDefaults();
-        CHECK(config.ubwc_mode==5 && config.highest_bank_bit==16 && config.min_access_length==32 && config.gmem_base==0x4000000 &&
+#if defined(XNU_SOC_SM8845)
+        CHECK(config.ubwc_mode==6 && A830_GMEM_BYTES==2490368u);
+#else
+        CHECK(config.ubwc_mode==5 && A830_GMEM_BYTES==12582912u);
+#endif
+        CHECK(config.highest_bank_bit==16 && config.min_access_length==32 && config.gmem_base==0x4000000 &&
               config.uche_trap_base==0x1fffffffff000ull);
         CHECK(cp.hwInit(config)==kIOReturnSuccess);
         CHECK(sameSequence(withoutAperture(),hwInitSequence()));   /* all of hw_init holds the device MMIO lock */

@@ -160,7 +160,10 @@ def main():
             sources = [ROOT / s for s in sources]
         else:
             sources, expected = discovered_sources(test, args.turnipmetal), None
-        chosen.append((expected, (name, test, sources, runner.includes(test))))
+        includes = runner.includes(test)
+        chosen.append((expected, (name, test, sources, includes)))
+        if name == 'test_a830cp':
+            chosen.append((None, ('test_sm8845_cp', test, sources, [*includes, '-DXNU_SOC_SM8845=1'])))
     with ThreadPoolExecutor(min(4, os.cpu_count())) as pool:
         built = list(pool.map(lambda item: runner.build(*item[1]), chosen))
     for (expected, (name, *_)), (binary, error) in zip(chosen, built):

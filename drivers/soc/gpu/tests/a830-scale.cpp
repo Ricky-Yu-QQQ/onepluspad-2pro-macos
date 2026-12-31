@@ -45,6 +45,11 @@ static void instructions()
         const auto whole=decode(words,count);
         CHECK(whole.size()==1);
         const Blit &b=whole[0];
+#if defined(XNU_SOC_SM8845)
+        CHECK(b.regs.at(0x88e5)==0xc0580118u);
+#else
+        CHECK(b.regs.at(0x88e5)==0x087009f0u);
+#endif
         CHECK(b.regs.at(0xb2c0)==kind.info && b.regs.at(0xb2c1)==(s.w|s.h<<15));
         CHECK(pair(b,0xb2c2)==from+in.offset && b.regs.at(0xb2c4)==in.bytesPerRow*8);
         CHECK(pair(b,0xb2ca)==(compressed?from+in.offset-in.flagsBytes:0));

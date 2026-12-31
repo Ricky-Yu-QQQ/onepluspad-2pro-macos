@@ -150,16 +150,17 @@ IOReturn A830Cp::initLocked(const A830HwInitConfig &config)
     A830_TRY(write(A830CpStepCounters,A8XX_CP_PERFCTR_CP_SEL(0),A830_CP_PERFCTR_CP_SEL0_VALUE));
     /* 7. UBWC (ARCHITECTURE 4.14.3; KGSL gen8_start encoding): BV and BR GRAS, BR RB, then the global SP/TPL1 copies. */
     {
-        uint32_t mode=0,amsbc=0,rgb565=0,fp16=0,rgba8888=0;
+        uint32_t mode=0,amsbc=0,rgb565=0,fp16=0,rgba8888=0,yuv=0;
         switch(config.ubwc_mode) {
+        case 6:yuv=1;mode=5;break;
         case 5:amsbc=1;rgb565=1;mode=4;break;
         case 4:amsbc=1;rgb565=1;fp16=1;rgba8888=1;mode=2;break;
         case 3:amsbc=1;mode=1;break;
         default:break;
         }
         const uint32_t hbb=config.highest_bank_bit-13,hbbLo=hbb&3,hbbHi=(hbb>>2)&1,mal=config.min_access_length==64?1:0;
-        const uint32_t gras=(hbb&0xf)<<5,ccu=hbbHi<<3|hbbLo<<1,
-            cmp=mode<<15|rgba8888<<4|fp16<<3|rgb565<<2|amsbc<<1|mal,
+        const uint32_t gras=(hbb&0xf)<<5,ccu=yuv<<6|hbbHi<<3|hbbLo<<1,
+            cmp=mode<<15|yuv<<6|rgba8888<<4|fp16<<3|rgb565<<2|amsbc<<1|mal,
             sp=hbbHi<<10|A830_UBWC_UAVFLAGPRD_INV<<4|mal<<3|hbbLo<<1,tpl1=hbbHi<<4|mal<<3|hbbLo<<1;
         A830_TRY(pipeWrite(A830CpStepUbwc,A8XX_PIPE_BV,A8XX_GRAS_NC_MODE_CNTL,gras));
         A830_TRY(pipeWrite(A830CpStepUbwc,A8XX_PIPE_BR,A8XX_GRAS_NC_MODE_CNTL,gras));
@@ -175,8 +176,10 @@ IOReturn A830Cp::initLocked(const A830HwInitConfig &config)
     /* 9. UCHE client prefetch. */
     A830_TRY(write(A830CpStepClientPf,A8XX_UCHE_CLIENT_PF,A830_UCHE_CLIENT_PF_VALUE));
     /* 9a. The GPU's slice of the system cache (a8xx_llc_activate). The kernel activates it before the ADSP starts (sm8750_pm.c). */
+#if !defined(XNU_SOC_SM8845)
     A830_TRY(write(A830CpStepScache,A8XX_GBIF_SCACHE_CNTL1,A830_GBIF_SCACHE_CNTL1_SCID9));
     A830_TRY(write(A830CpStepScache,A8XX_GBIF_SCACHE_CNTL0,A830_GBIF_SCACHE_CNTL0_SCID9));
+#endif // Alor does not activate the GPU slices at boot.
     /* 10. The non-context table pipe by pipe: PIPE_NONE entries with the aperture at 0, then BR, BV, AQE0/1, DDE_BR/BV. */
     for(uint32_t pipe=A8XX_PIPE_NONE;pipe<=A8XX_PIPE_DDE_BV;++pipe) {
         if(!hwInitPipe(pipe))continue;

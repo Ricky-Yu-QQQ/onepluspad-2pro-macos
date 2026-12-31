@@ -410,29 +410,48 @@
 #define A830_TPL1_BICUBIC_WEIGHTS_WRITTEN 20u
 
 #define A830_GMEM_BASE                  0x0000000004000000ull   /* uche_gmem_alignment 64 MiB；DeviceInfo.gmem_base */
+#if defined(XNU_SOC_SM8845)
+#define A830_GMEM_BYTES                 (2432u * 1024u)
+#else
 #define A830_GMEM_BYTES                 0x00C00000u    /* 12 MiB */
+#endif
 #define A830_UCHE_TRAP_ADDR             0x0001FFFFFFFFF000ull   /* 超出 32 位输入，天然不可映射 */
 #define A830_UCHE_CLIENT_PF_VALUE       0x00000081u    /* BIT(7) | 1 */
 #define A830_RB_GC_GMEM_PROTECT_VALUE   0x0C000000u
 #define A830_RB_CONTEXT_SWITCH_GMEM_SAVE_RESTORE_VALUE 0x00000001u
 
-/* UBWC 5.0（DT qcom,ubwc-mode=5；ubwc_5_0_hbb16）：DeviceInfo 必须报同一组（ARCH 4.14.3） */
+/* KGSL gen8_start: UBWC mode and HBB must also match DeviceInfo. */
+#if defined(XNU_SOC_SM8845)
+#define A830_UBWC_VERSION               6u
+#define A830_UBWC_MODE_TAG              5u
+#define A830_UBWC_YUV_NOT_COMP_TO_FC    1u
+#define A830_UBWC_AMSBC                 0u
+#define A830_UBWC_RGB565_PREDICATOR     0u
+#define A830_RB_CCU_NC_MODE_CNTL_VALUE  0x00000046u
+#define A830_RB_CMP_NC_MODE_CNTL_VALUE  0x00028040u
+#else
 #define A830_UBWC_VERSION               5u
+#define A830_UBWC_MODE_TAG              4u
+#define A830_UBWC_YUV_NOT_COMP_TO_FC    0u
+#define A830_UBWC_AMSBC                 1u
+#define A830_UBWC_RGB565_PREDICATOR     1u
+#define A830_RB_CCU_NC_MODE_CNTL_VALUE  0x00000006u
+#define A830_RB_CMP_NC_MODE_CNTL_VALUE  0x00020006u
+#endif
 #define A830_HIGHEST_BANK_BIT           16u
 #define A830_MIN_ACCESS_LENGTH          32u            /* 所以 min_acc_len_64b = 0 */
 #define A830_UBWC_SWIZZLE               6u             /* 二级、三级 swizzle 都开（bit1|bit2） */
+#if defined(XNU_SOC_SM8845)
+#define A830_SHADER_PROCESSORS          4u  /* Mesa 41040220, A829 */
+#else
 #define A830_SHADER_PROCESSORS          6u             /* Mesa freedreno_devices.py: num_ccu */
+#endif
 #define A830_UBWC_MACROTILE_MODE        1u
 #define A830_UBWC_HBB                   (A830_HIGHEST_BANK_BIT - 13u)   /* 3 */
 #define A830_UBWC_HBB_LO                (A830_UBWC_HBB & 3u)
 #define A830_UBWC_HBB_HI                (A830_UBWC_HBB >> 2)
-#define A830_UBWC_MODE_TAG              4u             /* qcom_ubwc_version_tag */
 #define A830_UBWC_UAVFLAGPRD_INV        2u
-#define A830_UBWC_AMSBC                 1u
-#define A830_UBWC_RGB565_PREDICATOR     1u
 #define A830_GRAS_NC_MODE_CNTL_VALUE    0x00000060u    /* hbb<<5 */
-#define A830_RB_CCU_NC_MODE_CNTL_VALUE  0x00000006u    /* hbb_hi<<3 | hbb_lo<<1 */
-#define A830_RB_CMP_NC_MODE_CNTL_VALUE  0x00020006u    /* mode<<15 | rgb565<<2 | amsbc<<1 */
 #define A830_SP_NC_MODE_CNTL_VALUE      0x00000026u    /* uavflagprd_inv<<4 | hbb_lo<<1 */
 #define A830_TPL1_NC_MODE_CNTL_VALUE    0x00000006u    /* hbb_lo<<1 */
 
@@ -636,6 +655,7 @@
 #define A8XX_CX_MISC_AO_COUNTER_LO      0x27880u       /* S4 第一步用 CNTVCT 播种，每次开机一次（ARCH 4.4.2） */
 #define A8XX_CX_MISC_AO_COUNTER_HI      0x27881u
 #define A8XX_CX_MISC_GFX_PWR_CLK_STATUS 0x27883u       /* 只记录：bit3 GX_GDSC_POWER_OFF，bit4 GX_CLK_OFF；不作门槛 */
+#define A8XX_CX_MISC_SLICE_ENABLE_FINAL 0x27887u       /* gen8_reg.h (Alor) */
 #define A8XX_CX_MISC_SW_FUSE_VALUE      0x27C00u       /* SCM 之后读，光追位进 GpuInfo */
 #define A8XX_CX_MISC_SW_FUSE_FREQ_LIMIT_STATUS 0x27C05u /* 只记录：[8:0] FINALFREQLIMIT，bit24 SOFTSKUDISABLED */
 #define A8XX_CX_MISC_INT_GPU_CC_IRQ     (1u << 31)
@@ -1478,11 +1498,12 @@ A830_STATIC_ASSERT(A830_RBBM_INTERFACE_HANG_INT_CNTL_VALUE == (A8XX_RBBM_INTERFA
                    A830_RBBM_SLICE_INTERFACE_HANG_INT_CNTL_VALUE == A8XX_RBBM_INTERFACE_HANG_INT_CNTL_EN, "hang detect (ARCH 4.8 step 11)");
 /* UCHE/UBWC/GBIF（ARCH 4.8、4.14、4.15） */
 A830_STATIC_ASSERT(A830_GMEM_BASE == 0x4000000ull && A830_GMEM_BASE % 0x4000000ull == 0u &&
-                   A830_GMEM_BASE + A830_GMEM_BYTES <= A830_GPU_VA_CLIENT_BASE, "GMEM window 0x4000000, 12 MiB");
+                   A830_GMEM_BASE + A830_GMEM_BYTES <= A830_GPU_VA_CLIENT_BASE, "GMEM window must not overlap client VA");
 A830_STATIC_ASSERT(A830_UCHE_CLIENT_PF_VALUE == ((1u << 7) | 1u), "UCHE_CLIENT_PF 0x81");
 A830_STATIC_ASSERT(A830_UBWC_HBB == 3u && A830_GRAS_NC_MODE_CNTL_VALUE == (A830_UBWC_HBB << 5) &&
-                   A830_RB_CCU_NC_MODE_CNTL_VALUE == ((A830_UBWC_HBB_HI << 3) | (A830_UBWC_HBB_LO << 1)) &&
-                   A830_RB_CMP_NC_MODE_CNTL_VALUE == ((A830_UBWC_MODE_TAG << 15) | (A830_UBWC_RGB565_PREDICATOR << 2) |
+                   A830_RB_CCU_NC_MODE_CNTL_VALUE == ((A830_UBWC_YUV_NOT_COMP_TO_FC << 6) | (A830_UBWC_HBB_HI << 3) | (A830_UBWC_HBB_LO << 1)) &&
+                   A830_RB_CMP_NC_MODE_CNTL_VALUE == ((A830_UBWC_MODE_TAG << 15) | (A830_UBWC_YUV_NOT_COMP_TO_FC << 6) |
+                                                      (A830_UBWC_RGB565_PREDICATOR << 2) |
                                                       (A830_UBWC_AMSBC << 1)) &&
                    A830_SP_NC_MODE_CNTL_VALUE == ((A830_UBWC_HBB_HI << 10) | (A830_UBWC_UAVFLAGPRD_INV << 4) | (A830_UBWC_HBB_LO << 1)) &&
                    A830_TPL1_NC_MODE_CNTL_VALUE == ((A830_UBWC_HBB_HI << 4) | (A830_UBWC_HBB_LO << 1)), "UBWC NC_MODE values (ARCH 4.8 step 7)");
@@ -1663,12 +1684,27 @@ A830_STATIC_ASSERT(PKX110_PANEL_FRAME_BYTES == 0xC3F000u && PKX110_SCANOUT_BUF(2
 #define A8XX_SP_A2D_OUTPUT_INFO_VALUE(type, fmt) ((((uint32_t)(type) & 3u) << 1) | (((uint32_t)(fmt) & 0xFFu) << 3) | (0xFu << 12))
 #define A8XX_TPL1_A2D_BLT_CNTL_TYPE(t)  (((uint32_t)(t) & 7u) << 29)
 #define A8XX_REG_XY(x, y)               (((uint32_t)(x) & 0x3FFFu) | (((uint32_t)(y) & 0x3FFFu) << 16))
-/* A830 sysmem 的 CCU 布局（Mesa fd6_calc_gmem_cache_offsets，A830：6 个 CCU、12 MiB GMEM）：深度 0x870000、颜色 0x9F0000 */
+/* Mesa 41040220 freedreno_devices.py, fd6_gmem_cache.h, a6xx.xml:
+ * VPC, then color and depth, allocated from the end of GMEM per CCU. */
+#if defined(XNU_SOC_SM8845)
+#define A830_CCU_SYSMEM_COLOR_OFFSET (A830_GMEM_BYTES - A830_SHADER_PROCESSORS * (24u + 128u + 48u + 128u) * 1024u)
+#define A830_CCU_SYSMEM_DEPTH_OFFSET (A830_CCU_SYSMEM_COLOR_OFFSET - A830_SHADER_PROCESSORS * 192u * 1024u)
+#define A830_CCU_DEPTH_FRACTION 3u /* THREE_QUARTER */
+#else
+#define A830_CCU_DEPTH_FRACTION 0u
 #define A830_CCU_SYSMEM_DEPTH_OFFSET    0x00870000u
 #define A830_CCU_SYSMEM_COLOR_OFFSET    0x009F0000u
-#define A830_RB_CCU_CACHE_CNTL_SYSMEM   ((A830_CCU_SYSMEM_COLOR_OFFSET >> 12) | ((A830_CCU_SYSMEM_DEPTH_OFFSET >> 12) << 16))
+#endif
+#define A830_RB_CCU_CACHE_CNTL_SYSMEM ((A830_CCU_SYSMEM_COLOR_OFFSET >> 12) | \
+    ((A830_CCU_SYSMEM_DEPTH_OFFSET >> 12) << 16) | (A830_CCU_DEPTH_FRACTION << 30))
 
-A830_STATIC_ASSERT(A830_RB_CCU_CACHE_CNTL_SYSMEM == 0x087009F0u, "A8XX RB_CCU_CACHE_CNTL for sysmem");
+A830_STATIC_ASSERT(A830_CCU_SYSMEM_DEPTH_OFFSET < A830_CCU_SYSMEM_COLOR_OFFSET &&
+                   A830_CCU_SYSMEM_COLOR_OFFSET < A830_GMEM_BYTES, "cache offsets inside GMEM");
+#if defined(XNU_SOC_SM8845)
+A830_STATIC_ASSERT(A830_RB_CCU_CACHE_CNTL_SYSMEM == 0xc0580118u, "A829 sysmem CCU configuration");
+#else
+A830_STATIC_ASSERT(A830_RB_CCU_CACHE_CNTL_SYSMEM == 0x087009F0u, "A830 sysmem CCU configuration");
+#endif
 A830_STATIC_ASSERT(A8XX_A2D_BLT_CNTL(A8XX_FMT6_32_UINT, A8XX_R2D_INT32) == 0x07F04B80u, "A2D_BLT_CNTL: solid R32_UINT, mask 0xf");
 A830_STATIC_ASSERT(A830_HFI_BW_DDR_DATA + A830_HFI_BW_MAX_LEVELS * A830_HFI_BW_MAX_DDR_CMDS == A830_HFI_BW_TABLE_DWORDS,
                    "hfi_bwtable_cmd field indexes span the 160-dword table");

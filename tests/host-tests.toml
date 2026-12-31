@@ -575,6 +575,8 @@ for f in "$t"/tests/kernel/{gpu-device,sparse-memory}.cpp drivers/soc/gpu/tests/
   # leaves the ASan fill intact. Use the model's initial zero fill there.
   ASAN_OPTIONS=detect_leaks=0${darwin_fill:-} "$OUT/t"
 done
+c++ -std=c++23 $flags -DXNU_SOC_SM8845=1 drivers/soc/gpu/tests/a830-scale.cpp "$OUT/obj/"*.o -pthread -o "$OUT/scale-alor"
+ASAN_OPTIONS=detect_leaks=0${darwin_fill:-} "$OUT/scale-alor"
 '''
 
 [[test]]

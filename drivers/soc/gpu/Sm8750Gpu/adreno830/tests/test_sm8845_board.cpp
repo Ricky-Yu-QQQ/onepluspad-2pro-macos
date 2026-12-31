@@ -4,6 +4,7 @@
 #include "Sm8750Tsens.h"
 #include "Adreno830Board.h"
 #include "GpuInputs.h"
+#include "platform/sm8845/AlorGpuTopology.h"
 #include <cassert>
 #include <cstdio>
 
@@ -18,6 +19,21 @@ static_assert(SM8750_GPU_IRQ_HFI == 336 && SM8750_GPU_IRQ_SMMU_GLOBAL == 706 && 
 static_assert(tm.phys == 0xc22e000 && tm.bytes == Sm8750TsensTmBytes && SM8750_GPU_UBWC_MODE == 6);
 static_assert(zap.phys == 0x9959a000 && zap.bytes == 0x2000 && ipcc.phys == 0x1106000 && drv.phys == 0x18920000);
 static_assert(supported[0] == 0x2ad && supported[1] == 0x2d7);
+constexpr uint32_t rawId = 0x44030a00;
+static_assert(!alorTopology(0, 3).chipId && !alorTopology(rawId, 0).chipId);
+static_assert(alorTopology(rawId, 1).gmemBytes == 1216 * 1024);
+static_assert(alorTopology(rawId, 2).chipId == 0x44030a10);
+static_assert(alorTopology(rawId, 3).chipId == 0x44030a20);
+static_assert(alorTopology(rawId, 0xfffffffbu).gmemBytes == 2432 * 1024);
+static_assert(alorTopology(rawId, 4).gmemBytes == 1216 * 1024);
+static_assert(alorTopology(rawId, 5).gmemBytes == 2432 * 1024);
+static_assert(alorTopology(rawId, 6).gmemBytes == 2432 * 1024);
+static_assert(!alorTopology(rawId, 7).chipId && !alorTopology(rawId, 8).chipId);
+static_assert(alorTopology(0x44030a20, 3).chipId == 0x44030a20);
+static_assert(alorMesaProfile(alorTopology(rawId, 3)) && alorMesaProfile(alorTopology(rawId, 5)));
+static_assert(alorMesaProfile(alorTopology(rawId, 6)) && !alorMesaProfile(alorTopology(rawId, 2)));
+static_assert(!alorMesaProfile(alorTopology(0x44050001, 3)) && !alorMesaProfile(alorTopology(rawId | 1, 3)));
+static_assert(!alorTopology(0x44030a10, 3).chipId && !alorTopology(0x44030a20, 1).chipId);
 
 constexpr uint32_t toc = 0x1ff000, base = 0x1000, item = base + 0x30;
 uint32_t words[0x200000/4];

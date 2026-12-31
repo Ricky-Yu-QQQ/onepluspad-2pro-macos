@@ -6,6 +6,9 @@
 #include "Adreno830Start.h"
 #include "Adreno830Status.h"
 #include "A830Regs.h"
+#if defined(XNU_SOC_SM8845)
+#include "platform/sm8845/AlorGpuTopology.h"
+#endif
 #include "A830CxGate.h"
 #include "A830Votes.h"
 #include "A830Smmu.h"
@@ -69,6 +72,9 @@ struct Adreno830Device {
     bool started,running;
     /* S0 */
     Sm8750RpmhResources rpmh;
+#if defined(XNU_SOC_SM8845)
+    AlorGpuTopology topology;
+#endif
     Sm8750SocInfo soc;
     uint32_t speed_bin;                 /* A830VotesNoFuse when the fuse read failed */
     Sm8750GpuLevelTable levels;
@@ -825,6 +831,17 @@ IOReturn stageSecureCx(Adreno830Device *d,Adreno830Failure *f)
         return refuse(f,A830S2StepDdr,A830ReasonRpmh,d->host.last.step,uint64_t(int64_t(rc)),kbps,kIOReturnIOError);
     /* The software fuses (a non-zero value also shows TZ ran INIT_REGS, 4.4.2). TCM_RET_CNTL read only. */
     adreno830_status_step(A830S2StepFuse);
+#if defined(XNU_SOC_SM8845)
+    /* gen8_get_gpu_slice_info runs after GPU_INIT_REGS. Check the
+     * exact CCU profile before the first command stream uses GMEM. */
+    uint32_t enabled=0;
+    if(!readDword(A8XX_CX_MISC_SLICE_ENABLE_FINAL,&enabled))
+        return refuse(f,A830S2StepFuse,A830ReasonReadback,A8XX_CX_MISC_SLICE_ENABLE_FINAL,0,0,kIOReturnIOError);
+    d->topology=alorTopology(d->soc.gpu_chip_id,enabled);
+    if(!alorMesaProfile(d->topology))
+        return refuse(f,A830S2StepFuse,A830ReasonUnsupported,A8XX_CX_MISC_SLICE_ENABLE_FINAL,
+                      d->topology.chipId,0x44030a20,kIOReturnUnsupported);
+#endif
     d->fuses=dwordOr(A8XX_CX_MISC_SW_FUSE_VALUE,0);
     s.aux[4]=d->fuses|uint64_t(dwordOr(A8XX_CX_MISC_SW_FUSE_FREQ_LIMIT_STATUS,0))<<32;
     (void)dwordOr(A8XX_CX_MISC_TCM_RET_CNTL,0);
@@ -1391,9 +1408,14 @@ IOReturn stageMetal(Adreno830Device *d,Adreno830Failure *f)
     const Adreno830Board *b=d->board;
     adreno830_status_step(A830S9StepPublish);
     GpuInfo info{};
-    info.chip_id=b->chip_id;info.flags=GpuInfoCached;
+#if defined(XNU_SOC_SM8845)
+    info.chip_id=d->topology.chipId;info.gmem_bytes=d->topology.gmemBytes;
+#else
+    info.chip_id=b->chip_id;info.gmem_bytes=A830_GMEM_BYTES;
+#endif
+    info.flags=GpuInfoCached;
     if(d->fuses&A8XX_CX_MISC_SW_FUSE_RAYTRACING)info.flags|=GpuInfoRayTracing;
-    info.gmem_base=A830_GMEM_BASE;info.gmem_bytes=A830_GMEM_BYTES;info.uche_trap_base=A830_UCHE_TRAP_ADDR;
+    info.gmem_base=A830_GMEM_BASE;info.uche_trap_base=A830_UCHE_TRAP_ADDR;
     info.highest_bank_bit=b->highest_bank_bit;info.ubwc_swizzle=A830_UBWC_SWIZZLE;info.ubwc_version=b->ubwc_mode;
     info.macrotile_mode=A830_UBWC_MACROTILE_MODE;info.cores=A830_SHADER_PROCESSORS;
     info.max_bo_bytes=GpuMemoryMaxBytes;info.budget_bytes=d->budget_bytes=uint64_t(b->memory_mib)<<20;
