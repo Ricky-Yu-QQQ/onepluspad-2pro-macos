@@ -719,7 +719,7 @@ paths = ["drivers/soc/gpu/", "pins/turnipmetal.lock.toml", "tools/build-support/
 needs = ["TURNIPMETAL"]
 run = '''
 t=$(tools/build-support/turnipmetal.py "$OUT")
-python3 drivers/soc/gpu/Sm8750Gpu/adreno830/tests/run-host-tests.py --turnipmetal "$t" --out "$OUT" test_sm8750_aossqmp test_sm8750_scm test_sm8750_socinfo test_sm8750_tsens
+python3 drivers/soc/gpu/Sm8750Gpu/adreno830/tests/run-host-tests.py --turnipmetal "$t" --out "$OUT" test_sm8750_aossqmp test_sm8750_scm test_sm8750_socinfo test_sm8750_tsens test_sm8845_board
 '''
 
 [[test]]

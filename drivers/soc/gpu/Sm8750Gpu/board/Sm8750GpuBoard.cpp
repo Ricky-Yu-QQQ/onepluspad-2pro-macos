@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // piano (Xiaomi Pad 8 Pro, SM8750) board glue of the A830 driver. Derived from UniXNU-Pagani_SM8750 package/PaganiGpuBoard.cpp
 // (25b1109, BSD-2-Clause-Patent, the OnePlus 13T's board): it fills Adreno830Board from the generated device-tree constants
-// (ErhaiGpuInputs.h) and the embedded firmware, parses the boot arguments and runs
+// (GpuInputs.h) and the embedded firmware, parses the boot arguments and runs
 // adreno830_start(). Every hardware action belongs to the driver. Changes against the 13T board:
 //  - the boot arguments are sm8750-gpu-* (and sm8750-screenoff, sm8750-diag): the getter maps the driver's pagani-* names, so the driver's
 //    knob table stays as upstream ships it;
@@ -20,7 +20,7 @@
 #include "platform/sm8845/AlorGpuLevels.h"
 #endif
 #include "Sm8750SocInfo.h"
-#include "ErhaiGpuInputs.h"
+#include "GpuInputs.h"
 #include "VendorFirmware.h"
 #include "Sm8750Gpu.h"
 
@@ -167,6 +167,9 @@ uint32_t measuredSocId(uint32_t *found)
   map->release();
   if (status != Sm8750SocInfoOk) return SM8750_GPU_SOC_ID;
   *found = info.id;
+#if defined(XNU_SOC_SM8845)
+  board.chip_id = info.gpu_chip_id;
+#endif
   for (uint32_t id : socIds)
     if (info.id == id) return id;
   return SM8750_GPU_SOC_ID;
@@ -180,8 +183,9 @@ extern "C" IOReturn sm8750_a830_board_start(void)
   fillBoard(&board);
   uint32_t smemId = 0;
   board.soc_id = measuredSocId(&smemId);
-  sm8750_a830_note("board: SMEM socinfo id %u, board soc_id %u (boot DT %u, DT SoCs " SM8750_GPU_SOC_IDS_TEXT ")", smemId, board.soc_id,
-                  SM8750_GPU_SOC_ID);
+  if (!board.soc_id || !board.chip_id) return kIOReturnUnsupported;
+  sm8750_a830_note("board: SMEM socinfo id %u, board soc_id %u (DT SoCs " SM8750_GPU_SOC_IDS_TEXT "), GPU chip %#x",
+                  smemId, board.soc_id, board.chip_id);
   Adreno830ParseKnobs(&board, bootArgument, nullptr);
   sm8750_a830_note("board: knobs status=%u irq=%u dcvs=%u actlr=%#x, GPU memory %u MiB of %llu, %u MiB kept for the render server",
                   board.knobs.status, board.knobs.irq, board.knobs.dcvs, board.knobs.actlr,

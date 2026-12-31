@@ -171,6 +171,46 @@ uint32_t Sm8750SocCode(uint32_t fmt, uint32_t feature_code, uint32_t pcode)
     return (pc & 0xffff) << 16 | fc;
 }
 
+#if defined(XNU_SOC_SM8845)
+/* Alor uses qcom,adreno-gpu-gen8-9-0 without qcom,chipid. Linux socinfo.c
+ * enumerates {type, chip_id, vulkan_id, name[32]} from item 137. Only
+ * inspect the integer fields, keeping rd() bounded to that item. */
+static Sm8750SocInfoStatus gpu_part(Ctx *c)
+{
+    enum { MapOffset = 0xb8, MapCount = 0xbc, RecordBytes = 44, MaxParts = 17, Gpu = 1 };
+    static const uint8_t header[] = {0xc0, 0xc4, 0xcc, 0xd8, 0xdc, 0xe0, 0xe4, 0xec}; /* 0.16 .. 0.23 */
+    const uint32_t version = c->info->fmt - Sm8750SocInfoFmtFeature;
+    const uint32_t item = c->info->item_offset, bytes = c->info->item_bytes;
+    if (version >= sizeof header || bytes < header[version])
+        return Sm8750SocInfoShort;
+    Sm8750SocInfoStatus s;
+    uint32_t offset, count, chip = 0;
+    if ((s = rd(c, item + MapOffset, &offset)) || (s = rd(c, item + MapCount, &count)))
+        return s;
+    if ((offset & 3) || offset < header[version] || offset > bytes || !count || count > MaxParts ||
+        count > (bytes - offset) / RecordBytes)
+        return Sm8750SocInfoCorrupt;
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t at = item + offset + i * RecordBytes;
+        uint32_t type;
+        if ((s = rd(c, at, &type)))
+            return s;
+        if (type != Gpu)
+            continue;
+        if (chip)
+            return Sm8750SocInfoCorrupt;
+        if ((s = rd(c, at + 4, &chip)))
+            return s;
+        if (!chip)
+            return Sm8750SocInfoCorrupt;
+    }
+    if (!chip)
+        return Sm8750SocInfoCorrupt;
+    c->info->gpu_chip_id = chip;
+    return Sm8750SocInfoOk;
+}
+#endif
+
 Sm8750SocInfoStatus Sm8750SocInfoRead(const Sm8750SocInfoIo *smem, Sm8750SocInfo *info)
 {
     Sm8750SocInfoStatus s;
@@ -200,7 +240,11 @@ Sm8750SocInfoStatus Sm8750SocInfoRead(const Sm8750SocInfoIo *smem, Sm8750SocInfo
     }
     info->soc_code = Sm8750SocCode(info->flags & Sm8750SocInfoFlagNoFeature ? 0 : info->fmt, info->feature_code,
                                    info->pcode);
+#if defined(XNU_SOC_SM8845)
+    return gpu_part(c);
+#else
     return Sm8750SocInfoOk;
+#endif
 }
 
 Sm8750SocInfoStatus Sm8750SpeedBinRead(const Sm8750SocInfoIo *qfprom, uint32_t offset, unsigned shift, unsigned bits,

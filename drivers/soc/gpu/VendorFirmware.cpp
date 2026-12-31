@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 #include "VendorFirmware.h"
 #include "NativeAdrenoSha256.h"
+#if !defined(XNU_SOC_SM8845)
 #include "StockFirmware.h"
+#endif
 #include <libkern/c++/OSData.h>
 #include <string.h>
 
@@ -10,6 +12,11 @@ static OSDictionary *owner;
 
 IOReturn retainVendorFirmware(OSDictionary *files)
 {
+#if defined(XNU_SOC_SM8845)
+    // No verified OPD2515 stock manifest yet. Never hand any files to the worker.
+    (void)files;
+    return kIOReturnUnsupported;
+#else
     Adreno830Firmware images[4] = {};
     static_assert(sizeof(images) == sizeof(gpuFirmware));
     static_assert(sizeof(kFiles) / sizeof(kFiles[0]) == sizeof(images) / sizeof(images[0]));
@@ -32,6 +39,7 @@ IOReturn retainVendorFirmware(OSDictionary *files)
     }
     memcpy(gpuFirmware, images, sizeof(images));
     return kIOReturnSuccess;
+#endif
 }
 
 // Called only when creation of the worker failed, before a GPU access.

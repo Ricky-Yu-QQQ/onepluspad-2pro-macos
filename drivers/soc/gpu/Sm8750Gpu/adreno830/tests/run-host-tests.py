@@ -69,7 +69,9 @@ class Runner:
         (host / 'kern/clock.h').write_text('#include "Adreno830HostClock.h"\n')
         folders = (host, TESTS, self.doubles, ROOT, COMMON / 'include', COMMON / 'scm', COMMON / 'rpmh',
                    self.core, self.core / 'ArmSmmu4K', PM4, ROOT / 'platform/sm8750')
-        soc = ['-DXNU_SOC_SM8845=1'] if test.stem.startswith('test_sm8845_') else []
+        soc = []
+        if test.stem.startswith('test_sm8845_'):
+            soc = ['-DXNU_SOC_SM8845=1', '-I', REPO / 'drivers/board/opd2515/gpu']
         return [flag for folder in folders for flag in ('-I', folder)] + self.macos + soc
 
     def kit_objects(self):

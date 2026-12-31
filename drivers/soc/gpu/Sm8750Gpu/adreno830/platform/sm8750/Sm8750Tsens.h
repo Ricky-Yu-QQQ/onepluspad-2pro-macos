@@ -38,8 +38,12 @@ enum {
     Sm8750TsensStatusStride = 4,
     Sm8750TsensValidBit = 1 << 21,
     Sm8750TsensTempMask = 0xfff,            /* signed 12 bits, deci-Celsius */
-    Sm8750TsensGpuFirst = 1,                /* gpuss-0 */
-    Sm8750TsensGpuLast = 8,                 /* gpuss-7 */
+#if defined(XNU_SOC_SM8845)
+    Sm8750TsensGpuFirst = 0,                /* Alor TSENS5, gpuss-0..7 */
+#else
+    Sm8750TsensGpuFirst = 1,                /* Erhai TSENS2, gpuss-0..7 */
+#endif
+    Sm8750TsensGpuLast = Sm8750TsensGpuFirst + 7,
     Sm8750TsensGpuSensors = 8,
     Sm8750TsensReadTries = 3,               /* reads of one sensor while VALID is low */
 
@@ -57,8 +61,8 @@ enum {
 /* One read of the eight GPU sensors. */
 typedef struct Sm8750TsensSample {
     int32_t max_deci;                       /* hottest VALID sensor in deci-Celsius; 0 when valid == 0 */
-    uint32_t valid;                         /* bit (n - 1) set: sensor n was VALID */
-    uint32_t hottest;                       /* sensor number (1..8) of max_deci, 0 when none */
+    uint32_t valid;                         /* bit (n - first) set: sensor n was VALID */
+    uint32_t hottest;                       /* sensor number of max_deci when valid != 0 */
     uint32_t reads;                         /* register reads done, retries included */
     int16_t deci[Sm8750TsensGpuSensors];    /* per sensor, 0 when not VALID */
     uint32_t raw[Sm8750TsensGpuSensors];    /* last TM_Sn_STATUS read per sensor */
@@ -67,7 +71,7 @@ typedef struct Sm8750TsensSample {
 /* Decode one TM_Sn_STATUS word: returns 1 and the sign-extended deci-Celsius value when VALID is set, else 0 (deci 0). */
 int Sm8750TsensDecode(uint32_t status, int32_t *deci);
 
-/* Read sensors 1..8 (each retried up to Sm8750TsensReadTries times while VALID is clear). Ok when at least one sensor
+/* Read the eight GPU sensors (each retried up to Sm8750TsensReadTries times while VALID is clear). Ok when at least one sensor
  * was VALID; NoData when none was; Argument without a window. `out` is always filled. */
 int Sm8750TsensReadGpu(const Sm8750TsensIo *tm, Sm8750TsensSample *out);
 

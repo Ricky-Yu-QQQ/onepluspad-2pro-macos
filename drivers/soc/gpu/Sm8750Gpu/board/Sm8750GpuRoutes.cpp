@@ -2,7 +2,7 @@
 #include <IOKit/IOLib.h>
 #include <IOKit/IODeviceMemory.h>
 #include "Sm8750Gpu.h"
-#include "ErhaiGpuInputs.h"
+#include "GpuInputs.h"
 #include "Adreno830Board.h"
 #include "A830Regs.h"
 

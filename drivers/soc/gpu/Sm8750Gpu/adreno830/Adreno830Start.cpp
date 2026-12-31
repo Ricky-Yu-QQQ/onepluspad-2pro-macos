@@ -630,9 +630,13 @@ IOReturn stageInputs(Adreno830Device *d,Adreno830Failure *f)
     s.soc_id=d->soc.id;s.aux[0]|=A830S0SocId;
     if(!(d->soc.flags&Sm8750SocInfoFlagNoFeature)) {s.feature_code=d->soc.feature_code;s.aux[0]|=A830S0FeatureCode;}
     if(d->soc.id!=b->soc_id)return refuse(f,A830S0StepSocId,A830ReasonSocInfo,b->smem.phys,d->soc.id,b->soc_id,kIOReturnUnsupported);
+#if defined(XNU_SOC_SM8845)
+    if(d->soc.gpu_chip_id!=b->chip_id)
+        return refuse(f,A830S0StepSocId,A830ReasonSocInfo,b->smem.phys,d->soc.gpu_chip_id,b->chip_id,kIOReturnUnsupported);
+#endif
     /* Speed-bin fuse (4.1.3): read and recorded; a failed read leaves the common table (no bin can match). */
     d->speed_bin=A830VotesNoFuse;
-    if(mapWindow(A830WinQfprom,b->qfprom,f,A830S0StepMap+2)==kIOReturnSuccess) {
+    if(b->speedbin_bits && mapWindow(A830WinQfprom,b->qfprom,f,A830S0StepMap+2)==kIOReturnSuccess) {
         const Sm8750SocInfoIo qfprom={reinterpret_cast<void *>(uintptr_t(A830WinQfprom)),socRead};
         uint32_t bin=0;
         if(Sm8750SpeedBinRead(&qfprom,b->qfprom_speedbin_offset,0,b->speedbin_bits,&bin)==Sm8750SocInfoOk) {

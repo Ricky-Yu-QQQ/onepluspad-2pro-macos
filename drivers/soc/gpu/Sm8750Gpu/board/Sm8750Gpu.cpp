@@ -966,7 +966,7 @@ bool Sm8750Gpu::start(IOService *provider)
     setProperty("IOPlatformWakeAction", kActionPriority, 32);
   }
   // The async line ring is not allocated yet: use the direct startup IOLog channel.
-  sm8750_a830_note("start: A830 chip %#x", 0x44050001u);
+  sm8750_a830_note("start: waiting for board GPU firmware");
   thread_t thread = nullptr;
   gRing.text = static_cast<char (*)[RingBytes]>(IOMallocZero(size_t(RingLines) * RingBytes));
   if (!gRing.text || kernel_thread_start(logger, nullptr, &thread) != KERN_SUCCESS) {

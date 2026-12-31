@@ -70,6 +70,9 @@ enum {
 };
 
 typedef struct {
+#if defined(XNU_SOC_SM8845)
+    uint32_t gpu_chip_id;                      /* type 1 in socinfo's part name map */
+#endif
     uint32_t fmt, id, revision;                /* socinfo fmt, id (618 on PKX110), ver */
     uint32_t raw_id, raw_revision;             /* 0 when fmt < 0.2 */
     uint32_t feature_code, pcode;              /* as stored; 0 when absent */
