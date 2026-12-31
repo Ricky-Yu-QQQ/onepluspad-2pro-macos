@@ -98,19 +98,54 @@ def extract(path):
 def board_reserved_regions(board_cfg=None):
     """Return (ramoops_start, ramoops_size, [(start, end), ...]) for the board."""
     files = runpy.run_path(str(ROOT / 'tools/board.py'))
-    dts = files['DTS'].read_text()
-    board = dts.split('reserved-memory {', 1)[1].split('\n    };', 1)[0]
-    regions = []
-    for cells in re.findall(r'\breg\s*=\s*<([^>]+)>', board):
-        regions.extend(pairs(struct.pack('>4I', *(int(x, 0) for x in cells.split()))))
-    # Android's adspslpi reservation can end inside the image window checked by Sm8750Adsp.
+    dts = re.sub(r'//[^\n]*|/\*.*?\*/', '', files['DTS'].read_text(), flags=re.S)
+    # Board DTSs use a single level of literal 2+2-cell ranges here.
+    block = re.search(r'\breserved-memory\s*\{((?:[^{}]|\{[^{}]*\})*)\}\s*;', dts)
+    if not block:
+        raise ValueError('Missing board reserved-memory')
+    board = block[1]
+
+    def cells(props, name, count):
+        fields = re.findall(r'(?:^|;)\s*' + name + r'\s*=\s*<([^>]+)>\s*(?=;)', props)
+        if len(fields) != 1:
+            raise ValueError(f'Expected one reserved-memory {name}')
+        words = [int(x, 0) for x in fields[0].split()]
+        if len(words) != count or any(not 0 <= x < 2**32 for x in words):
+            raise ValueError('Expected literal 32-bit reserved-memory cells')
+        return [hi << 32 | lo for hi, lo in zip(words[::2], words[1::2])]
+
     if board_cfg is None:
         board_cfg = files['CONFIG']
+    fixed = board_cfg.get('boot', {}).get('firmware', {}).get('ramoops_base')
+    consoles = []
+    regions = []
+    for node, props in re.findall(r'([-\w,@]+)\s*\{([^{}]*)\}', board):
+        if node == 'ramoops-region':
+            # An allocation request has no fixed address. Honor any actual ABL reg
+            # in the live map, but never manufacture a console at address zero.
+            size, = cells(props, 'size', 2)
+            lo, span = cells(props, 'alloc-ranges', 4)
+            if fixed is not None or re.search(r'\breg\b', props) or not 0 < size <= span or lo + span > 2**64:
+                raise ValueError('Invalid dynamic ramoops reservation')
+            consoles.append((0, 0))
+            continue
+        a, n = cells(props, 'reg', 4)
+        if n == 0 or a + n >= 1 << 64:
+            raise ValueError('Invalid board reserved-memory interval')
+        regions.append((a, a + n))
+        if node.startswith('ramoops@'):
+            if not a or a != int(node.split('@')[1], 16) or fixed not in (None, a):
+                raise ValueError('Inconsistent board ramoops address')
+            consoles.append((a, n))
+    if len(consoles) != 1:
+        raise ValueError('Expected one board ramoops description')
+
+    # A live adspslpi reservation can end inside the image window checked by Sm8750Adsp.
     adsp = board_cfg['adsp']
-    regions.append((adsp['image_base'], adsp['image_base'] + adsp['image_size']))
-    match = re.search(r'ramoops@[0-9a-f]+\s*\{[^}]*reg\s*=\s*<([^>]+)>', dts)
-    ra, rb = pairs(struct.pack('>4I', *(int(x, 0) for x in match[1].split())))[0]
-    return ra, rb - ra, regions
+    base, size = adsp['image_base'], adsp['image_size']
+    if not any(a <= base and base + size <= b for a, b in regions):
+        regions.append((base, base + size))
+    return *consoles[0], regions
 
 
 def render_board_reserved_header(board_cfg=None):

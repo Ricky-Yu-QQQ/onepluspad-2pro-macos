@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: BSD-2-Clause-Patent
 """Host ASan+UBSan oracle tests for boot/darwin/ErhaiMemoryFdt.c and dynamic ADT memory patching."""
 import json
+import os
+import shutil
 from pathlib import Path
 import re
 import runpy
@@ -9,6 +11,7 @@ import struct
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[2]
 MEMORY = runpy.run_path(str(REPO / 'tools/erhai-memory.py'))
@@ -130,7 +133,7 @@ def parse_adt_chosen(blob):
     return chosen
 
 
-class DynamicMemoryTest(unittest.TestCase):
+class MemoryProbe(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
@@ -160,6 +163,74 @@ class DynamicMemoryTest(unittest.TestCase):
         out = subprocess.check_output([str(self.bin), 'parse', str(dtb_path), str(self.base_file)], text=True)
         return json.loads(out)
 
+
+class IvyMemoryTest(MemoryProbe):
+    board = REPO / 'boards/opd2515'
+
+    @classmethod
+    def setUpClass(cls):
+        with patch.dict(os.environ, BOARD_DIR=str(cls.board)):
+            super().setUpClass()
+
+    def setUp(self):
+        env = patch.dict(os.environ, BOARD_DIR=str(self.board))
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_omitted_and_short_live_reservations(self):
+        zero, size, fixed = MEMORY['board_reserved_regions']()
+        self.assertEqual((zero, size), (0, 0))
+        self.assertEqual(len(fixed), 19)
+        self.assertEqual(list(map(list, fixed)), MEMORY['merge'](list(map(list, fixed))))
+        for hole in ((0x99500000, 0x9959c000), (0x99f00000, 0xa3c00000), (0xa4080000, 0xa4a40000),
+                     (0xa7f00000, 0xa7f08000), (0xd4e23000, 0xd5100000), (0x880000000, 0x886000000)):
+            self.assertIn(hole, fixed)
+        banks = [(0x80000000, 0x80000000), (0x880000000, 0x280000000)]
+        props = [('#address-cells', u32(2)), ('#size-cells', u32(2))]
+        path = self.root / 'ivy.dtb'
+        for live in ([], [(0x9f100000, 0x1000), (0x900000000, 0x240000)]):
+            path.write_bytes(build_fdt(('', props, [
+                ('ddr-regions', [(f'region{i}', reg_pairs(row)) for i, row in enumerate(banks)], []),
+                ('memory', [('device_type', b'memory\0'), ('reg', reg_pairs(*banks))], []),
+                ('reserved-memory', props, [(f'held@{a:x}', [('reg', reg_pairs((a, n)))], []) for a, n in live]),
+            ])))
+            c = self.run_parse(path)
+            self.assertTrue(c['ok'])
+            self.assertFalse(c['plan_ok'])  # Erhai's FD still requires a fixed console.
+            layout = MEMORY['extract'](path)
+            self.assertEqual(c['outside'] + c['main'], MEMORY['subtract'](layout['granted'], layout['reserved']))
+            self.assertEqual(c['main'][0][0], 0x886000000)
+            self.assertEqual(c['excluded'], [[0x900000000, 0x900240000]] if live else [])
+            for lo, hi in c['outside'] + c['main']:
+                self.assertFalse(any(lo < end and hi > start for start, end in fixed))
+            self.assertIn([0x9959c000, 0x99f00000], c['outside'])
+        for grant in ([], [('ddr-regions', [('region0', reg_pairs(banks[0]))], [])],
+                      [('memory', [('device_type', b'memory\0'), ('reg', reg_pairs(*banks))], [])]):
+            path.write_bytes(build_fdt(('', props, [('reserved-memory', props, []), *grant])))
+            self.assertFalse(self.run_parse(path)['ok'])
+
+    def test_reject_inconsistent_console_layout(self):
+        temp = self.root / 'board'
+        shutil.copytree(self.board, temp)
+        dts = temp / 'opd2515.dts'
+        source = dts.read_text()
+        with patch.dict(os.environ, BOARD_DIR=str(temp)):
+            for old, new in [('ramoops-region', 'ignored'), ('size = <0 0x240000>', 'size = <0 0>'),
+                             ('size = <0 0x240000>', 'size = <0>'), ('alloc-ranges', 'no-range'),
+                             ('ramoops-region {', 'ramoops-region { reg = <1 0 0 0x1000>;'),
+                             ('ramoops-region {', 'ramoops@1000 { reg = <0 0x1000 0 0x1000>; }; ramoops-region {')]:
+                self.assertIn(old, source)
+                dts.write_text(source.replace(old, new))
+                with self.subTest(new=new), self.assertRaises(ValueError):
+                    MEMORY['board_reserved_regions']()
+            dts.write_text(source)
+            cfg = runpy.run_path(str(REPO / 'tools/board.py'))['CONFIG']
+            cfg['boot']['firmware']['ramoops_base'] = 0x9fff00000
+            with self.assertRaises(ValueError):
+                MEMORY['board_reserved_regions'](cfg)
+
+
+class DynamicMemoryTest(MemoryProbe):
     def assert_matches_python_oracle(self, dtb_path):
         extracted = MEMORY['extract'](dtb_path)
         py_layout = MEMORY['physical_layout'](extracted['banks'], extracted['granted'], extracted['reserved'])

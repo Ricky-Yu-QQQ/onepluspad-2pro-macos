@@ -2173,6 +2173,8 @@ run = "python3 drivers/soc/sensors/Sm8750Sensors/tests/run-host-tests.py"
 [[test]]
 name = "dynamic-memory"
 paths = [
+  "boards/opd2515/",
+  "tools/board.py",
   "boot/darwin/ErhaiMemoryFdt.h",
   "boot/darwin/ErhaiMemoryFdt.c",
   "boot/darwin/DarwinBundle.h",

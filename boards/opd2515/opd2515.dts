@@ -12,6 +12,42 @@
 		device_type = "memory";
 		/* XNU_RAM_REG */
 	};
+
+	// Enabled fixed intervals, merging only overlapping or adjoining ranges.
+	// OPD2515 CN01 A.32 base 5 with Ivy overlays 1, 2 and 6, reserved-memory.
+	// See alor-reserved-memory.dtsi:10-293 and alor.dtsi:343-396. The four
+	// disabled QDSS, DSM and MPSS entries do not confer a grant.
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+		hyp-pdp@80000000 { reg = <0 0x80000000 0 0x1400000>; no-map; };
+		xbl-log@81a00000 { reg = <0 0x81a00000 0 0x60000>; no-map; };
+		aop-uefi-log@81c00000 { reg = <0 0x81c00000 0 0xf4000>; no-map; };
+		secdata-qup@81cff000 { reg = <0 0x81cff000 0 0x779000>; no-map; };
+		pvm-hyp@824a0000 { reg = <0 0x824a0000 0 0x160000>; no-map; };
+		tz-stat@82700000 { reg = <0 0x82700000 0 0x100000>; no-map; };
+		modem-dtb-gpu@99500000 { reg = <0 0x99500000 0 0x9c000>; no-map; };
+		wpss-adsp@99f00000 { reg = <0 0x99f00000 0 0x9d00000>; no-map; };
+		dcp-soccp@a4080000 { reg = <0 0xa4080000 0 0x9c0000>; no-map; };
+		device-info@a7f00000 { reg = <0 0xa7f00000 0 0x8000>; no-map; };
+		xbl-ramdump@b8000000 { reg = <0 0xb8000000 0 0x1c0000>; no-map; };
+		hwfence@d4e23000 { reg = <0 0xd4e23000 0 0x2dd000>; no-map; };
+		hyp-heap@d63d0000 { reg = <0 0xd63d0000 0 0x800000>; no-map; };
+		wlan-sync@d6e00000 { reg = <0 0xd6e00000 0 0xe00000>; no-map; };
+		tz@d8000000 { reg = <0 0xd8000000 0 0x3a00000>; no-map; };
+		trust-ui@f3800000 { reg = <0 0xf3800000 0 0x4000000>; no-map; };
+		oem-display@f7c00000 { reg = <0 0xf7c00000 0 0x7700000>; no-map; };
+		llcc-ncc@ff800000 { reg = <0 0xff800000 0 0x800000>; no-map; };
+		lcp-dare@880000000 { reg = <0x8 0x80000000 0 0x6000000>; no-map; };
+
+		// No fixed Linux console. Keep a live reservation if supplied by ABL.
+		ramoops-region {
+			alloc-ranges = <1 0 0xfffffffe 0xffffffff>;
+			size = <0 0x240000>;
+			no-map;
+		};
+	};
 };
 
 &ufs_mem_hc { status = "okay"; };
