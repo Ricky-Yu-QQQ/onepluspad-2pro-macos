@@ -20,9 +20,9 @@ LIVE_16G = REPO / 'tests/linux_uefi/fixtures/android-live-sanitized.dtb'
 ROW_RE = re.compile(r'\s*\{"([^"]+)",\s*(0x[0-9a-fA-F]+)\w*,\s*(0x[0-9a-fA-F]+)\w*,\s*(.+?)\},?\s*$')
 
 
-def board_table_text():
+def board_table_text(file='Library/MemoryMapLib/MemoryMapLib.c'):
     patch = (REPO / 'firmware/erhai/uefi-erhai.patch').read_text()
-    body = patch.split('+++ b/Platforms/OnePlus/erhaiPkg/Library/MemoryMapLib/MemoryMapLib.c\n', 1)[1]
+    body = patch.split('+++ b/Platforms/OnePlus/erhaiPkg/' + file + '\n', 1)[1]
     body = body.split('\ndiff --git', 1)[0].splitlines()[1:]
     return ''.join(line[1:] + '\n' for line in body if line.startswith('+'))
 
@@ -150,10 +150,14 @@ class MemoryProbe(unittest.TestCase):
             str(REPO / 'tests/boot/test_dynamic_memory.c'),
             '-o', str(cls.bin),
         ], check=True)
-        cls.base_text = board_table_text()
+        cls.base_text = cls.base_table()
         cls.base_rows = parse_base_regions(cls.base_text)
         cls.base_file = cls.root / 'base.txt'
         cls.base_file.write_text(''.join(f'{a:x} {b:x} {k} {i}\n' for a, b, k, i, _, _ in cls.base_rows))
+
+    @classmethod
+    def base_table(cls):
+        return board_table_text()
 
     @classmethod
     def tearDownClass(cls):
@@ -177,10 +181,53 @@ class IvyMemoryTest(MemoryProbe):
         env.start()
         self.addCleanup(env.stop)
 
+    @classmethod
+    def base_table(cls):
+        package = cls.root / 'Platforms/OnePlus/erhaiPkg'
+        memory = 'Library/MemoryMapLib/MemoryMapLib.c'
+        (package / memory).parent.mkdir(parents=True)
+        for file in (memory, 'erhai.dsc'):
+            (package / file).write_text(board_table_text(file))
+        subprocess.run(['patch', '-s', '-p1', '-f', '-F', '0'], cwd=cls.root,
+                       input=(cls.board / 'uefi.patch').read_bytes(), check=True)
+        return (package / memory).read_text()
+
+    def test_ivy_base_map_and_gic(self):
+        def device_info_exposed(rows):
+            return any(a < 0xa7f08000 and 0xa7f00000 < b and 'BsData' in attrs
+                       for a, b, *_, attrs in rows)
+
+        self.assertTrue(device_info_exposed(parse_base_regions(board_table_text())))
+        self.assertFalse(device_info_exposed(self.base_rows))
+        spans = sorted((a, b) for a, b, *_ in self.base_rows)
+        for a, b in spans:
+            self.assertLess(a, b)
+        for (_, b), (c, _) in zip(spans, spans[1:]):
+            self.assertLessEqual(b, c)
+        table = {name: (a, b) for a, b, _, _, name, _ in self.base_rows}
+        self.assertEqual(len(table), len(self.base_rows))
+        self.assertEqual(table['PIL_Reserved'], (0x8aa00000, 0xa4e00000))
+        self.assertEqual(table['DXE_Heap'], (0xbbd40000, 0xd63d0000))
+        self.assertEqual(table['UEFI_RESV'], (0xa7ed9000, 0xa7f00000))
+        self.assertEqual(table['Device_Info'], (0xa7f00000, 0xa7f08000))
+        self.assertEqual(table['UEFI_RESV_Tail'], (0xa7f08000, 0xa8000000))
+        self.assertNotIn('Global_SYNC', table)
+        self.assertEqual(table['IMEM_Cookie_Base'], (0x14680000, 0x14681000))
+        self.assertEqual(table['IPC_ROUTER_TOP'], (0x01100000, 0x01500000))
+        self.assertEqual(table['QUP1'], (0x01900000, 0x01b00000))
+        self.assertEqual(table['APSS_HM'], (0x17000000, 0x1f000000))
+        dsc = (self.root / 'Platforms/OnePlus/erhaiPkg/erhai.dsc').read_text()
+        for name, first, size in [('Distributor', 0x17000000, 0x10000), ('Redistributors', 0x17080000, 0x200000)]:
+            pcd = re.findall(rf'\.PcdGic{name}Base\|(0x\w+)', dsc)
+            self.assertEqual([int(value, 16) for value in pcd], [first])
+            self.assertLessEqual(table['APSS_HM'][0], first)
+            self.assertLessEqual(first + size, table['APSS_HM'][1])
+
     def test_omitted_and_short_live_reservations(self):
         zero, size, fixed = MEMORY['board_reserved_regions']()
         self.assertEqual((zero, size), (0, 0))
-        self.assertEqual(len(fixed), 19)
+        self.assertIn((0x80000000, 0x81a60000), fixed)
+        self.assertIn((0xb8000000, 0xbbd40000), fixed)
         self.assertEqual(list(map(list, fixed)), MEMORY['merge'](list(map(list, fixed))))
         for hole in ((0x99500000, 0x9959c000), (0x99f00000, 0xa3c00000), (0xa4080000, 0xa4a40000),
                      (0xa7f00000, 0xa7f08000), (0xd4e23000, 0xd5100000), (0x880000000, 0x886000000)):
@@ -196,7 +243,9 @@ class IvyMemoryTest(MemoryProbe):
             ])))
             c = self.run_parse(path)
             self.assertTrue(c['ok'])
-            self.assertFalse(c['plan_ok'])  # Erhai's FD still requires a fixed console.
+            self.assertFalse(c['plan_ok'])  # The FD planner still requires a fixed console.
+            self.assertEqual(c['outside'][0], [0x81a60000, 0x81c00000])
+            self.assertIn([0xbbd40000, 0xd4e23000], c['outside'])
             layout = MEMORY['extract'](path)
             self.assertEqual(c['outside'] + c['main'], MEMORY['subtract'](layout['granted'], layout['reserved']))
             self.assertEqual(c['main'][0][0], 0x886000000)

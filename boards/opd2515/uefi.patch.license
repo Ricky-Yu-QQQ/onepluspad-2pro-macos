@@ -1,0 +1,4 @@
+SPDX-License-Identifier: BSD-2-Clause-Patent
+Applies to firmware/erhai/uefi-erhai.patch via tools/board.py.
+OPD2515 CN01 16.0.8.310 xbl_config post-DDR DTB, /soc/memorymap and /soc/registermap.
+GIC and device_info_mem from the Android alor / Ivy device tree (project 25928).

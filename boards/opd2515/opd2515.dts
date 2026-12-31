@@ -13,16 +13,15 @@
 		/* XNU_RAM_REG */
 	};
 
-	// Enabled fixed intervals, merging only overlapping or adjoining ranges.
-	// OPD2515 CN01 A.32 base 5 with Ivy overlays 1, 2 and 6, reserved-memory.
-	// See alor-reserved-memory.dtsi:10-293 and alor.dtsi:343-396. The four
-	// disabled QDSS, DSM and MPSS entries do not confer a grant.
+	// Union of enabled OPD2515 CN01 A.32 Android reserved-memory ranges
+	// (base 5, Ivy overlays 1/2/6, alor-reserved-memory.dtsi and alor.dtsi)
+	// plus XBL post-DDR NOMAP, RSRV0, Display_Demura and DBI_Dump.
+	// Nothing here grants RAM. Keep ABL's live reservations as well.
 	reserved-memory {
 		#address-cells = <2>;
 		#size-cells = <2>;
 		ranges;
-		hyp-pdp@80000000 { reg = <0 0x80000000 0 0x1400000>; no-map; };
-		xbl-log@81a00000 { reg = <0 0x81a00000 0 0x60000>; no-map; };
+		hyp-xbl-log@80000000 { reg = <0 0x80000000 0 0x1a60000>; no-map; };
 		aop-uefi-log@81c00000 { reg = <0 0x81c00000 0 0xf4000>; no-map; };
 		secdata-qup@81cff000 { reg = <0 0x81cff000 0 0x779000>; no-map; };
 		pvm-hyp@824a0000 { reg = <0 0x824a0000 0 0x160000>; no-map; };
@@ -31,7 +30,7 @@
 		wpss-adsp@99f00000 { reg = <0 0x99f00000 0 0x9d00000>; no-map; };
 		dcp-soccp@a4080000 { reg = <0 0xa4080000 0 0x9c0000>; no-map; };
 		device-info@a7f00000 { reg = <0 0xa7f00000 0 0x8000>; no-map; };
-		xbl-ramdump@b8000000 { reg = <0 0xb8000000 0 0x1c0000>; no-map; };
+		xbl-display-dbi@b8000000 { reg = <0 0xb8000000 0 0x3d40000>; no-map; };
 		hwfence@d4e23000 { reg = <0 0xd4e23000 0 0x2dd000>; no-map; };
 		hyp-heap@d63d0000 { reg = <0 0xd63d0000 0 0x800000>; no-map; };
 		wlan-sync@d6e00000 { reg = <0 0xd6e00000 0 0xe00000>; no-map; };
