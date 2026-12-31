@@ -60,21 +60,23 @@ kern_return_t sm8750_rpmh_proxy_arc(uint32_t voter, uint32_t addr, uint32_t leve
 #include "Sm8750Adsp.h"
 #include "AdspHealth.h"
 #include "ErhaiAdspBoard.h"
+#include <arm64/sm8750_ipcc.h>
 }
 
 namespace {
 // IPCC (inter-processor doorbells; Linux drivers/mailbox/qcom-ipcc.c): a doorbell id is client << 16 | signal.
 constexpr uint32_t kIpccConfig = 0x08, kIpccClearOnRecvRd = 1u << 0;
-constexpr uint32_t kIpccSend = 0x0c, kIpccRecvId = 0x10;
-constexpr uint32_t kIpccRecvEnable = 0x14, kIpccRecvDisable = 0x18, kIpccRecvClear = 0x1c;
-constexpr uint32_t kIpccNone = 0xffffffffu;
+constexpr uint32_t kIpccSend = 0x0c, kIpccRecvId = SM8750_IPCC_RECV_ID;
+constexpr uint32_t kIpccRecvEnable = 0x14, kIpccRecvDisable = 0x18, kIpccRecvClear = SM8750_IPCC_RECV_SIGNAL_CLEAR;
+constexpr uint32_t kIpccNone = SM8750_IPCC_NO_PENDING_IRQ;
 // sm8750.dtsi ipcc: mailbox@406000, interrupts = <GIC_SPI 229 IRQ_TYPE_LEVEL_HIGH> (INTID 261).
-constexpr uint32_t kIpccSpi = 229u, kIpccIntid = kIpccSpi + 32u;
+constexpr uint32_t kIpccIntid = SM8750_IPCC_INTID, kIpccSpi = kIpccIntid - 32u;
 constexpr uint32_t kClientAop = 0, kClientLpass = 3, kSignalGlinkQmp = 0, kSignalSmp2p = 2;
 constexpr uint32_t ipccId(uint32_t client, uint32_t signal) { return client << 16 | (signal & 0xffff); }
 
 constexpr uint64_t kSmem = ERHAI_ADSP_SMEM, kSmemSize = ERHAI_ADSP_SMEM_SIZE, kMutex = ERHAI_ADSP_MUTEX;
 constexpr uint64_t kIpcc = ERHAI_ADSP_IPCC, kAoss = ERHAI_ADSP_AOSS;
+static_assert(kIpcc == SM8750_IPCC_PHYS, "IPCC window must match the XNU sleep path");
 constexpr uint64_t kAdspBase = ERHAI_ADSP_IMAGE_BASE, kAdspSize = ERHAI_ADSP_IMAGE_SIZE;
 constexpr uint64_t kDtbBase = ERHAI_ADSP_DTB_BASE, kDtbSize = ERHAI_ADSP_DTB_SIZE;
 constexpr uint32_t kPasAdsp = 1, kPasDtb = 36, kRemotePid = 2, kItemIn = 443, kItemOut = 429, kItemCrash = 423, kItemGaugeAuth = 418;
@@ -422,7 +424,7 @@ void noteCrash() {
 int mapAll() {
     if (!mapWindow(gSmemW, kSmem, kSmemSize)) return 1;
     if (!mapWindow(gMutex, kMutex, 0x1000)) return 2;
-    if (!mapWindow(gIpcc, kIpcc, 0x1000)) return 3;
+    if (!mapWindow(gIpcc, kIpcc, SM8750_IPCC_SIZE)) return 3;
     if (!mapWindow(gAoss, kAoss, 0x1000)) return 4;
     gSmem = {gSmemW.va, (uint32_t)kSmemSize};
     return 0;
@@ -916,7 +918,7 @@ bool start() {
     qcom_smp2p_init_out(&gP2p, reinterpret_cast<volatile uint32_t *>(item(kItemOut, nullptr)), 0, kRemotePid);
     (void)qcom_smp2p_add_entry(&gP2p, "master-kernel");
     stage(Sm8750AdspSmp2p);
-    begin(Sm8750AdspDoorbells, "IPCC 0x406000: receive LPASS SMP2P/GLINK and AOP, ring LPASS SMP2P");
+    begin(Sm8750AdspDoorbells, "IPCC: receive LPASS SMP2P/GLINK and AOP, ring LPASS SMP2P");
     if (!enableDoorbells()) {fail(Sm8750AdspDoorbells, -5); release(dtb); release(adsp); return false;}
     kickSmp2p();
     stage(Sm8750AdspDoorbells);
