@@ -7,7 +7,7 @@
 #include "XnuMemoryFixture.h"
 #include "A830Clock.h"
 #include "A830Cp.h"
-#include "A830HwInit.h"
+#include "A830CpTables.h"
 #include "A830Regs.h"
 #include "Adreno830Status.h"
 #include "NativeAdrenoPwrup.h"
@@ -21,6 +21,11 @@
 #define CHECK(x) do {if(!(x)){std::fprintf(stderr,"line %d: %s\n",__LINE__,#x);std::exit(1);}}while(0)
 namespace {
 uint32_t ringMem[8192],memptrs[1024];
+#if defined(XNU_SOC_SM8845)
+constexpr uint32_t expectedGmem=0x02600000, expectedMode=0x80080000;
+#else
+constexpr uint32_t expectedGmem=0x0c000000, expectedMode=0x00080000;
+#endif
 struct Write {uint32_t reg,value,pipe;bool locked,secure;};
 struct Event {char kind;uint32_t reg;bool locked;};          /* 'w' write, 'r' read, 'b' barrier, in program order */
 struct Model {
@@ -79,6 +84,7 @@ int write32(void *cookie,uint32_t reg,uint32_t value)
     m.writes.push_back({reg,value,pipe,m.depth==1,m.secure});
     if(m.pipeRegs.count(reg)) {
         CHECK(pipe!=0);   /* a pipe register is never written with the aperture at PIPE_NONE */
+        if(reg==0x8e09 && m.secure)return 0;   /* the bus accepts it, the protected register does not latch */
         m.piped[{pipe,reg}]=value;
         if(reg==A8XX_CP_SQE_STAT_ADDR_PIPE)m.sqeStatAddr[pipe]=value;
         return 0;
@@ -145,7 +151,7 @@ void reset()
     m=Model{};smmu=Smmu{};
     std::memset(ringMem,0xee,sizeof(ringMem));std::memset(memptrs,0xee,sizeof(memptrs));
     /* Pipe-routed registers: the BR/BV entries of the non-context table, the dynamic power-up list and the CP _PIPE block. */
-    for(uint32_t i=0;i<A830_HWINIT_NONCTXT_COUNT;++i)if(A830HwInitNonctxt[i].pipes&~1u)m.pipeRegs.insert(A830HwInitNonctxt[i].offset);
+    for(auto &entry:a830tables::nonctxt)if(entry.pipes&~1u)m.pipeRegs.insert(entry.offset);
     for(uint32_t i=0;i<A830_HWINIT_DYN_COUNT;++i)m.pipeRegs.insert(A830HwInitDynPwrup[i].offset);
     for(uint32_t reg:{0x8700u,0x8e08u,0x8f00u,0x84du,0x84eu,0x84fu,0x8b0u,0x8b3u,0x8b4u,0x8b7u,0x8b8u,0x8b9u,0x8bbu,0x8f0u,0x8f1u,
                       0x8e50u,0x900u,0x901u,0x902u,0x904u,0x905u,0x906u})
@@ -179,8 +185,8 @@ std::vector<Expect> hwInitSequence()
     add(0x3c02,0x09249249);add(0x3c01,0x02492500);                     /* 9a (SCID 9) */
 #endif
     for(uint32_t pipe:{0u,1u,2u,4u,5u,6u,7u})                                      /* 10 */
-        for(uint32_t i=0;i<A830_HWINIT_NONCTXT_COUNT;++i)
-            if(A830HwInitNonctxt[i].pipes&(1u<<pipe))add(A830HwInitNonctxt[i].offset,A830HwInitNonctxt[i].value,pipe);
+        for(auto &entry:a830tables::nonctxt)
+            if(entry.pipes&(1u<<pipe))add(entry.offset,entry.value,pipe);
     add(0x2f,0x40cfffff);add(0x58f,0x40000000);                                   /* 11 */
     add(0x23b0e,0xff000000);add(0x1fc40,0x1220);add(0x1fc10,1);                   /* 12 */
     add(0x84e,0xffff000b,1);add(0x84e,0xffff000b,2);                               /* 13 */
@@ -238,7 +244,21 @@ int main()
         CHECK(m.writes.back().reg==A8XX_RBBM_INT_0_MASK && m.locks==1 && m.unlocks==1);
         CHECK(m.reads[0].first==0x3c45 && m.reads[1].first==0x0a);
         for(auto &e:m.log)CHECK(!(e.kind=='r' && e.reg==A8XX_CP_APERTURE_CNTL_HOST));   /* never read back */
-        CHECK(cp.gmemProtect()==0x0c000000 && cp.record().hw_inits==1 && cp.secure());
+        CHECK(m.piped.count({1u,0x8e09u})==0);
+#if defined(XNU_SOC_SM8845)
+        /* Independent trace from the stock C initializer, per pipe in MMIO order. */
+        const auto writes=withoutAperture();
+        size_t start=0;
+        while(start<writes.size() && writes[start].reg!=0xe11)++start;
+        CHECK(start+69<writes.size() && writes[start+69].reg==0x2f);
+        uint32_t hash=2166136261u;
+        for(size_t i=start+1;i<start+69;++i) {
+            const auto &w=writes[i];
+            for(auto word:{w.reg,w.value,w.pipe})hash=(hash^word)*16777619u;
+        }
+        CHECK(hash==0x5a45ee00);
+#endif
+        CHECK(cp.gmemProtect()==expectedGmem && cp.record().hw_inits==1 && cp.secure());
         for(auto &w:m.writes)CHECK(w.reg!=0x808 && w.reg!=0x815 && w.reg!=0xf400);   /* never SQE start, never SECVID_TRUST */
         /* a GPU error bit or a stale halt does not stop it */
         m.regs[A8XX_RBBM_INT_0_STATUS]=A8XX_RBBM_INT_0_CP_HW_ERROR;m.forced[A8XX_GBIF_HALT]=0x8;
@@ -291,13 +311,13 @@ int main()
         CHECK(m.writes[at].reg==0x807 && m.writes[at].value==12 && m.writes[at].secure);
         ++at;
         while(m.writes[at].reg==A8XX_CP_APERTURE_CNTL_HOST)++at;
-        CHECK(m.writes[at].reg==0x8e09 && m.writes[at].value==0x0c000000 && m.writes[at].pipe==1 && !m.writes[at].secure);
+        CHECK(m.writes[at].reg==0x8e09 && m.writes[at].value==expectedGmem && m.writes[at].pipe==1 && !m.writes[at].secure);
         /* the power-up list: the generated lists with the model's current values; triplets read under their pipe */
         CHECK(page[12]==77 && page[13]==49 && page[14]==60 && page[15]==0);
         auto word=[](size_t i) {uint32_t v;std::memcpy(&v,page+4*i,4);return v;};
         CHECK(word(4)==A830HwInitIfpc[0] && word(5)==m.regs[A830HwInitIfpc[0]]);
         CHECK(word(4+2*11)==0x8b6 && word(4+2*11+1)==0x007f007f);           /* CP_INTERRUPT_STATUS_MASK_GLOBAL as programmed */
-        CHECK(word(4+2*77)==0xe01 && word(4+2*77+1)==0x00080000);           /* UCHE_MODE_CNTL from the non-context table */
+        CHECK(word(4+2*77)==0xe01 && word(4+2*77+1)==expectedMode);           /* UCHE_MODE_CNTL from the non-context table */
         const size_t dyn=4+2*126;
         CHECK(word(dyn)==0x1000 && word(dyn+1)==0x8b4 && word(dyn+2)==0x77f);   /* BR HW fault mask as programmed */
         bool sawLpac=false,sawGmem=false;
@@ -306,7 +326,7 @@ int main()
             auto it=m.piped.find({pipe,reg});
             CHECK(value==(it==m.piped.end()?(pipe<<20|reg):it->second));
             sawLpac|=pipe==3;
-            if(reg==0x8e09) {sawGmem=true;CHECK(value==0x0c000000);}
+            if(reg==0x8e09) {sawGmem=true;CHECK(pipe==1 && value==expectedGmem);}
         }
         CHECK(sawLpac && sawGmem);
         for(size_t i=1744;i<sizeof(page);++i)CHECK(page[i]==0);
@@ -446,8 +466,8 @@ int main()
         m.piped[{2u,0x84fu}]=0x8e09;
         uint32_t value=0;
         CHECK(cp.readPipe(2,0x84f,&value)==kIOReturnSuccess && value==0x8e09 && m.aperture==0);
-        cp.writePipe(1,0x8e09,0x0c000000);
-        CHECK((m.piped[{1u,0x8e09u}]==0x0c000000) && m.aperture==0 && m.locks==m.unlocks);
+        cp.writePipe(1,0x8e09,expectedGmem);
+        CHECK(m.piped.count({1u,0x8e09u})==0 && m.aperture==0 && m.locks==m.unlocks);
         ++cases;
     }
     /* Microcode staging (S4): the file without its first dword, the tail zeroed; the real SQE/AQE when present. */
@@ -485,6 +505,9 @@ int main()
         CHECK(cp.hwInit(A830HwInitDefaults())==kIOReturnNotReady && cp.loadMicrocode(0x100000,0)==kIOReturnNotReady);
         CHECK(attachRing(r)==kIOReturnSuccess && cp.attach(&cpio,&r,&smmuCheck)==kIOReturnSuccess);
         CHECK(cp.attach(&cpio,&r)==kIOReturnBusy);
+#if defined(XNU_SOC_SM8845)
+        CHECK(cp.programGmemProtect()==kIOReturnNotReady && m.writes.empty());
+#endif
         A830HwInitConfig bad=A830HwInitDefaults();bad.highest_bank_bit=12;
         CHECK(cp.hwInit(bad)==kIOReturnBadArgument);
         bad=A830HwInitDefaults();bad.min_access_length=48;
@@ -506,13 +529,18 @@ int main()
         const uint32_t one[1]={0x70100000u};uint32_t issued=0;
         CHECK(r.submit(one,1,&issued)==kIOReturnSuccess && issued==1);
         CHECK(r.recover()==kIOReturnSuccess && r.lastSubmitted()==1 && memptrs[1]==1);
-        m.secure=true;m.rptr=m.wptr=0;
+        m.secure=true;m.rptr=m.wptr=0;m.piped.erase({1u,0x8e09u});
         CHECK(cp.hwInit(A830HwInitDefaults())==kIOReturnSuccess && cp.secure() && cp.record().hw_inits==2);
         CHECK(cp.startRing(0x200000,0x8000,0x300000)==kIOReturnSuccess && cp.startCp(0x301000,&fence)==kIOReturnSuccess && fence==10);
         const size_t before=m.writes.size();
-        CHECK(cp.finishSecure(page,A830_T_CP_IDLE_US)==kIOReturnSuccess && !m.secure && cp.record().secure_exits==2);
-        size_t gmem=0;for(size_t i=before;i<m.writes.size();++i)gmem+=m.writes[i].reg==0x8e09 && !m.writes[i].secure;
+        CHECK(cp.finishSecure(nullptr,A830_T_CP_IDLE_US)==kIOReturnSuccess && !m.secure && cp.record().secure_exits==2);
+        size_t gmem=0;
+        for(size_t i=before;i<m.writes.size();++i)if(m.writes[i].reg==0x8e09) {
+            CHECK(!m.writes[i].secure && m.writes[i].pipe==1 && m.writes[i].value==expectedGmem);
+            ++gmem;
+        }
         CHECK(gmem==1 && m.locks==m.unlocks && m.depth==0);
+        CHECK((m.piped[{1u,0x8e09u}]==expectedGmem));
         ++cases;
     }
 

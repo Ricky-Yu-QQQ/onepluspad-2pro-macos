@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "A830Cp.h"
-#include "A830HwInit.h"
+#include "A830CpTables.h"
 #include "A830Regs.h"
 #include "Adreno830Status.h"
 #include "AdrenoPM4.h"
@@ -187,8 +187,7 @@ IOReturn A830Cp::initLocked(const A830HwInitConfig &config)
     /* 10. The non-context table pipe by pipe: PIPE_NONE entries with the aperture at 0, then BR, BV, AQE0/1, DDE_BR/BV. */
     for(uint32_t pipe=A8XX_PIPE_NONE;pipe<=A8XX_PIPE_DDE_BV;++pipe) {
         if(!hwInitPipe(pipe))continue;
-        for(uint32_t i=0;i<A830_HWINIT_NONCTXT_COUNT;++i) {
-            const A830HwInitPipeReg &entry=A830HwInitNonctxt[i];
+        for(const auto &entry:a830tables::nonctxt) {
             if(!(entry.pipes&A830_HWINIT_PIPE(pipe)))continue;
             if(entry.offset==A8XX_RB_GC_GMEM_PROTECT)gmem_protect_=entry.value;
             A830_TRY(pipeWrite(A830CpStepNonctxt,pipe,entry.offset,entry.value));
@@ -473,7 +472,8 @@ IOReturn A830Cp::exitSecure(uint32_t timeout_us)
 IOReturn A830Cp::programGmemProtect()
 {
     if(!attached_)return kIOReturnNotReady;
-    const uint32_t value=gmem_protect_?gmem_protect_:A830_HWINIT_GMEM_PROTECT_VALUE;
+    const uint32_t value=gmem_protect_?gmem_protect_:a830tables::fallbackGmem;
+    if(!value)return kIOReturnNotReady;
     lock();
     IOReturn s=pipeWrite(A830CpStepGmemProtect,A8XX_PIPE_BR,A8XX_RB_GC_GMEM_PROTECT,value);
     const IOReturn back=aperture(A830CpStepGmemProtect,A8XX_PIPE_NONE);

@@ -33,7 +33,7 @@ int main()
         if(e.offset==0x00e16)CHECK(e.value==(1u<<8));
         if(e.offset==0x00df0)CHECK(e.value==(1u<<11));
     }
-    CHECK(gmem==1 && ways==1 && A830_HWINIT_GMEM_PROTECT_VALUE==A830_RB_GC_GMEM_PROTECT_VALUE);
+    CHECK(gmem==1 && ways==1 && A830_HWINIT_GMEM_PROTECT_VALUE==0x0c000000u);
     /* Protect table (4.8 step 13): entries 0..46 and 63, value = start | (end-start) << 18 | noaccess << 31; 47..62 unwritten. */
     CHECK(A830_HWINIT_PROTECT_COUNT==48 && A830_HWINIT_PROTECT_LAST_INDEX==63 && A830_HWINIT_PROTECT_LAST_VALUE==0x80027c02);
     CHECK(A830_HWINIT_PROTECT_LAST_VALUE==A830_CP_PROTECT_LAST_VALUE);

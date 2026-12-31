@@ -205,7 +205,7 @@
 #define A8XX_CP_RB_RPTR_ADDR_BV         0x00808u       /* reg64：BV 的 RPTR 影子 = memptrs+8 */
 #define A8XX_CP_RB_RPTR_ADDR_BV_HI      0x00809u
 #define A8XX_CP_RB_RPTR_BV              0x0080Au
-#define A8XX_CP_SMMU_STREAM_ID_LPAC     0x00814u       /* 非上下文表第一项，写 0x101：LPAC 用 SID1 取微码（ARCH 4.5.5） */
+#define A8XX_CP_SMMU_STREAM_ID_LPAC     0x00814u       /* 非上下文表写 0x101：LPAC 用 SID1 取微码（ARCH 4.5.5） */
 #define A8XX_CP_SQE_CNTL                0x00815u       /* 写 1 启动 SQE；读回只记录 */
 #define A8XX_CP_SQE_INSTR_BASE          0x00816u       /* reg64 */
 #define A8XX_CP_SQE_INSTR_BASE_HI       0x00817u
@@ -417,7 +417,6 @@
 #endif
 #define A830_UCHE_TRAP_ADDR             0x0001FFFFFFFFF000ull   /* 超出 32 位输入，天然不可映射 */
 #define A830_UCHE_CLIENT_PF_VALUE       0x00000081u    /* BIT(7) | 1 */
-#define A830_RB_GC_GMEM_PROTECT_VALUE   0x0C000000u
 #define A830_RB_CONTEXT_SWITCH_GMEM_SAVE_RESTORE_VALUE 0x00000001u
 
 /* KGSL gen8_start: UBWC mode and HBB must also match DeviceInfo. */
