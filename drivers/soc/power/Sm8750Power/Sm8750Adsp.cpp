@@ -64,17 +64,15 @@ kern_return_t sm8750_rpmh_proxy_arc(uint32_t voter, uint32_t addr, uint32_t leve
 #include <arm64/sm8750_ipcc.h>
 }
 
+#include "AdspDoorbells.h"
+
 namespace {
 // IPCC (inter-processor doorbells; Linux drivers/mailbox/qcom-ipcc.c): a doorbell id is client << 16 | signal.
 constexpr uint32_t kIpccConfig = 0x08, kIpccClearOnRecvRd = 1u << 0;
 constexpr uint32_t kIpccSend = 0x0c, kIpccRecvId = SM8750_IPCC_RECV_ID;
 constexpr uint32_t kIpccRecvEnable = 0x14, kIpccRecvDisable = 0x18, kIpccRecvClear = SM8750_IPCC_RECV_SIGNAL_CLEAR;
 constexpr uint32_t kIpccNone = SM8750_IPCC_NO_PENDING_IRQ;
-// sm8750.dtsi ipcc: mailbox@406000, interrupts = <GIC_SPI 229 IRQ_TYPE_LEVEL_HIGH> (INTID 261).
 constexpr uint32_t kIpccIntid = SM8750_IPCC_INTID, kIpccSpi = kIpccIntid - 32u;
-constexpr uint32_t kClientAop = 0, kClientLpass = 3, kSignalGlinkQmp = 0, kSignalSmp2p = 2;
-constexpr uint32_t ipccId(uint32_t client, uint32_t signal) { return client << 16 | (signal & 0xffff); }
-
 constexpr uint64_t kSmem = ERHAI_ADSP_SMEM, kSmemSize = ERHAI_ADSP_SMEM_SIZE, kMutex = ERHAI_ADSP_MUTEX;
 constexpr uint64_t kIpcc = ERHAI_ADSP_IPCC, kAoss = ERHAI_ADSP_AOSS;
 static_assert(kIpcc == SM8750_IPCC_PHYS, "IPCC window must match the XNU sleep path");
@@ -83,7 +81,6 @@ constexpr uint64_t kDtbBase = ERHAI_ADSP_DTB_BASE, kDtbSize = ERHAI_ADSP_DTB_SIZ
 constexpr uint32_t kPasAdsp = 1, kPasDtb = 36, kRemotePid = 2, kItemIn = 443, kItemOut = 429, kItemCrash = 423, kItemGaugeAuth = 418;
 constexpr uint32_t kItemGlinkDesc = 478, kItemGlinkTx = 479, kItemGlinkRx = 480, kGlinkFifo = 0x4000;
 constexpr uint32_t kFatal = 1u << 0, kReady = 1u << 1, kHandover = 1u << 2;
-constexpr uint32_t kEvSmp2p = 1, kEvGlink = 2, kEvAop = 4, kEvSend = 16;
 // Six channels: Sm8750Power's IPCRTR and PMIC_RTR_ADSP_APPS, then the clients' (Sm8750AdspContract.h); a queue of 16 messages each.
 constexpr unsigned kClients = SM8750_ADSP_CHANNELS, kQueue = 16;
 static_assert(kClients <= QCOM_GLINK_MAX_CHANNELS, "a GLINK channel per client slot");
@@ -293,10 +290,9 @@ void ipccPrimaryIrq(void *) {
     for (;;) {
         const uint32_t id = rd(gIpcc, kIpccRecvId);
         if (id == kIpccNone) break;
-        if (id == ipccId(kClientLpass, kSignalSmp2p)) bits |= kEvSmp2p;
-        else if (id == ipccId(kClientLpass, kSignalGlinkQmp)) bits |= kEvGlink;
-        else if (id == ipccId(kClientAop, kSignalGlinkQmp)) bits |= kEvAop;
-        else wr(gIpcc, kIpccRecvDisable, id); // mask unexpected firmware-enabled signal
+        const uint32_t event = ipccEvent(id);
+        if (!event) wr(gIpcc, kIpccRecvDisable, id); // mask unexpected firmware-enabled signal
+        bits |= event;
         wr(gIpcc, kIpccRecvClear, id);
     }
     if (bits) wake(bits);
@@ -315,16 +311,14 @@ uint32_t pollHardware() {
             const uint32_t id = rd(gIpcc, kIpccRecvId);
             if (id == kIpccNone) break;
             wr(gIpcc, kIpccRecvClear, id);
-            if (id == ipccId(kClientLpass, kSignalSmp2p)) bits |= kEvSmp2p;
-            else if (id == ipccId(kClientLpass, kSignalGlinkQmp)) bits |= kEvGlink;
-            else if (id == ipccId(kClientAop, kSignalGlinkQmp)) bits |= kEvAop;
+            bits |= ipccEvent(id);
         }
         if (glinkRxPending()) bits |= kEvGlink;
     }
     return bits;
 }
 
-// Blocks until IPCC SPI 229 or a client send wakes this thread; ms == 0 waits without a timer
+// Blocks until the IPCC interrupt or a client send wakes this thread; ms == 0 waits without a timer
 // unless a tracked control command has a pending reply deadline.
 uint32_t waitEvents(uint32_t ms) {
     const uint32_t replyLeft = expireAndNextReplyMs(nowMs());
@@ -851,16 +845,15 @@ void pumpSends() {
 
 // ---- the bring-up ----
 bool enableDoorbells() {
-    const uint32_t enable[3] = {ipccId(kClientLpass, kSignalSmp2p), ipccId(kClientLpass, kSignalGlinkQmp), ipccId(kClientAop, kSignalGlinkQmp)};
     // Mirror Linux qcom_ipcc_probe(): disable clear-on-read so clears are explicit via RECV_SIGNAL_CLEAR.
     const uint32_t cfg = rd(gIpcc, kIpccConfig);
     if (cfg & kIpccClearOnRecvRd) wr(gIpcc, kIpccConfig, cfg & ~kIpccClearOnRecvRd);
-    // Mask our signals and drain any stale boot-era pending doorbells before attaching level-high SPI 229.
-    for (unsigned i = 0; i < 3; ++i) wr(gIpcc, kIpccRecvDisable, enable[i]);
+    // Mask our signals and clear pending boot-era doorbells before attaching the level-high SPI.
+    for (const auto &route : kDoorbells) wr(gIpcc, kIpccRecvDisable, route.id);
     for (unsigned n = 0; n < 32; ++n) {
         const uint32_t id = rd(gIpcc, kIpccRecvId);
         if (id == kIpccNone) break;
-        if (id != enable[0] && id != enable[1] && id != enable[2]) wr(gIpcc, kIpccRecvDisable, id);
+        if (!ipccEvent(id)) wr(gIpcc, kIpccRecvDisable, id);
         wr(gIpcc, kIpccRecvClear, id);
     }
     uint32_t readback = 0;
@@ -873,7 +866,7 @@ bool enableDoorbells() {
         erhai_adsp_publish_irq(false, kIpccSpi);
         return false;
     }
-    for (unsigned i = 0; i < 3; ++i) wr(gIpcc, kIpccRecvEnable, enable[i]);
+    for (const auto &route : kDoorbells) wr(gIpcc, kIpccRecvEnable, route.id);
     gDoorbellsOn = true;
     erhai_adsp_publish_irq(true, kIpccSpi);
     return true;
