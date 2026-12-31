@@ -138,6 +138,8 @@ def compile_driver(name, sources, includes=(), defines=(), descriptor=None, dest
     spec = json.loads(Path(descriptor).read_text())
     if name in ('NativeUfs', 'Sm8750Dwc3'):
         spec.setdefault('libraries', {})['org.erhai.driver.ARMPlatformStandIn'] = '1.0.0'
+    if name == 'Sm8750Dwc3' and BOARD['SOC'] == 'sm8845':
+        del spec['personalities']['Sm8750UsbHIDEventDriver']  # survey, no HID function
     spec['objects'] = str(objects)
     (destination / (name + '.json')).write_text(json.dumps(spec, indent=2) + '\n')
 
@@ -272,7 +274,8 @@ def usb_driver():
                    ['U:TARGET_OS_OSX', 'TARGET_OS_OSX=1', f'ERHAI_USB_NAME="{name}"', f'ERHAI_USB_SERIAL="{name.upper()}DBG"',
                     f'ERHAI_USB_MAC={",".join(map(hex, mac))}'], descriptor=usb / 'Sm8750Dwc3.json')
 
-    usb_host()
+    if BOARD['USB_HOST']:
+        usb_host()
 
 
 def input_driver():

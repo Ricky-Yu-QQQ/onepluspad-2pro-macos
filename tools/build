@@ -288,9 +288,11 @@ def gpu_version():
 
 
 def usb_version():
-    # The host driver includes the upstream Sm8750Power and include headers of drivers/soc/power, Sm8750Dwc3 its UsbcWake.h
-    # and the shared WCN rails header generated from [wifi].
-    spec = [board()['usb'], board()['wifi'], board()['boot']['stage0']['sdam_ppid']]
+    profile = board_files()
+    cfg = profile['CONFIG']
+    spec = [cfg['usb'], profile['USB_HOST']]
+    if profile['USB_HOST']:
+        spec += [cfg['wifi'], cfg['boot']['stage0']['sdam_ppid']]
     return driver_key('usb', spec, REPO / 'drivers/soc/usb', REPO / 'drivers/soc/power/Sm8750Power',
                       REPO / 'drivers/common/usbss',
                       REPO / 'drivers/soc/power/UsbcWake.h', REPO / 'drivers/common/rpmh',
@@ -425,11 +427,13 @@ def _driver_artifacts(output, group, persistent=False):
                       ('native-kexts/NativeUfs.json', objects / 'NativeUfs.json')]
         return items
     modules = SHARED_DRIVERS[group][1] if group in SHARED_DRIVERS else board_files()['GROUPS'][group]['modules']
+    if group == 'usb' and not board_files()['USB_HOST']:
+        modules = ['Sm8750Dwc3']
     items = []
     for n in modules:
         items.append((n, objects / n))
         items.append((f'{n}.json', objects / f'{n}.json'))
-    if group == 'usb':
+    if group == 'usb' and 'Sm8750UsbHost' in modules:
         items.append(('Sm8750UsbHostStackA2.json', objects / 'Sm8750UsbHostStackA2.json'))
     return items
 
@@ -518,7 +522,9 @@ def collection_link_version(persistent, kernel_macho_sha, versions):
         'mac17j_segments': PIN['mac17j_segments'],
     }
     return product_key(
-        meta, REPO / 'tools/build-support/collection.py', REPO / 'tools/build-support/normalize-bluetooth-codeless.py',
+        # collection.py applies route-ir0 even when USB host drivers are absent.
+        meta, REPO / 'drivers/soc/usb/host/tooling/k27/xhci-abi.py',
+        REPO / 'tools/build-support/collection.py', REPO / 'tools/build-support/normalize-bluetooth-codeless.py',
         REPO / 'tools/build-support/compact-kc-linkedit.py', *sources(REPO / 'tools/build-support/kc', '*.py'),
         REPO / 'kernel/config/desktop-kc-keep.txt', REPO / 'VERSION', REPO / 'tools/project_identity.py',
         *sources(REPO / 'drivers', '*.json'), board['DIR'] / 'modules.toml', *sources(board['DRIVERS'], '*.json'))

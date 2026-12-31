@@ -21,6 +21,17 @@ DRIVERS, FIRMWARE, PINS = (Path(os.path.normpath(DIR / _manifest[name])) for nam
 MODULES = tuple(_manifest['modules'])   # what the kernel collection links, in this order
 GROUPS = _manifest['group']             # {directory of DRIVERS: what its compile.py builds and what it includes}
 
+SOC = CONFIG.get('project', {}).get('soc', 'sm8750')
+# The host borrows DWC3. Include its codeless stack in validation before driver filtering.
+_usb_host = {'Sm8750UsbHost', 'Sm8750UsbHostStackA2', 'Sm8750XhciHost'}
+USB_HOST = not _usb_host.isdisjoint(MODULES)
+if USB_HOST:
+    if not (_usb_host | {'Sm8750Dwc3'}).issubset(MODULES):
+        raise ValueError('USB host requires DWC3 and the complete host stack')
+    if SOC == 'sm8845':
+        raise ValueError('SM8845 supports only the DWC3 survey')
+
+
 # Build containers see this repository at /project, and a board from outside it at /board.
 PATHS = tuple(dict.fromkeys((DIR, DRIVERS, FIRMWARE, PINS)))
 _OUTSIDE = not DIR.is_relative_to(REPO)
@@ -29,13 +40,12 @@ _ROOT = Path(os.path.commonpath(PATHS)) if _OUTSIDE else REPO
 
 def kernel_flags():
     """Board inputs to XNU and to the driver compile recipes it emits."""
-    soc = CONFIG.get('project', {}).get('soc', 'sm8750')
-    if soc not in ('sm8750', 'sm8845'):
-        raise ValueError(f'Unsupported project.soc {soc!r}')
+    if SOC not in ('sm8750', 'sm8845'):
+        raise ValueError(f'Unsupported project.soc {SOC!r}')
     offset = CONFIG.get('sleep', {}).get('sdam_poll_offset', 0)   # zero disables the record
     if offset and not 0x40 <= offset <= 0x78:
         raise ValueError(f'sleep.sdam_poll_offset {offset:#x} outside SDAM2 nvmem window 0x40..0x78')
-    return (f'-DXNU_SOC_{soc.upper()}=1', f'-DSM8750_SLEEP_SDAM_OFFSET={offset:#x}')
+    return (f'-DXNU_SOC_{SOC.upper()}=1', f'-DSM8750_SLEEP_SDAM_OFFSET={offset:#x}')
 
 
 def container_path(path):
