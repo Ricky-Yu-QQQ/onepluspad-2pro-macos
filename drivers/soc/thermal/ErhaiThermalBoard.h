@@ -23,10 +23,6 @@ constexpr int criticalMilliC = 125000;
 constexpr unsigned cpuPollMs = 250, gpuPollMs = 4, xoPollMs = 5000;
 constexpr unsigned xoGpuLowerState = 5;
 }
-namespace sm8750thermal::scmi {
-constexpr uint64_t kShmemTx=0x17b4e000, kMboxTx=0x17830000;
-constexpr uint32_t kDoorbell=0x104, kShmemBytes=0x200;
-}
 namespace sm8750thermal::adc {
 constexpr uint64_t kSpmiCore=0xc400000, kSpmiCnfg=0xc42d000, kSpmiObsv=0xc440000, kSpmiChnls=0xc500000;
 constexpr uint32_t kCoreBytes=0x3000, kCnfgBytes=0x1000, kObsvBytes=0x8000, kChnlBytes=0x1000;

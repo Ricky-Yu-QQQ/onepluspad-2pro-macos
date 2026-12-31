@@ -4,14 +4,29 @@
 #define SM8750_THERMAL_SCMI_H
 #include <stddef.h>
 #include <stdint.h>
-#include "ErhaiThermalBoard.h"
 
 namespace sm8750thermal {
 namespace scmi {
 
+// alor.dtsi routes PERF through PDP0, channel 0. The CPUCP agent handles clocks, not PERF.
+// cpucp-v2 sends the transfer ID at TX + 0x104 (qcom_cpucp.c). See arm_scmi/transports/mailbox.c
+// for the 30 ms reply deadline and arm_scmi/shmem.c for the two-deadline FREE wait.
+#if defined(XNU_SOC_SM8845)
+constexpr bool kPdp = true;
+constexpr uint64_t kShmemTx = 0x81f08100, kMboxTx = 0x19980000;
+constexpr uint32_t kShmemBytes = 0x80, kMboxBytes = 0x300;
+constexpr uint32_t kReplyUs = 30000, kFreeUs = 2 * kReplyUs;
+#else
+// sm8750.dtsi: SCMI channel 0 on CPUCP. Map only the first page of its TX window as before.
+constexpr bool kPdp = false;
+constexpr uint64_t kShmemTx = 0x17b4e000, kMboxTx = 0x17830000;
+constexpr uint32_t kShmemBytes = 0x200, kMboxBytes = 0x1000;
+constexpr uint32_t kReplyUs = 50000, kFreeUs = 10000;
+#endif
+constexpr uint32_t kDoorbell = 0x104;
 constexpr uint32_t kChanStatus = 0x04, kChanFlags = 0x10, kLength = 0x14, kHeader = 0x18, kPayload = 0x1c;
 constexpr uint32_t kStatusFree = 1u << 0, kStatusError = 1u << 1;
-constexpr unsigned kPayloadWords = (kShmemBytes - kPayload) / 4;   // 121
+constexpr unsigned kPayloadWords = (kShmemBytes - kPayload) / 4;
 
 constexpr uint8_t kProtocolPerf = 0x13;
 enum : uint8_t {
@@ -82,7 +97,7 @@ struct Io {
   void *context;
   uint32_t (*read)(void *context, uint32_t offset);
   void (*write)(void *context, uint32_t offset, uint32_t value);
-  void (*ring)(void *context);                 // the doorbell (after a barrier)
+  void (*ring)(void *context, uint32_t value);                 // the doorbell (after a barrier)
   uint64_t (*nowUs)(void *context);
   void (*pause)(void *context, uint32_t us);   // short wait while polling
 };
@@ -90,7 +105,7 @@ struct Io {
 class Channel {
  public:
   Io io{};
-  uint32_t freeWaitUs = 10000, replyWaitUs = 50000;
+  uint32_t freeWaitUs = kFreeUs, replyWaitUs = kReplyUs;
   // statistics
   uint32_t messages = 0, failures = 0, maxUs = 0;
   uint64_t totalUs = 0;
@@ -108,9 +123,11 @@ class Channel {
     if (!ready()) return kErrNoChannel;
     if (inWords > kPayloadWords) return -2;
     const uint64_t start = io.nowUs(io.context);
-    const uint32_t h = header(message, kProtocolPerf, token_++);
+    // One outstanding transfer per Channel. PDP sees the full transfer ID, SCMI its low ten bits.
+    const uint32_t transfer = token_++;
+    const uint32_t h = header(message, kProtocolPerf, transfer);
     int32_t result = 0;
-    if (!waitFree(start, freeWaitUs)) {
+    if (!waitFor(start, freeWaitUs, nullptr)) {
       result = kErrBusy;
     } else {
       io.write(io.context, kChanStatus, 0);   // ours now: not free, no error
@@ -118,8 +135,8 @@ class Channel {
       io.write(io.context, kLength, 4 + 4 * inWords);
       io.write(io.context, kHeader, h);
       for (unsigned i = 0; i < inWords; ++i) io.write(io.context, kPayload + 4 * i, in[i]);
-      io.ring(io.context);
-      if (!waitFree(io.nowUs(io.context), replyWaitUs)) {
+      io.ring(io.context, kPdp ? transfer : 1u);
+      if (!waitFor(io.nowUs(io.context), replyWaitUs, &h)) {
         result = kErrTimeout;
       } else if (io.read(io.context, kChanStatus) & kStatusError) {
         result = kErrChannel;
@@ -127,12 +144,13 @@ class Channel {
         result = kErrWrongAnswer;
       } else {
         const uint32_t length = io.read(io.context, kLength);
-        unsigned got = length >= 8 ? (length - 8) / 4 : 0;
-        if (got > kPayloadWords - 1) got = kPayloadWords - 1;
+        // Length includes the header and status. A truncated reply cannot describe a complete OPP page.
+        const bool valid = length >= 8 && length <= kShmemBytes - kHeader && length % 4 == 0;
+        unsigned got = valid ? (length - 8) / 4 : 0;
         if (got > room) got = room;
         for (unsigned i = 0; i < got; ++i) out[i] = io.read(io.context, kPayload + 4 + 4 * i);
         if (outWords) *outWords = got;
-        result = length >= 8 ? int32_t(io.read(io.context, kPayload)) : kErrShort;
+        result = valid ? int32_t(io.read(io.context, kPayload)) : kErrShort;
       }
     }
     const uint64_t us = io.nowUs(io.context) - start;
@@ -145,15 +163,21 @@ class Channel {
   }
 
  private:
-  bool waitFree(uint64_t from, uint32_t limitUs)
+  bool waitFor(uint64_t from, uint32_t limitUs, const uint32_t *reply)
   {
     for (;;) {
-      if (io.read(io.context, kChanStatus) & kStatusFree) return true;
+      const uint32_t status = io.read(io.context, kChanStatus);
+      if (reply && kPdp) {
+        if ((status & (kStatusFree | kStatusError)) &&
+            decodeHeader(io.read(io.context, kHeader)).token == decodeHeader(*reply).token) return true;
+      } else if (status & kStatusFree) {
+        return true;
+      }
       if (io.nowUs(io.context) - from >= limitUs) return false;
       io.pause(io.context, 10);
     }
   }
-  uint32_t token_ = 0;
+  uint32_t token_ = kPdp ? 1 : 0;
 };
 
 // ------------------------------------------------------------------------------------------------------------- perf domains
@@ -379,7 +403,7 @@ inline int32_t describeFastChannel(Channel &ch, uint32_t domain, uint8_t message
   return 0;
 }
 
-// Probe LEVEL_GET (with QUIRK_PERF_FC_FORCE) and LEVEL_SET fast channels for one perf domain,
+// Probe LEVEL_GET (QUIRK_PERF_FC_FORCE on SM8750 only) and LEVEL_SET for one perf domain,
 // matching scmi_perf_domain_init_fc (drivers/firmware/arm_scmi/perf.c).
 inline void describeDomainFastChannels(Channel &ch, const Domain &d, uint32_t domain, DomainFastChannels &out)
 {
@@ -387,7 +411,7 @@ inline void describeDomainFastChannels(Channel &ch, const Domain &d, uint32_t do
   out.setStatus = -1;
   out.getStatus = -1;
   if (!(d.attributes & kDomFastChannel)) return;
-  out.getStatus = describeFastChannel(ch, domain, kLevelGet, 4, false, true, out.get);
+  out.getStatus = describeFastChannel(ch, domain, kLevelGet, 4, false, !kPdp, out.get);
   if (d.canSet) out.setStatus = describeFastChannel(ch, domain, kLevelSet, 4, true, false, out.set);
 }
 

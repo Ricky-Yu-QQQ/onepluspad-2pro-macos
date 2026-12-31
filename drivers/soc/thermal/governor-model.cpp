@@ -312,7 +312,7 @@ int main()
       &mock,
       [](void *ctx, uint32_t off) { return static_cast<MockScmi *>(ctx)->shmem[off / 4]; },
       [](void *ctx, uint32_t off, uint32_t val) { static_cast<MockScmi *>(ctx)->shmem[off / 4] = val; },
-      [](void *ctx) {
+      [](void *ctx, uint32_t) {
         auto *m = static_cast<MockScmi *>(ctx);
         const auto h = scmi::decodeHeader(m->shmem[scmi::kHeader / 4]);
         const uint32_t *in = m->shmem + scmi::kPayload / 4;
@@ -372,8 +372,13 @@ int main()
           fcs.set.rateLimitUs == 45 && fcs.set.hasDoorbell && fcs.set.dbWidth == 4 &&
           fcs.set.dbAddr == mock.dbAddr && fcs.set.dbSet == 0x10ULL && fcs.set.dbPreserve == 0x0fULL,
           "SCMI fastchannel: PERF_DESCRIBE_FASTCHANNEL parses LEVEL_SET and doorbell");
+    if (scmi::kPdp) {
+      check(!fcs.get.valid && fcs.getStatus != 0, "PDP: no LEVEL_GET fast channel without advertised support");
+      mock.levelGetAttrBit = true;
+      scmi::describeDomainFastChannels(ch, dom, 0, fcs);
+    }
     check(fcs.getStatus == 0 && fcs.get.valid && fcs.get.chanAddr == mock.getChanAddr && !fcs.get.hasDoorbell,
-          "SCMI fastchannel: QUIRK_PERF_FC_FORCE probes LEVEL_GET despite missing msg attr bit");
+          "SCMI fastchannel: advertised LEVEL_GET on PDP, force quirk on SM8750");
 
     volatile uint32_t setReg = 0, getReg = 120, db32 = 0xa5;
     scmi::FastChannel fcSet{&setReg, &db32, fcs.set.dbWidth, fcs.set.dbSet, fcs.set.dbPreserve, fcs.set.rateLimitUs};

@@ -235,7 +235,8 @@ void Sm8750Thermal::initScmi() {
     fastSwitchReason[0] = 0;
     for (auto &lock : schedState.fcLock)
         if (!lock) lock = IOSimpleLockAlloc();
-    if (!schedState.fcLock[0] || !schedState.fcLock[1] || !shm.open(scmi::kShmemTx, 4096) || !mbox.open(scmi::kMboxTx, 4096)) {
+    if (!schedState.fcLock[0] || !schedState.fcLock[1] || !shm.open(scmi::kShmemTx, scmi::kShmemBytes) ||
+        !mbox.open(scmi::kMboxTx, scmi::kMboxBytes)) {
         snprintf(fastSwitchReason, sizeof(fastSwitchReason), "scmi transport setup failed");
         __atomic_store_n(&cpuMode, 0, __ATOMIC_RELEASE);
         setProperty("cpu-fast-switch", false);
@@ -245,7 +246,7 @@ void Sm8750Thermal::initScmi() {
     channel.io = {this,
         [](void *p, uint32_t o) { return static_cast<Sm8750Thermal *>(p)->shm.read(o); },
         [](void *p, uint32_t o, uint32_t v) { static_cast<Sm8750Thermal *>(p)->shm.write(o, v); },
-        [](void *p) { static_cast<Sm8750Thermal *>(p)->mbox.write(scmi::kDoorbell, 1); }, nowUs, delayUs};
+        [](void *p, uint32_t value) { static_cast<Sm8750Thermal *>(p)->mbox.write(scmi::kDoorbell, value); }, nowUs, delayUs};
     scmi::Protocol protocol{};
     int r = scmi::queryProtocol(channel, protocol);
     if (r) {

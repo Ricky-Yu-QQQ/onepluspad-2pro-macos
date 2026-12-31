@@ -874,6 +874,20 @@ c++ -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-
 '''
 
 [[test]]
+name = "thermal-scmi"
+paths = ["drivers/soc/thermal/", "drivers/common/include/Sm8750Bandwidth.h"]
+run = '''
+for soc in SM8750 SM8845; do
+  c++ -std=c++17 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+    -D"XNU_SOC_$soc=1" -Idrivers/soc/thermal drivers/soc/thermal/tests/scmi.cpp -o "$OUT/t"
+  "$OUT/t"
+done
+c++ -std=c++17 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+  -DXNU_SOC_SM8845=1 -Idrivers/soc/thermal drivers/soc/thermal/governor-model.cpp -o "$OUT/model"
+"$OUT/model" >/dev/null
+'''
+
+[[test]]
 name = "thermal-envelope-governor"
 paths = ["drivers/soc/thermal/", "drivers/common/include/Sm8750Bandwidth.h"]
 run = '''
