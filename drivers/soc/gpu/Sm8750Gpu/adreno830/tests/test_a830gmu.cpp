@@ -276,6 +276,11 @@ static unsigned tcmReads(size_t from=0)
 
 int main()
 {
+#if defined(XNU_SOC_SM8845)
+    constexpr uint32_t expectedGmuRev=0x08090000;
+#else
+    constexpr uint32_t expectedGmuRev=0x08000100;
+#endif
     unsigned checks=0;
     const char *path=std::getenv("A830_GMU_FW");
     if(!path)path="";   /* A830_GMU_FW names the GMU firmware (gen80000_gmu.bin); without it the synthetic image */
@@ -290,7 +295,7 @@ int main()
         initial();
         A830Gmu gmu;
         A830GmuConfig config;A830GmuDefaultConfig(&config);
-        CHECK(config.chip_id==0x08000100 && config.ahb_fence_range==0x80C808C0 && config.idle_level==0 && config.hfi_irq==336 &&
+        CHECK(config.chip_id==expectedGmuRev && config.ahb_fence_range==0x80C808C0 && config.idle_level==0 && config.hfi_irq==336 &&
               config.gmu_irq==337 && config.log_bytes==0x4000);
         uint32_t result=7;
         CHECK(gmu.coldBoot(&result)==kIOReturnNotReady && result==0);
@@ -333,7 +338,7 @@ int main()
         const struct {uint64_t phys;uint32_t value;} b6[]={
             {RPMH,0xF},{FALNEXT,1},{FAL,1},{INIT,0},{BOOT_CONFIG,2},{QTBL_ADDR,0x60008000},{QTBL_INFO,1},{FENCE_RANGE,0x80C808C0},
             {CM3_CFG,0x4052},{0x3D0F00C,0x00071E20},{0x3D0F010,0x00071E20},{0x3D0F014,0x00071E20},{0x3D0F018,0x00071E20},
-            {GBIF_CX_CONFIG,0x20023000},{MRC_QOS,0x33},{GBIF_HALT,1u<<3},{GENERAL9,0},{GENERAL10,0x08000100},{GENERAL8,0x60004003},
+            {GBIF_CX_CONFIG,0x20023000},{MRC_QOS,0x33},{GBIF_HALT,1u<<3},{GENERAL9,0},{GENERAL10,expectedGmuRev},{GENERAL8,0x60004003},
             {SYSBUS,1},{ICACHE,1},{DCACHE,1}};
         long at=hook+1;
         for(const auto &entry:b6) {

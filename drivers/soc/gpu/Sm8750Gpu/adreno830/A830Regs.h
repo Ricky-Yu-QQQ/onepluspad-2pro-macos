@@ -566,7 +566,12 @@
 #define A830_GMU_HFI_QTBL_INFO_VALUE    0x00000001u
 #define A830_GMU_HFI_CTRL_INIT_VALUE    0x00000001u
 #define A830_GMU_CACHE_CONFIG_VALUE     0x00000001u     /* ICACHE、DCACHE、SYS_BUS_CONFIG 都写 1 */
+/* KGSL adreno_gen8_gmu.c: GENERAL_10 is ADRENO_GMU_REV(gpurev), distinct from the SMEM chip id. */
+#if defined(XNU_SOC_SM8845)
+#define A830_GMU_CHIPID                 0x08090000u
+#else
 #define A830_GMU_CHIPID                 0x08000100u     /* GENERAL_10：ADRENO_GMU_REV(8.0.1) [KGSL] = gmu_chipid [LNX] = [BIN] */
+#endif
 #define A830_GMU_LOG_CFG(va, bytes)     (((uint32_t)(va) & 0xFFFFF000u) | (((uint32_t)(bytes) / 0x1000u - 1u) & 0xFFu))
 #define A830_GMU_PWRCNT_XOCLK0_GPU_BUSY 0x00000020u     /* SELECT_XOCLK_0 [7:0] |= 0x20 */
 #define A830_GMU_PWRCNT_XOCLK1_IFPC     0x00000004u     /* SELECT_XOCLK_1 [7:0] = 0x04 */

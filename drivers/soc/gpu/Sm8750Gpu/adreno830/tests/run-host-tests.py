@@ -162,7 +162,7 @@ def main():
             sources, expected = discovered_sources(test, args.turnipmetal), None
         includes = runner.includes(test)
         chosen.append((expected, (name, test, sources, includes)))
-        if name in ('test_a830cp', 'test_a830hfi'):
+        if name in ('test_a830cp', 'test_a830hfi', 'test_a830gmu'):
             alor = name.replace('test_a830', 'test_sm8845_')
             chosen.append((None, (alor, test, sources, [*includes, '-DXNU_SOC_SM8845=1'])))
     with ThreadPoolExecutor(min(4, os.cpu_count())) as pool:
