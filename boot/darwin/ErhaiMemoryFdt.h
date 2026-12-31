@@ -105,6 +105,7 @@ int em_find_gunyah_rm(const void *fdt, em_size fdt_cap, em_u8 out[EM_GUNYAH_RM_B
 
 // Apply the fd_map() policy (tests/boot/memory_oracle.py) to a base UEFI descriptor table,
 // returning the dynamic UEFI regions and the EFI-reclaimable outside RAM runs.
+// Pass (0, 0) for a board without a fixed console. Live reservations still apply.
 // Returns 1 on success.
 int em_build_fd_plan(
     const struct em_memory_layout *layout,

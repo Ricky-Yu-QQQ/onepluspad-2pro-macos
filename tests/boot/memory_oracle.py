@@ -58,8 +58,11 @@ def fd_map(info, text):
     # Map the complete retained console, framebuffer report and pmsg region.
     dts = runpy.run_path(str(ROOT/'tools/board.py'))['DTS'].read_text()
     match = re.search(r'ramoops@[0-9a-f]+\s*\{[^}]*reg\s*=\s*<([^>]+)>',dts)
-    a,b = pairs(struct.pack('>4I',*(int(x,0) for x in match[1].split())))[0]
-    additions.append(row('Ramoops',a,b,'AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN'))
+    if match:
+        a,b = pairs(struct.pack('>4I',*(int(x,0) for x in match[1].split())))[0]
+        additions.append(row('Ramoops',a,b,'AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN'))
+    elif 'ramoops-region {' not in dts:
+        raise ValueError('No board ramoops policy')
     return ''.join(rows).replace('  // Other Memory Regions',''.join(additions)+'  // Other Memory Regions'), subtract(low,fixed)
 
 

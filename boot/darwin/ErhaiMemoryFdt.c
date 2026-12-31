@@ -600,7 +600,8 @@ int em_build_fd_plan(
     em_u64 ramoops_end,
     struct em_fd_plan *out)
 {
-    if (!layout || !base_regions || !out || ramoops_start >= ramoops_end) return 0;
+    if (!layout || !base_regions || !out) return 0;
+    if (ramoops_start ? ramoops_start >= ramoops_end : ramoops_end != 0U) return 0;
     em_zero_bytes(out, sizeof(*out));
 
     struct em_range covered[EM_MAX_TEMP];
@@ -663,7 +664,7 @@ int em_build_fd_plan(
         if (!em_push_entry(out, layout->main[k].start, layout->main[k].end, EM_FD_XNU_RAM, 0U, k)) return 0;
     }
 
-    if (!em_push_entry(out, ramoops_start, ramoops_end, EM_FD_RAMOOPS, 0U, 0U)) return 0;
+    if (ramoops_start && !em_push_entry(out, ramoops_start, ramoops_end, EM_FD_RAMOOPS, 0U, 0U)) return 0;
 
     fix_n = em_merge_ranges(fixed, fix_n);
     struct em_range elig[EM_MAX_OUTSIDE];

@@ -89,6 +89,11 @@ static int cmd_parse(const char *dtb_path, const char *base_path)
     struct em_fd_plan plan;
     int plan_ok = 0;
     if (base_n > 0U) {
+        assert(!em_build_fd_plan(&layout, base, base_n, 0, 0x1000, &plan));
+        assert(!em_build_fd_plan(&layout, base, base_n, 0x1000, 0, &plan));
+        assert(!em_build_fd_plan(&layout, base, base_n, 0x1000, 0x1000, &plan));
+        assert(!em_build_fd_plan(&layout, base, base_n, 0x2000, 0x1000, &plan));
+        assert(!em_build_fd_plan(&layout, base, 0, 0, 0, &plan));  // no DXE heap
         plan_ok = em_build_fd_plan(&layout, base, base_n,
                                    ERHAI_RAMOOPS_BASE, ERHAI_RAMOOPS_BASE + ERHAI_RAMOOPS_SIZE, &plan);
     }

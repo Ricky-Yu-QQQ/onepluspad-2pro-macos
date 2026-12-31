@@ -168,6 +168,40 @@ class MemoryProbe(unittest.TestCase):
         return json.loads(out)
 
 
+    def assert_matches_python_oracle(self, dtb_path):
+        extracted = MEMORY['extract'](dtb_path)
+        py_layout = MEMORY['physical_layout'](extracted['banks'], extracted['granted'], extracted['reserved'])
+        py_fd_text, py_eligible = ORACLE['fd_map'](py_layout, self.base_text)
+        py_fd_rows = sorted(
+            (int(m[2], 16), int(m[2], 16) + int(m[3], 16))
+            for line in py_fd_text.splitlines()
+            if (m := ROW_RE.fullmatch(line))
+        )
+
+        c = self.run_parse(dtb_path)
+        self.assertTrue(c['ok'])
+        self.assertTrue(c['plan_ok'])
+        self.assertEqual(c['banks'], py_layout['banks'])
+        self.assertEqual(c['main'], py_layout['main'])
+        self.assertEqual(c['excluded'], py_layout['excluded'])
+        self.assertEqual(c['outside'], py_layout['outside'])
+        self.assertEqual(c['outside_eligible'], py_eligible)
+        self.assertEqual(c['dram_base'], py_layout['banks'][0][0])
+        self.assertEqual(c['dram_size'], sum(b - a for a, b in py_layout['banks']))
+        self.assertEqual(c['main_base'], py_layout['main'][0][0])
+        self.assertEqual(c['main_span'], py_layout['main'][-1][1] - py_layout['main'][0][0])
+        self.assertEqual(c['main_usable'], sum(b - a for a, b in py_layout['main']))
+
+        c_fd_rows = sorted((row[0], row[1]) for row in c['fd_rows'])
+        self.assertEqual(c_fd_rows, py_fd_rows)
+
+        # Verify no DDR overlaps (SEC ValidateMemoryMap invariant).
+        ddr_rows = sorted((s, e) for s, e in c_fd_rows if s >= 0x80000000)
+        for (a, b), (x, y) in zip(ddr_rows, ddr_rows[1:]):
+            self.assertLessEqual(b, x, f'DDR overlap {a:#x}..{b:#x} vs {x:#x}..{y:#x}')
+        return c
+
+
 class IvyMemoryTest(MemoryProbe):
     board = REPO / 'boards/opd2515'
 
@@ -241,9 +275,14 @@ class IvyMemoryTest(MemoryProbe):
                 ('memory', [('device_type', b'memory\0'), ('reg', reg_pairs(*banks))], []),
                 ('reserved-memory', props, [(f'held@{a:x}', [('reg', reg_pairs((a, n)))], []) for a, n in live]),
             ])))
-            c = self.run_parse(path)
-            self.assertTrue(c['ok'])
-            self.assertFalse(c['plan_ok'])  # The FD planner still requires a fixed console.
+            c = self.assert_matches_python_oracle(path)
+            for start, end, source, *_ in c['fd_rows']:
+                self.assertGreater(start, 0)
+                self.assertNotEqual(source, 6)  # EM_FD_RAMOOPS
+                if live:
+                    self.assertTrue(end <= 0x900000000 or start >= 0x900240000)
+            for start, end in c['outside_eligible']:
+                self.assertTrue(end <= 0xa7f00000 or start >= 0xa7f08000)
             self.assertEqual(c['outside'][0], [0x81a60000, 0x81c00000])
             self.assertIn([0xbbd40000, 0xd4e23000], c['outside'])
             layout = MEMORY['extract'](path)
@@ -280,38 +319,6 @@ class IvyMemoryTest(MemoryProbe):
 
 
 class DynamicMemoryTest(MemoryProbe):
-    def assert_matches_python_oracle(self, dtb_path):
-        extracted = MEMORY['extract'](dtb_path)
-        py_layout = MEMORY['physical_layout'](extracted['banks'], extracted['granted'], extracted['reserved'])
-        py_fd_text, py_eligible = ORACLE['fd_map'](py_layout, self.base_text)
-        py_fd_rows = sorted(
-            (int(m[2], 16), int(m[2], 16) + int(m[3], 16))
-            for line in py_fd_text.splitlines()
-            if (m := ROW_RE.fullmatch(line))
-        )
-
-        c = self.run_parse(dtb_path)
-        self.assertTrue(c['ok'])
-        self.assertTrue(c['plan_ok'])
-        self.assertEqual(c['banks'], py_layout['banks'])
-        self.assertEqual(c['main'], py_layout['main'])
-        self.assertEqual(c['excluded'], py_layout['excluded'])
-        self.assertEqual(c['outside'], py_layout['outside'])
-        self.assertEqual(c['outside_eligible'], py_eligible)
-        self.assertEqual(c['dram_base'], py_layout['banks'][0][0])
-        self.assertEqual(c['dram_size'], sum(b - a for a, b in py_layout['banks']))
-        self.assertEqual(c['main_base'], py_layout['main'][0][0])
-        self.assertEqual(c['main_span'], py_layout['main'][-1][1] - py_layout['main'][0][0])
-        self.assertEqual(c['main_usable'], sum(b - a for a, b in py_layout['main']))
-
-        c_fd_rows = sorted((row[0], row[1]) for row in c['fd_rows'])
-        self.assertEqual(c_fd_rows, py_fd_rows)
-
-        # Verify no DDR overlaps (SEC ValidateMemoryMap invariant).
-        ddr_rows = sorted((s, e) for s, e in c_fd_rows if s >= 0x80000000)
-        for (a, b), (x, y) in zip(ddr_rows, ddr_rows[1:]):
-            self.assertLessEqual(b, x, f'DDR overlap {a:#x}..{b:#x} vs {x:#x}..{y:#x}')
-
     def run_find_i2c(self, dtb_path, compatible='oplus,bq27z561-battery'):
         out = subprocess.check_output([str(self.bin), 'find-i2c', str(dtb_path), compatible], text=True)
         return out.strip()
