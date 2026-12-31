@@ -1345,9 +1345,20 @@ name = "kernel-llcc-island"
 paths = ["kernel/patches/xnu-12377.121.6/", "tests/kernel/series_file.py", "tests/kernel/test_llcc_island.c"]
 run = '''
 python3 tests/kernel/series_file.py "$OUT/xnu" osfmk/arm64/sm8750_pm_blockers.h osfmk/arm64/sm8750_pm.c
-grep -q 'SM8750_LLCC_BCAST_AND_PA + (SM8750_LLCC_ISLAND1_STAT' "$OUT/xnu/osfmk/arm64/sm8750_pm.c"
+grep -q 'SM8750_LLCC_BCAST_OR_PA + (SM8750_LLCC_ISLAND1_STAT' "$OUT/xnu/osfmk/arm64/sm8750_pm.c"
+grep -q 'SM8750_LLCC_BCAST_AND_PA, LLCC_STATUS_BYTES' "$OUT/xnu/osfmk/arm64/sm8750_pm.c"
 cc -std=c11 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
   -I"$OUT/xnu/osfmk/arm64" tests/kernel/test_llcc_island.c -o "$OUT/t"
+"$OUT/t"
+'''
+
+[[test]]
+name = "kernel-alor-llcc"
+paths = ["kernel/patches/xnu-12377.121.6/", "tests/kernel/series_file.py", "tests/kernel/test_alor_llcc.c"]
+run = '''
+python3 tests/kernel/series_file.py "$OUT/xnu" osfmk/arm64/sm8750_pm_blockers.h osfmk/arm64/sm8845_llcc.h
+cc -std=c11 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+  -DXNU_SOC_SM8845=1 -I"$OUT/xnu/osfmk/arm64" tests/kernel/test_alor_llcc.c -o "$OUT/t"
 "$OUT/t"
 '''
 

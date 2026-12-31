@@ -42,7 +42,7 @@ test_bank_count_not_hardcoded_4(void)
 static void
 test_refuse_cases(void)
 {
-	/* Active slice in TRP_STATUS (AND view bit 0 set). */
+	/* Active on at least one bank in TRP_STATUS (OR view bit 0 set). */
 	struct sm8750_llcc_plan active = sm8750_llcc_plan_island1(0x06000000u, 4u << 28, 1u, 0u, 0u, 0u, 0u);
 	assert(active.status == SM8750_LLCC_PLAN_ACTIVE);
 
