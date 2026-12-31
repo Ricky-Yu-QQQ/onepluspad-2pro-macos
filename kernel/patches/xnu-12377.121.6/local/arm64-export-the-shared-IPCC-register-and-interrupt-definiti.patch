@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ricky-Yu-QQQ <196549440+Ricky-Yu-QQQ@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 03:10:38 +0800
+Subject: [PATCH] arm64: export the shared IPCC register and interrupt
+ definitions
+
+Keep the sleep drainer and the audio DSP driver on the same SPI.
+Make the header usable alone and keep the system barrier unchanged.
+
+Co-Authored-By: GPT-6 <noreply@openai.com>
+
+diff --git a/osfmk/arm64/Makefile b/osfmk/arm64/Makefile
+index 21e742b..85476aa 100644
+--- a/osfmk/arm64/Makefile
++++ b/osfmk/arm64/Makefile
+@@ -47,6 +47,7 @@ INSTALL_SF_MD_LCL_LIST = \
+ # Headers used to compile xnu
+ EXPORT_MD_LIST = \
+ 	qcom_spmi.h \
++	sm8750_ipcc.h \
+ 	sm8750_pdc.h \
+ 	sm8750_rtc.h \
+ 	cpc_arm64.h \
+diff --git a/osfmk/arm64/sm8750_ipcc.h b/osfmk/arm64/sm8750_ipcc.h
+index 7c06fd0..2017763 100644
+--- a/osfmk/arm64/sm8750_ipcc.h
++++ b/osfmk/arm64/sm8750_ipcc.h
+@@ -28,7 +28,7 @@
+ static inline void
+ sm8750_ipcc_dsb(void)
+ {
+-	__builtin_arm_dsb(DSB_SY);
++	__builtin_arm_dsb(0xf);    /* DSB SY, including when compiled outside arm/atomic.h */
+ }
+ #else
+ static inline void
