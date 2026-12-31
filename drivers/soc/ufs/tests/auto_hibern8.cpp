@@ -420,7 +420,6 @@ void testSuspendResumeAndAbortTransitions ()
 
 namespace rq_test {
 using IOReturn = int;
-constexpr IOReturn kIOReturnNotReady = 1, kIOReturnBusy = 2, kIOReturnIOError = 3, kIOReturnTimeout = 4;
 constexpr unsigned kMillisecondScale = 1;
 struct FakeHost { uintptr_t hc = 1; uint64_t phys = 0x880000000ULL; } gHost;
 const char *gRootStage = "";

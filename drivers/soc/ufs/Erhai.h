@@ -2,9 +2,11 @@
 // Origin: https://github.com/xuqian-git/UniXNU-erhai @ c18858bb442308cd6ed5dcf8539fb82e8ecb8fb1, drivers/NativeUfs/GccUfs.h
 // qian, 2026-10-23: erhai: NativeUfs probe build for SM8750
 // SM8750 GCC registers used by UFS, transcribed as facts from the public
-// Linux gcc-sm8750.c clock driver. No write is performed by NativeUfs yet.
+// Linux gcc-sm8750.c clock driver.
 // erhai copy of the upstream (sheng, SM8550) header: the GDSCs and the AXI
 // branch sit at the same offsets, the other branches moved by 4..12 bytes.
+// SM8845 shares these offsets, stream and interrupt. See oppo-source gcc-alor.c
+// (bff9b447) and alor.dtsi / msm-arm-smmu-alor.dtsi (ffca9066).
 #ifndef NATIVE_UFS_GCC_UFS_H
 #define NATIVE_UFS_GCC_UFS_H
 

@@ -31,7 +31,6 @@ constexpr IOReturn kIOReturnNotReady = 2;
 constexpr IOReturn kIOReturnNotWritable = 3;
 constexpr IOReturn kIOReturnIOError = 4;
 constexpr IOReturn kIOReturnTimeout = 5;
-constexpr IOReturn kIOReturnBusy = 6;
 constexpr IOReturn kIOReturnError = 7;
 constexpr IOReturn kIOReturnUnsupported = 8;
 constexpr unsigned kMicrosecondScale = 1;

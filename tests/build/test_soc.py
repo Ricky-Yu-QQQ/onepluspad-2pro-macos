@@ -123,12 +123,13 @@ class PlatformBuild(unittest.TestCase):
             output, inputs, groups, versions = driver_build.call_args.args
             self.assertEqual((output, inputs), (self.root, self.root))
             self.assertEqual(groups, versions)
-            self.assertTrue({'thermal', 'policy'} <= set(versions))
+            self.assertTrue({'thermal', 'policy', 'storage'} <= set(versions))
             self.assertTrue(all(len(digest) == 64 for digest in versions.values()))
 
     def test_partial_driver_cache_keeps_desktop_abi_for_radio_and_usb(self):
         prepare = self.build['ensure_driver_compile_env']
-        for missing in (['policy', 'thermal'], ['usb'], ['wifi'], ['display'], ['thermal', 'usb']):
+        for missing in (['policy', 'thermal'], ['storage'], ['thermal', 'storage', 'policy'],
+                        ['usb'], ['wifi'], ['display'], ['thermal', 'usb'], ['storage', 'display']):
             abi = unittest.mock.Mock()
             with patch.dict(prepare.__globals__, dict(ensure_kernel_sdk=unittest.mock.Mock(),
                             ensure_mac_sdk=unittest.mock.Mock(), ensure_display_abi=abi)):

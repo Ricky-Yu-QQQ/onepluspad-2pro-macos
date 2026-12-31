@@ -252,8 +252,8 @@ def ensure_mac_sdk(output, inputs):
 def ensure_driver_compile_env(output, inputs, groups):
     ensure_kernel_sdk(output, inputs)
     ensure_mac_sdk(output, inputs)
-    # The CPU drivers need no desktop KC. Other groups can inspect it even on a display cache hit.
-    if set(groups) - {'thermal', 'policy'}:
+    # The CPU and storage drivers need no desktop KC. Other groups can inspect it even on a display cache hit.
+    if set(groups) - {'thermal', 'policy', 'storage'}:
         ensure_display_abi(output, inputs, need_header=True)
 
 

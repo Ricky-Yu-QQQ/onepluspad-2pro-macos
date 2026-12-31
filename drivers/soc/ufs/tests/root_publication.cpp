@@ -205,6 +205,10 @@ void testNoSystemDisk ()
   gpt = {};
   gpt.parts.back ().name = "MACOS";
   assert (refused (gpt, "no macos partition"));
+  // Neither a Linux root partition nor a neighbouring boot entry grants access to a store.
+  gpt.parts = {{kLinux, 6, 4095, "userdata"}, {kLinux, 4096, 8191, "unixnu"}, {kEsp, 8192, 12287, "macos_esp"}};
+  assert (refused (gpt, "no macos partition"));
+  assert (gReads.size () == 2 && gReads[0].lba == 1 && gReads[1].lba == 2);
   gpt = {};
   gpt.parts.pop_back ();
   assert (refused (gpt, "no macos partition"));
