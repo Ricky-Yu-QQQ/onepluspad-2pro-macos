@@ -74,7 +74,7 @@ static void gates()
   assert(h.reads.count(0x09ac1024) && h.reads.lower_bound(0x09ac1500) == h.reads.lower_bound(0x09ac1a00));
   const uint32_t pipes[] = {0x0982c000, 0x09835000, 0x0983e000, 0x09847000, 0x09898000,
                             0x098a1000, 0x098aa000, 0x098b3000, 0x098bc000, 0x098c5000};
-  for (unsigned i = 0; i < 10; i++) assert(h.reads.count(pipes[i]));
+  for (unsigned i = 0; i < 10; i++) assert(h.reads.count(pipes[i] + 0x1014));
   for (unsigned i = 0; i < 6; i++) assert(h.reads.count(0x09820014 + 0x1000 * i));
   for (unsigned i = 0; i < 8; i++) assert(h.reads.count(0x09904000 + 0x8000 * i));
   for (unsigned i = 0; i < 4; i++) assert(h.reads.count(0x09906000 + 0x8000 * i + 0x1700));
@@ -82,6 +82,63 @@ static void gates()
   assert(!h.reads.count(0x09986000));
   // Both internal INTFs can be surveyed. Only the first external DSI host is powered.
   assert(h.reads.count(0x0998f000) && h.reads.count(0x09990000));
+}
+
+static void records()
+{
+  static_assert(!ubwc::kSupported);
+  static_assert(validRecords(0) && validRecords(3) && validRecords(7) && !validRecords(1) && !validRecords(2));
+  constexpr uint64_t b = 0x0982c000;
+  Survey s{};
+  Hardware hardware;
+  survey(s, [&](uint64_t address) -> uint32_t {
+    const uint32_t original = hardware.load(address);
+    switch (address - b) {
+      case 0x10: return 7;
+      case 0x14: return 0x4488;
+      case 0x28: return 0xb;
+      case 0x1000: return 0x23fff;    // eight bytes per pixel
+      case 0x1004: case 0x3004: return 0x03020001;
+      case 0x1014: case 0x101c: case 0x3014: case 0x301c: return (2520u << 16) | 840;
+      case 0x104c: return 0xfc800000;
+      case 0x1050: return 0xdeadbeef;
+      case 0x105c: return 0x12341a40;
+      case 0x1090: return 0x80000000;
+      case 0x3000: return 0x237ff;
+      case 0x3008: return 1u << 15;
+      case 0x304c: return 0xfc800d20;
+      case 0x305c: return 0x56781a40;
+      default: return original;
+    }
+  });
+  const auto &r = s.pipes[0];
+  const auto view = viewPipe(r);
+  assert(view.rect1 && view.timeMux && view.addr[0] == 0xfc800000 && view.addr[1] == 0xfc800d20);
+  assert(view.stride[0] == 6720 && view.stride[1] == 6720);
+  assert(r.addr[1] == 0xdeadbeef && r.fetchConfig == 0x4488 && r.qos == 11 && r.ubwcStatic == 0x80000000);
+  assert(view.fmt[0].bpp == 8 && !view.fmt[0].rot90 && !flippableBgra(view.fmt[0]));
+  assert(view.fmt[1].bpp == 4 && view.fmt[1].rot90 && !flippableBgra(view.fmt[1]));
+  assert(view.src[0].w == 840 && view.src[1].h == 2520);
+  assert(!hardware.reads.count(b) && !hardware.reads.count(b + 0x170));
+
+  Ram ram;
+  SmmuModel smmu;
+  DpuModel dpu;
+  HostHw hw{dpu, smmu, ram};
+  flip::Shared shared;
+  Flipper<HostHw> engine{hw, shared};
+  engine.path.count = 1;
+  auto &pipe = engine.path.pipe[0];
+  pipe.multirect = true;
+  pipe.offset[1] = 3360;
+  pipe.ystride0 = r.ystride[0];
+  pipe.ystrideRec1 = r.ystrideRec1;
+  pipe.format[0] = pipe.format[1] = 0x237ff;
+  engine.programBase({0x10000000, 6912, true});
+  assert(dpu.rd(b + 0x104c) == 0x10000000 && dpu.rd(b + 0x304c) == 0x10000d20);
+  assert(dpu.rd(b + 0x105c) == 0x12341b00 && dpu.rd(b + 0x305c) == 0x56781b00);
+  assert(dpu.rd(b + 0x1000) == 0x237ff && dpu.rd(b + 0x3000) == 0x237ff);
+  for (auto [pa, _] : dpu.writes) assert(pa != b + 0x1050 && pa != b + 0x14);
 }
 
 static void noThirdDscCore()
@@ -116,6 +173,7 @@ int main()
   });
   assert(!args.wanted());
   gates();
+  records();
   noThirdDscCore();
   puts("Alor DPU: clock gates, register ranges and external DSC refusal passed");
 }

@@ -138,8 +138,8 @@ uint32_t serviceIrq(Rd rd, Wr wr)
 // One pipe of the boot framebuffer's path, as found (what the revert writes back) and where each of its rects starts in it.
 struct PipeState {
   unsigned pipe = 0;          // kPipes index
-  bool multirect = false;     // rect 1 fetches too (SRC1, YSTRIDE0's upper half, SRC_FORMAT_REC1)
-  uint32_t addr[2] = {0, 0}, offset[2] = {0, 0}, ystride0 = 0, format[2] = {0, 0};
+  bool multirect = false;     // rect 1 fetches too
+  uint32_t addr[2] = {0, 0}, offset[2] = {0, 0}, ystride0 = 0, ystrideRec1 = 0, format[2] = {0, 0};
 };
 struct FlipPath {
   bool ok = false;
@@ -175,6 +175,10 @@ inline FlipPath flipPath(const Survey &s)
     if (!((p.splashPipes >> i) & 1u)) continue;
     const PipeRegs &r = s.pipes[i];
     const PipeView v = viewPipe(r);
+    if (!validRecords(r.multirect)) {
+      f.why = "incomplete multirect configuration";
+      return f;
+    }
     if (v.rect1 && !(v.fromSplash[0] && v.fromSplash[1])) {
       f.why = "a multirect pipe with one rect outside the boot framebuffer";
       return f;
@@ -187,6 +191,7 @@ inline FlipPath flipPath(const Survey &s)
     ps.pipe = i;
     ps.multirect = v.rect1;
     ps.ystride0 = r.ystride[0];
+    ps.ystrideRec1 = r.ystrideRec1;
     ps.format[0] = r.format;
     ps.format[1] = r.format1;
     for (unsigned k = 0; k < (v.rect1 ? 2u : 1u); ++k) {
@@ -605,8 +610,12 @@ class Flipper {
         hw.wr(b + kUbwcError, ubwc::kErrorClear);
       }
       hw.wr(b + kSrc0Addr, rectAddress(ps.offset[0], t));
-      if (ps.multirect) hw.wr(b + kSrc1Addr, rectAddress(ps.offset[1], t));
-      hw.wr(b + kYStride0, ps.multirect ? t.stride << 16 | t.stride : (ps.ystride0 & 0xffff0000u) | t.stride);
+      if (ps.multirect) {
+        hw.wr(b + kSrc0AddrRec1, rectAddress(ps.offset[1], t));
+        if (kSeparateRecords) hw.wr(b + kYStride0Rec1, (ps.ystrideRec1 & 0xffff0000u) | t.stride);
+      }
+      const uint32_t upper = ps.multirect && !kSeparateRecords ? t.stride << 16 : ps.ystride0 & 0xffff0000u;
+      hw.wr(b + kYStride0, upper | t.stride);
       const uint32_t clear = t.surface ? path.clear : 0, depth = t.tenBit ? ubwc::kFormatTenBit : 0;
       uint32_t format = (ps.format[0] & ~clear) | depth;
       if (compressed) format = (format & ~ubwc::kFormatFrameMask) | ubwc::kFormatFrameUbwc;
@@ -817,7 +826,8 @@ class Flipper {
       scaleReady = kPipes[ps.pipe].vig && !ps.multirect && !ps.offset[0] &&
                    scale::capture(hw, kMdp + kPipes[ps.pipe].base, scaling[i], kPanelWidth, kPanelHeight);
     }
-    ubwcReady = extendedReady = path.count > 0;
+    extendedReady = path.count > 0;
+    ubwcReady = ubwc::kSupported && extendedReady;
     for (unsigned i = 0; i < path.count; ++i) {
       extendedReady &= kPipes[path.pipe[i].pipe].vig && !path.pipe[i].multirect;
       plainRows[i].capture(hw, kMdp + kPipes[path.pipe[i].pipe].base);
@@ -825,9 +835,13 @@ class Flipper {
     }
     programmed = Target{};   // the boot framebuffer, as the survey found it
     programmedValid = true;
-    hw.note("QSEED full-panel scaling: %s; compressed surfaces: %s (MDSS UBWC words were %08x %08x %08x)", scaleReady ? "ready" : "unsupported boot geometry",
-            ubwcReady ? "ready" : "unsupported boot geometry", hw.rd(kMdss + ubwc::kMdssWords[0].offset), hw.rd(kMdss + ubwc::kMdssWords[1].offset),
-            hw.rd(kMdss + ubwc::kMdssWords[2].offset));
+    if (!ubwc::kSupported) {
+      hw.note("QSEED full-panel scaling: %s; UBWC %u unsupported", scaleReady ? "ready" : "unsupported boot geometry", kUbwcVersion);
+    } else {
+      hw.note("QSEED full-panel scaling: %s; compressed surfaces: %s (MDSS UBWC words were %08x %08x %08x)", scaleReady ? "ready" : "unsupported boot geometry",
+              ubwcReady ? "ready" : "unsupported boot geometry", hw.rd(kMdss + ubwc::kMdssWords[0].offset), hw.rd(kMdss + ubwc::kMdssWords[1].offset),
+              hw.rd(kMdss + ubwc::kMdssWords[2].offset));
+    }
     cursorReady = cursor::capable(s, path.ctl, &cursorDefaults);
     cursorCurrent = {};
     cursorProgrammed = {};
@@ -1431,7 +1445,8 @@ class Flipper {
       plainRows[i].capture(hw, kMdp + kPipes[output::kPipe[i]].base);
       extended::program(hw, output::kPipe[i], false);   // the last display's frame may have left it on
     }
-    ubwcReady = extendedReady = cursorReady = true;
+    extendedReady = cursorReady = true;
+    ubwcReady = ubwc::kSupported;
     current = programmed = Target{};   // nothing shown: the fill
     programmedValid = cursorProgrammedValid = true;
     cursorCurrent = cursorProgrammed = {};

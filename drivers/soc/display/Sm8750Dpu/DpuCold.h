@@ -178,7 +178,13 @@ constexpr uint32_t kPllOrder[] = {0x0bc, 0x0e0, 0x0e4, 0x0e8, 0x0ec, 0x158, 0x19
 constexpr uint32_t kTopWords[] = {kTopIntfSel, 0x028, kTopSplitEn, kTopSplitUpper, kTopSplitLower, kTopVsyncSel, kTopDceSel,
                                   kTopDpPhyIntfSel};
 constexpr uint32_t kSsppWords[] = {kSrcSize, kSrcXy, kOutSize, kOutXy, kSrc0Addr, kSrc1Addr, kSrc2Addr, kSrc3Addr, kYStride0,
-                                   kYStride1, kSrcFormat, kUnpack, kOpMode, kConstColor, kUbwcStatic, kFetchConfig, kDangerLut, kSafeLut,
+                                   kYStride1, kSrcFormat, kUnpack, kOpMode, kConstColor, kUbwcStatic,
+#if defined(XNU_SOC_SM8845)
+                                   kSrc0AddrRec1, kYStride0Rec1,
+#else
+                                   kFetchConfig,
+#endif
+                                   kDangerLut, kSafeLut,
                                    kQosCtrl, kCreqLut0, kCreqLut1, 0x100, 0x104, 0x108, 0x110, 0x114, 0x118, 0x120, 0x124, 0x128, kCdpCntl,
                                    kOutSizeRec1, kOutXyRec1, kSrcXyRec1, kSrcSizeRec1, kMultirect, kSrcFormatRec1, kUnpackRec1,
                                    kOpModeRec1, 0x330,

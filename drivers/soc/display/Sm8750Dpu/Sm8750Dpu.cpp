@@ -319,7 +319,7 @@ void reportPipes(const Survey &s)
            f.bits[1], f.bits[3], f.bpp, frameFormatName(f.frameFormat), f.alpha ? " alpha" : " opaque",
            flippableBgra(f) ? " flippable" : "", where);
     }
-    note("pipe %s: multirect %08x (%s) op %08x/%08x src1 %08x src2 %08x src3 %08x ystride1 %08x const %08x fetch %08x ubwc %08x "
+    note("pipe %s: multirect %08x (%s) op %08x/%08x src1 %08x src2 %08x src3 %08x ystride1 %08x const %08x address-config %08x ubwc %08x "
          "ubwc-err %08x qos %08x sw-status %08x",
          kPipes[i].name, p.multirect, v.rect1 ? (v.timeMux ? "2 rects, time-multiplexed" : "2 rects, parallel") : "1 rect",
          p.opMode, p.opMode1, p.addr[1], p.addr[2], p.addr[3], p.ystride[1], p.constColor, p.fetchConfig, p.ubwcStatic, p.ubwcError,

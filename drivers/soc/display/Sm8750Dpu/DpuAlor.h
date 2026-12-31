@@ -34,4 +34,18 @@ constexpr uint32_t kMerge3dBase[4] = {fromMdss(0x164000), fromMdss(0x165000), fr
 constexpr uint32_t kDscBase = fromMdss(0x182000), kDscStride = 0x2000;
 constexpr unsigned kDscCount = 2;
 constexpr uint32_t kIntfBase = fromMdss(0x18e000), kIntfStride = 0x1000;
+
+// sde_hw_sspp.h:93–94, sde_hw_sspp_v1.c:23–115. Source plane n is local to each record.
+constexpr bool kSeparateRecords = true;
+constexpr unsigned kUbwcVersion = 6;   // alor-sde-common.dtsi:165
+constexpr uint32_t kMultirect = 0x10, kAddrConfig = 0x14, kQosCtrl = 0x28, kDangerLut = 0x2c,
+                   kSafeLut = 0x30, kCreqLut0 = 0x34, kCreqLut1 = 0x38;
+constexpr uint32_t kSrcFormat = 0x1000, kUnpack = 0x1004, kOpMode = 0x1008, kConstColor = 0x100c,
+                   kSrcSize = 0x1014, kSrcXy = 0x1018, kOutSize = 0x101c, kOutXy = 0x1020,
+                   kSrc0Addr = 0x104c, kSrc1Addr = 0x1050, kSrc2Addr = 0x1054, kSrc3Addr = 0x1058,
+                   kYStride0 = 0x105c, kYStride1 = 0x1060, kAddrSwStatus = 0x1074, kCdpCntl = 0x1078,
+                   kUbwcStatic = 0x1090, kUbwcError = 0x10d0;
+constexpr uint32_t kSrcFormatRec1 = 0x3000, kUnpackRec1 = 0x3004, kOpModeRec1 = 0x3008,
+                   kSrcSizeRec1 = 0x3014, kSrcXyRec1 = 0x3018, kOutSizeRec1 = 0x301c, kOutXyRec1 = 0x3020,
+                   kSrc0AddrRec1 = 0x304c, kYStride0Rec1 = 0x305c;
 }  // namespace sm8750dpu

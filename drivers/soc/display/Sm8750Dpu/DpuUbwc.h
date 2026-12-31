@@ -11,6 +11,8 @@ namespace ubwc {
 struct Word {
   uint32_t offset, value;
 };
+// Alor uses UBWC 6. The program below only covers UBWC 5.0.
+constexpr bool kSupported = kUbwcVersion == 5;
 constexpr uint32_t kHighestBankBit = 16 - 13;
 // MDSS top, one setting for every pipe: UBWC_STATIC (swizzle of levels 2 and 3, bank spread, highest bank bit, macrotiles), CTRL_2 (the
 // version), PREDICTION_MODE. The GPU's NC_MODE_CNTL words (A830Regs.h) say the same.
@@ -31,7 +33,10 @@ constexpr uint32_t kOpModeDecompress = 1;                                       
 constexpr uint32_t kErrorClear = 1u << 31;                                      // UBWC_ERROR_STATUS
 // The unpack order is R, G, B, A, the only one the decoder knows.
 constexpr Word kPipeWords[] = {
-  {kUnpack, 3u << 24 | 1u << 16 | 0u << 8 | 2u}, {kUbwcStatic, 1u << 31 | 1u << 30}, {kFetchConfig, 0x87u | kHighestBankBit << 18},
+  {kUnpack, 3u << 24 | 1u << 16 | 0u << 8 | 2u}, {kUbwcStatic, 1u << 31 | 1u << 30},
+#if !defined(XNU_SOC_SM8845)
+  {kFetchConfig, 0x87u | kHighestBankBit << 18},
+#endif
   {kCdpCntl, 0xf}, {kCreqLut0, 0x44556677}, {kCreqLut1, 0x00112233},
 };
 constexpr unsigned kPipeWordCount = sizeof kPipeWords / sizeof kPipeWords[0];

@@ -86,17 +86,23 @@ constexpr Pipe kPipes[] = {
 };
 constexpr unsigned kPipeCount = sizeof kPipes / sizeof kPipes[0];
 // Registers (msm dpu_hw_sspp.c). Sizes and positions are height << 16 | width, y << 16 | x. Rect 1 (multirect) has its own copies.
+#if !defined(XNU_SOC_SM8845)
+constexpr bool kSeparateRecords = false;
+constexpr unsigned kUbwcVersion = 5;
 constexpr uint32_t kSrcSize = 0x00, kSrcXy = 0x08, kOutSize = 0x0c, kOutXy = 0x10, kSrc0Addr = 0x14, kSrc1Addr = 0x18,
                    kSrc2Addr = 0x1c, kSrc3Addr = 0x20, kYStride0 = 0x24, kYStride1 = 0x28, kSrcFormat = 0x30, kUnpack = 0x34,
                    kOpMode = 0x38, kConstColor = 0x3c, kUbwcStatic = 0x44, kFetchConfig = 0x48, kDangerLut = 0x60,
                    kSafeLut = 0x64, kQosCtrl = 0x6c, kAddrSwStatus = 0x70, kCreqLut0 = 0x74, kCreqLut1 = 0x78,
                    kCdpCntl = 0x134, kUbwcError = 0x138, kOutSizeRec1 = 0x160, kOutXyRec1 = 0x164, kSrcXyRec1 = 0x168,
                    kSrcSizeRec1 = 0x16c, kMultirect = 0x170, kSrcFormatRec1 = 0x174, kUnpackRec1 = 0x178, kOpModeRec1 = 0x17c;
+constexpr uint32_t kSrc0AddrRec1 = kSrc1Addr, kYStride0Rec1 = kYStride0;
+#endif
+// The separate layout enables rects 0 and 1 with bits 0 and 1. A solo pipe uses neither.
+constexpr bool usesRect1(uint32_t ctrl) { return ctrl & (kSeparateRecords ? 2u : 1u); }
+constexpr bool validRecords(uint32_t ctrl) { return !kSeparateRecords || !ctrl || (ctrl & 3u) == 3u; }
 // UCSC v1.1, on every pipe, one block a rect (Qualcomm's sun-sde-common.dtsi qcom,sde-ucsc-*): the control word, then ten words of the
 // matrix's coefficients (DpuUcsc.h).
 constexpr unsigned kUcscWords = 11;
-// Multirect (MULTIRECT_OPMODE): bit 0 rect 1 enabled (as written by msm: the rect index ORed in), bit 2 time-multiplexed (else
-// parallel). Rect 0 fetches from SRC0 (plane 0) / SRC2, rect 1 from SRC1 / SRC3; YSTRIDE0 = rect 1 pitch << 16 | rect 0 pitch.
 
 // -------------------------------------------------------------------------------------------------------------------- CTL
 // CTL0..5 at 0x15000 + 0x1000 n (msm catalog). DPU 12 has no CTL_LAYER blend registers: the blend stages are in the LMs, the CTL

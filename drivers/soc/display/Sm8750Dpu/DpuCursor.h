@@ -49,12 +49,17 @@ constexpr Plane kPanelPlane{kPanelWidth, kPanelHeight, kPanelLinks,
                              {9, 2, 2, int32_t(kPanelWidth / kPanelLinks), int32_t(kPanelWidth / kPanelLinks)}}};
 
 struct PipeDefaults {
+#if defined(XNU_SOC_SM8845)
+  // alor-sde-common.dtsi:219–226, linear unscaled portrait.
+  uint32_t qosCtrl = 1, dangerLut = 0xffff, safeLut = 0xff00, creqLut0 = 0x44556666, creqLut1 = 0x00112233;
+#else
   uint32_t fetchConfig = 0x00000087u;
   uint32_t qosCtrl = 0x00000001u;
   uint32_t dangerLut = 0x0003ffffu;   // Linux dpu_12_0_sm8750.h sm8750_perf_data.danger_lut_tbl[0] (linear)
   uint32_t safeLut = 0x0000fe00u;     // Linux dpu_12_0_sm8750.h sm8750_perf_data.safe_lut_tbl[0] (linear)
   uint32_t creqLut0 = 0x22335777u;    // Linux dpu_hw_catalog.c sc7180_qos_linear low 32 bits
   uint32_t creqLut1 = 0x00112222u;    // Linux dpu_hw_catalog.c sc7180_qos_linear high 32 bits
+#endif
   uint32_t cdpCntl = 0x00000009u;     // Linux dpu_hw_util.c CDP_PRELOAD_AHEAD_64 | CDP_ENABLE
 };
 
@@ -92,7 +97,9 @@ inline bool capable(const Survey &s, int ctl, PipeDefaults *defaults)
     if (s.lms[m].src[kStage] != kNoSource) return false;
   if (defaults) {
     *defaults = PipeDefaults{};
+#if !defined(XNU_SOC_SM8845)
     defaults->fetchConfig = s.pipes[0].fetchConfig;
+#endif
     defaults->qosCtrl = s.pipes[0].qos;
   }
   return true;
@@ -157,7 +164,9 @@ void startPipe(Hw &hw, uint64_t pipePa, const PipeDefaults &defs, uint32_t forma
   hw.wr(pipePa + kYStride1, 0);
   hw.wr(pipePa + kMultirect, 0);
   hw.wr(pipePa + kConstColor, 0);
+#if !defined(XNU_SOC_SM8845)
   hw.wr(pipePa + kFetchConfig, defs.fetchConfig);
+#endif
   hw.wr(pipePa + kDangerLut, defs.dangerLut);
   hw.wr(pipePa + kSafeLut, defs.safeLut);
   hw.wr(pipePa + kCreqLut0, defs.creqLut0);

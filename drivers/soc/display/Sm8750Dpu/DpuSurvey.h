@@ -26,7 +26,7 @@ struct ClockGate {
 };
 struct PipeRegs {
   uint32_t srcSize, srcXy, outSize, outXy, addr[4], ystride[2], format, unpack, opMode, constColor, ubwcStatic, fetchConfig, qos,
-      swStatus, ubwcError, multirect, srcSize1, srcXy1, outSize1, outXy1, format1, unpack1, opMode1;
+      swStatus, ubwcError, multirect, srcSize1, srcXy1, outSize1, outXy1, format1, unpack1, opMode1, addrRec1, ystrideRec1;
 };
 struct CtlRegs {
   uint32_t top, flush, start, prepare, merge3dActive, dscActive, wbActive, cwbActive, intfActive, cdmActive, fetchActive,
@@ -197,7 +197,13 @@ void surveyDpu(Survey &s, Load load)
     p.opMode = rd(b + kOpMode);
     p.constColor = rd(b + kConstColor);
     p.ubwcStatic = rd(b + kUbwcStatic);
+#if defined(XNU_SOC_SM8845)
+    p.fetchConfig = rd(b + kAddrConfig);   // read-only CMN address configuration on this layout
+    p.addrRec1 = rd(b + kSrc0AddrRec1);
+    p.ystrideRec1 = rd(b + kYStride0Rec1);
+#else
     p.fetchConfig = rd(b + kFetchConfig);
+#endif
     p.qos = rd(b + kQosCtrl);
     p.swStatus = rd(b + kAddrSwStatus);
     p.ubwcError = rd(b + kUbwcError);
@@ -372,7 +378,7 @@ struct Format {
   bool tight, msb, solidFill, rot90;
   char order[5];               // memory byte order, e.g. "BGRA" (X when the alpha byte is ignored)
 };
-inline Format decodeFormat(uint32_t format, uint32_t unpack)
+inline Format decodeFormat(uint32_t format, uint32_t unpack, uint32_t opMode = 0)
 {
   static const unsigned colourBits[4] = {4, 5, 6, 8}, alphaBits[4] = {1, 4, 6, 8};
   Format f{};
@@ -381,8 +387,8 @@ inline Format decodeFormat(uint32_t format, uint32_t unpack)
   f.bits[2] = colourBits[(format >> 4) & 3u];
   f.bits[3] = alphaBits[(format >> 6) & 3u];
   f.alpha = (format >> 8) & 1u;
-  f.bpp = ((format >> 9) & 3u) + 1;
-  f.rot90 = (format >> 11) & 1u;
+  f.bpp = ((format >> 9) & (kSeparateRecords ? 7u : 3u)) + 1;
+  f.rot90 = kSeparateRecords ? (opMode >> 15) & 1u : (format >> 11) & 1u;
   f.unpackCount = ((format >> 12) & 3u) + 1;
   f.tight = (format >> 17) & 1u;
   f.msb = (format >> 18) & 1u;
@@ -434,12 +440,12 @@ struct PipeView {
 inline PipeView viewPipe(const PipeRegs &p)
 {
   PipeView v{};
-  v.rect1 = (p.multirect & 1u) != 0;
+  v.rect1 = usesRect1(p.multirect);
   v.timeMux = (p.multirect & 4u) != 0;
   v.addr[0] = p.addr[0];
-  v.addr[1] = p.addr[1];
+  v.addr[1] = kSeparateRecords ? p.addrRec1 : p.addr[1];
   v.stride[0] = p.ystride[0] & 0xffffu;
-  v.stride[1] = p.ystride[0] >> 16;
+  v.stride[1] = kSeparateRecords ? p.ystrideRec1 & 0xffffu : p.ystride[0] >> 16;
   v.src[0] = size(p.srcSize);
   v.src[1] = size(p.srcSize1);
   v.out[0] = size(p.outSize);
@@ -448,8 +454,8 @@ inline PipeView viewPipe(const PipeRegs &p)
   v.srcPos[1] = xy(p.srcXy1);
   v.outPos[0] = xy(p.outXy);
   v.outPos[1] = xy(p.outXy1);
-  v.fmt[0] = decodeFormat(p.format, p.unpack);
-  v.fmt[1] = decodeFormat(p.format1, p.unpack1);
+  v.fmt[0] = decodeFormat(p.format, p.unpack, p.opMode);
+  v.fmt[1] = decodeFormat(p.format1, p.unpack1, p.opMode1);
   for (unsigned r = 0; r < 2; ++r) {
     v.fromSplash[r] = (r == 0 || v.rect1) && inSplash(v.addr[r]);
     v.origin[r] = splashOrigin(v.addr[r], v.stride[r], r ? p.srcXy1 : p.srcXy, v.fmt[r].bpp);

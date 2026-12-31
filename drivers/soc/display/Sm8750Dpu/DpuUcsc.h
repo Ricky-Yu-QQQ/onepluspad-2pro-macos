@@ -70,7 +70,7 @@ Staged stage(Io &io, unsigned ctl, const Words &words)
     for (unsigned i = 0; i < cursor::kPanelPlane.sides; ++i) cursor |= cursor::kPanelPlane.side[i].pipe == p;
     if (!scans && !cursor) continue;
     if (scans) s.flush |= 1u << kPipes[p].flushBit;
-    const unsigned rects = scans && (io.rd(kMdp + kPipes[p].base + kMultirect) & 1u) ? 2 : 1;
+    const unsigned rects = scans && usesRect1(io.rd(kMdp + kPipes[p].base + kMultirect)) ? 2 : 1;
     for (unsigned r = 0; r < rects; ++r) {
       const uint64_t control = s.control[s.count++] = slices::ucscReg(p, r, 0);
       if (words.w[0])
