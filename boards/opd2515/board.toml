@@ -78,3 +78,13 @@ gpio_vol_down_bit = 1
 gpio_vol_up_bit = 0
 # Retain the OnePlus power + volume up screenshot chord.
 near_volume_bit = 2
+
+# ivy-oplus-tp-25928-alor.dtsi enables GT9966 host-based processing on SE4.
+# [touch] is reserved for boards using NT36536 in the boot menu.
+[touch_hbp]
+miso = 48
+mosi = 49
+clk = 50
+cs = 51
+irq = 55
+reset = 161

@@ -34,6 +34,21 @@ class PlatformBuild(unittest.TestCase):
         return (self.build['kernel_version'](), self.build['kernel_toolchain_version'](),
                 self.build['audio_tools']()['compiler_inputs']('policy'))
 
+    def test_gt9966_excludes_the_boot_time_nt36536_driver(self):
+        write = runpy.run_path(str(ROOT / 'drivers/board/opd2515/touch/compile.py'))['write_header']
+        with patch.dict(os.environ, BOARD_DIR=str(IVY)):
+            board = self.build['board_files']()
+        self.assertNotIn('touch', board['CONFIG'])
+        self.assertNotIn('firmware', board['GROUPS']['touch'])
+        cfg = board['TOML'].read_text()
+        source, header = self.root / 'board.toml', self.root / 'IvyTouchBoard.h'
+        for mutation in (cfg + '\n[touch]\n', cfg.replace('reset = 161', 'reset = 50'),
+                         cfg.replace('irq = 55', 'irq = true'), cfg.replace('clk = 50', 'clk = -1')):
+            source.write_text(mutation)
+            with self.assertRaises(ValueError):
+                write(source, header)
+            self.assertFalse(header.exists())
+
     def test_display_survey_excludes_unconfirmed_panel_and_gop(self):
         generate = runpy.run_path(str(ROOT / 'drivers/soc/display/dpu/board-header.py'))['generate']
         board = self.root / 'board.toml'
@@ -149,7 +164,7 @@ class PlatformBuild(unittest.TestCase):
             output, inputs, groups, versions = driver_build.call_args.args
             self.assertEqual((output, inputs), (self.root, self.root))
             self.assertEqual(groups, versions)
-            self.assertTrue({'thermal', 'policy', 'storage', 'gpu', 'display', 'input'} <= set(versions))
+            self.assertTrue({'thermal', 'policy', 'storage', 'gpu', 'display', 'input', 'touch'} <= set(versions))
             self.assertTrue(all(len(digest) == 64 for digest in versions.values()))
 
     def test_read_only_link_uses_providers_before_consumers(self):

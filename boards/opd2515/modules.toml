@@ -8,4 +8,6 @@ modules = [
     "NativeGopDisplay", "Sm8750Dpu", "ErhaiButtons", "Sm8750Policy",
 ]
 
-[group]
+[group.touch]
+modules = ["IvyTouchPins"]
+uses = ["drivers/common/touch", "drivers/common/tlmm"]
