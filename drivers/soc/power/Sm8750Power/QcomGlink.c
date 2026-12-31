@@ -123,12 +123,6 @@ void qcom_glink_init(QcomGlink *g, QcomGlinkFifo txf, QcomGlinkFifo rxf, void (*
     barrier();
 }
 
-void qcom_glink_set_rx(QcomGlink *g, volatile uint8_t *data, uint32_t length)
-{
-    g->rx.data = data;
-    g->rx.length = length;
-}
-
 QcomGlinkChannel *qcom_glink_channel(QcomGlink *g, const char *name, uint32_t intent_size, uint32_t intent_count, uint8_t *storage,
                                      const QcomGlinkClient *client, void *context, int open_now)
 {

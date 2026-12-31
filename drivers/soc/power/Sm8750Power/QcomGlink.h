@@ -108,8 +108,6 @@ typedef struct {
 
 /* Sets up the link on its FIFOs (rx may have no data yet: the remote makes its FIFO later) and resets the indices we own. */
 void qcom_glink_init(QcomGlink *g, QcomGlinkFifo tx, QcomGlinkFifo rx, void (*kick)(void *), void *kick_context);
-/* The remote's FIFO once it exists. */
-void qcom_glink_set_rx(QcomGlink *g, volatile uint8_t *data, uint32_t length);
 /* Registers a channel by name with intent_count receive buffers of intent_size bytes in storage. open_now: we send OPEN ourselves;
  * otherwise we answer when the remote opens it (or answer the open it already sent, if it is pending). */
 QcomGlinkChannel *qcom_glink_channel(QcomGlink *g, const char *name, uint32_t intent_size, uint32_t intent_count, uint8_t *storage,
