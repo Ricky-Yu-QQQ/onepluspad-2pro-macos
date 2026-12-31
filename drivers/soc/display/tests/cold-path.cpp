@@ -314,7 +314,10 @@ constexpr uint32_t kCtrlOn = kPanelCommand ? 0x175 : 0x1f7, kPathPipes = kPanelC
                    kPathDsc = kPanelCommand ? 1 : 3;
 
 constexpr uint32_t kMdpCfg = 0x00100105;                    // the boot readout's: PLL0, divider 3
-constexpr uint32_t kAhbOnXo = 0x00000000, kAhbOnPll1 = 0x41f;   // XO; PLL1 main / 16 (dispcc-sm8750's 37.5 MHz)
+constexpr uint32_t kAhbOnXo = 0x00000000;
+#if !SM8750_DPU_COMMAND_PANEL
+constexpr uint32_t kAhbOnPll1 = 0x41f;   // PLL1 main / 16 (dispcc-sm8750's 37.5 MHz)
+#endif
 
 static Boot boot(Model &m, uint32_t ahbCfg = kAhbOnXo)
 {

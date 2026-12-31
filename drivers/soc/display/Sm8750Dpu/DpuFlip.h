@@ -1407,6 +1407,8 @@ class Flipper {
   bool start(const Sm8750DpuTiming &t, unsigned firstMixer, const Sm8750DpuDscConfig &dsc = {})
     requires(!Out::kPanel)
   {
+    // The external path uses a third physical DSC core. Alor has only the panel pair.
+    if (dsc.slices && kDscCount < 3) return false;
     const unsigned mixers = sm8750DpuMixers(t, dsc.slices);
     if (state == State::ready || !shared.smmuOn || !shared.tables.external || !pages || !mixers) return false;
     layout = {t, firstMixer, mixers, dsc};

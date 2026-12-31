@@ -178,7 +178,7 @@ KernelIo gIo;
 // Every page the slices load from or store to, mapped once before anything is written.
 bool premap()
 {
-  const uint64_t at[] = {kGcc + kGccDispAhb, kDispCc + kCcMdssGdsc, kDispCc + kCcAhb, kDispCc + kCcNonGdscAhb, kDispCc + kCcMdp,
+  const uint64_t at[] = {kGcc + kGccDispAhb, kDispCc + kCcPowerStatus, kDispCc + kCcAhb, kDispCc + kCcNonGdscAhb, kDispCc + kCcMdp,
                          kDispCc + kCcPclk0, kDispCc + kCcMdpRcg, kMdp, intfReg(1, 0), intfReg(2, 0), pccReg(0, 0), pccReg(1, 0),
                          pccReg(2, 0), pccReg(3, 0), dsiReg(0, 0), dsiReg(1, 0)};
   for (uint64_t pa : at)
@@ -636,12 +636,12 @@ struct ColdRegion {
   IOMemoryMap *map;
   uintptr_t va;
 };
-// GCC's display branches, DISPCC, MDSS top through both DSI PHYs (0xae00000-0xae98000), VBIF, then the panel's pins (coldInit).
+// GCC's display branches, DISPCC, MDSS top through both DSI PHYs, VBIF, then the panel's pins (coldInit).
 constexpr unsigned kColdBlocks = 4;
 ColdRegion gColdRegions[kColdBlocks + cold::kPinCount] = {
   {kGcc + 0x27000, 0x1000, nullptr, 0},
   {kDispCc, 0x10000, nullptr, 0},
-  {kMdss, 0x98000, nullptr, 0},
+  {kMdss, uint32_t((kDsiPll[1] + kDsiPllBytes + 0xfff - kMdss) & ~0xfffull), nullptr, 0},
   {kVbif, 0x1000, nullptr, 0},
 };
 const char *gColdWhy = "";             // why this board's display cannot be powered down

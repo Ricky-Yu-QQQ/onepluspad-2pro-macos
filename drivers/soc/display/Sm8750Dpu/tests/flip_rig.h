@@ -478,7 +478,7 @@ struct Rig {
   }
 };
 
-static Sm8750DpuFlipRequest req(FakeSurface *surface, uint64_t row = 13568, uint32_t format = kFourccBgra)
+inline Sm8750DpuFlipRequest req(FakeSurface *surface, uint64_t row = 13568, uint32_t format = kFourccBgra)
 {
   Sm8750DpuFlipRequest r{};
   r.size = sizeof r;
@@ -492,7 +492,7 @@ static Sm8750DpuFlipRequest req(FakeSurface *surface, uint64_t row = 13568, uint
   return r;
 }
 
-static Sm8750DpuCursorRequest curReq(FakeSurface *s, int32_t px, int32_t py, uint32_t w = 64, uint32_t h = 64)
+inline Sm8750DpuCursorRequest curReq(FakeSurface *s, int32_t px, int32_t py, uint32_t w = 64, uint32_t h = 64)
 {
   Sm8750DpuCursorRequest c{};
   if (!s) {

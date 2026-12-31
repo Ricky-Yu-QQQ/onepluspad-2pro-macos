@@ -10,20 +10,32 @@
 #include <stdio.h>
 #endif
 
+#if defined(XNU_SOC_SM8845)
+#include "../Sm8750Dpu/DpuAlor.h"
+#endif
+
 namespace sm8750dpu {
 namespace sleep_scanout {
 
 // Software priority (XNU iokit/Kernel/IOPlatformExpert.cpp; below package/Sm8750Gpu/board/Sm8750Gpu.cpp kActionPriority 100000).
 constexpr uint32_t kPlatformActionPriority = 50000u;
-constexpr uint64_t kGccDispPage = 0x00127000ull, kDispccPage = 0x0af08000ull, kIntfPage = 0x0ae36000ull;
+constexpr uint64_t kGccDispPage = 0x00127000ull;
 constexpr uint32_t kGccDispPageSize = 0x1000u, kDispccPageSize = 0x2000u, kIntfPageSize = 0x2000u;
-constexpr uint32_t kGccDispAhbOff = 0x004u, kDispccMdpOff = 0x010u, kDispccAhbOff = 0x0b0u, kDispccGdscOff = 0x1000u;
+constexpr uint32_t kGccDispAhbOff = 0x004u;
+#if defined(XNU_SOC_SM8845)
+constexpr uint64_t kDispccPage = kDispCc + 0x8000, kIntfPage = kMdss + 0x1000 + kIntfBase + sm8750dpu::kIntfStride;
+constexpr uint32_t kDispccMdpOff = kCcMdp - 0x8000, kDispccAhbOff = kCcAhb - 0x8000, kDispccGdscOff = kCcPowerStatus - 0x8000;
+constexpr uint32_t kPowerMask = kCcPowered;
+#else
+constexpr uint64_t kDispccPage = 0x0af08000ull, kIntfPage = 0x0ae36000ull;
+constexpr uint32_t kDispccMdpOff = 0x010u, kDispccAhbOff = 0x0b0u, kDispccGdscOff = 0x1000u, kPowerMask = 0x80000000u;
+#endif
 constexpr uint32_t kIntfStride = 0x1000u, kIntfTe = 0x000u, kIntfCountEn = 0x0a8u, kIntfFrames = 0x0acu, kIntfStatus = 0x26cu;
 // Software confirmation windows (> 1 frame at 90/120 Hz) for Linux drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c enable_timing(0/1).
 constexpr uint32_t kPollMaxMs = 40u, kConfirmWindowUs = 12000u;
 
 inline bool branchUsable(uint32_t cbcr) { return cbcr != 0xffffffffu && (!(cbcr & 0x80000000u) || (cbcr & 3u) == 3u); }
-inline bool gdscOn(uint32_t gdscr) { return gdscr != 0xffffffffu && (gdscr & 0x80000000u) != 0; }
+inline bool gdscOn(uint32_t gdscr) { return gdscr != 0xffffffffu && (gdscr & kPowerMask) != 0; }
 
 struct GateRegs { uint32_t gccDispAhb = 0xffffffffu, mdssGdsc = 0xffffffffu, mdssAhb = 0xffffffffu, mdssMdp = 0xffffffffu; };
 
