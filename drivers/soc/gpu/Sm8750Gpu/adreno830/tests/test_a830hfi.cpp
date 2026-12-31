@@ -8,7 +8,13 @@
 #include "Sm8750RpmhVote.h"
 #include "A830Hfi.h"
 #include "Adreno830Status.h"
+#if defined(XNU_SOC_SM8845)
+#include "platform/sm8845/AlorGpuLevels.h"
+constexpr unsigned perfSize=73, perfHeader=0x0010490F, topKbps=18671875;
+#else
 #include "Sm8750GpuLevels.h"
+constexpr unsigned perfSize=49, perfHeader=0x0010310F, topKbps=18597656;
+#endif
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -223,6 +229,15 @@ static void makeTables()
     res.acv={0x50000,1,1,0};
     res.cn0={0x5000c,1000,4,2};
     Adreno830Board board={};
+#if defined(XNU_SOC_SM8845)
+    AlorGpuLevels(&board);
+    Sm8750GpuBin bins[Adreno830BinCount];
+    const unsigned count=A830Votes::boardBins(board,bins);
+    Sm8750GpuLevelTable levels;
+    CHECK(count==1 && Sm8750GpuLevelsSelect(bins,count,A830VotesNoFuse,0,0,&levels)==Sm8750SocInfoOk);
+    CHECK(A830Votes::build(res,board,levels,0,&tables)==kIOReturnSuccess);
+    CHECK(tables.perf_dwords==73 && tables.gx_count==18 && tables.acd_levels==17 && tables.acd_mask==0x3fffe);
+#else
     board.ddr_kbps=Sm8750DtDdrKbps;board.ddr_levels=Sm8750DtDdrLevels;
     board.cnoc_levels[0]=0;board.cnoc_levels[1]=100;
     board.gmu_khz[0]=500000;board.gmu_khz[1]=650000;board.gmu_vlvl[0]=0x40;board.gmu_vlvl[1]=0x80;
@@ -230,6 +245,7 @@ static void makeTables()
     CHECK(Sm8750GpuLevelsSelect(Sm8750DtGpuBins,6,A830VotesNoFuse,0,0,&levels)==Sm8750SocInfoOk);
     CHECK(A830Votes::build(res,board,levels,0,&tables)==kIOReturnSuccess);
     CHECK(tables.perf_dwords==49 && tables.gx_count==12 && tables.acd_levels==8 && tables.acd_mask==0x0FF0);
+#endif
 }
 
 /* ---- helpers -------------------------------------------------------------------------------------------------------- */
@@ -259,7 +275,10 @@ static void expectCommand(size_t index,uint32_t header,const Words &payload)
     CHECK(index<fw.received.size());
     const Words &m=fw.received[index];
     CHECK(m.size()==payload.size()+1 && m[0]==header);
-    for(size_t i=0;i<payload.size();++i)CHECK(m[i+1]==payload[i]);
+    for(size_t i=0;i<payload.size();++i) {
+        if(m[i+1]!=payload[i])std::fprintf(stderr,"message %#x word %zu: got %#x, expected %#x\n",header,i+1,m[i+1],payload[i]);
+        CHECK(m[i+1]==payload[i]);
+    }
 }
 
 /* ---- tests ---------------------------------------------------------------------------------------------------------- */
@@ -305,7 +324,7 @@ static void testStartP0(A830HfiLayout layout)
     CHECK(hfi.start(tables,2,2)==kIOReturnSuccess);
     CHECK(hfi.started() && hfi.abSupported() && hfi.firstAckSeen() && hfi.version()==0x20070001 && fw.versionReads==1);
     CHECK(fw.received.size()==7 && fw.doorbells==7 && !fw.paddingErrors && !fw.sizeErrors);
-    expectCommand(0,0x0010310F,payloadOf(tables.perf,49));
+    expectCommand(0,perfHeader,payloadOf(tables.perf,perfSize));
     expectCommand(1,0x0020A003,payloadOf(tables.bw,160));
     expectCommand(2,0x0030040B,{9,0,0});
     expectCommand(3,0x0040020E,{0});
@@ -314,7 +333,7 @@ static void testStartP0(A830HfiLayout layout)
     expectCommand(6,0x0070041E,{1,2,0xFFFF0002u});
     const unsigned sent[]={1,2,5,6,7,8,9};
     for(unsigned m:sent)CHECK(hfi.status(m)==0);
-    CHECK(hfi.status(3)==A830HfiStatusNone && hfi.status(4)==A830HfiStatusNone && hfi.header(1)==0x0010310F &&
+    CHECK(hfi.status(3)==A830HfiStatusNone && hfi.status(4)==A830HfiStatusNone && hfi.header(1)==perfHeader &&
           hfi.header(9)==0x0070041E);
     CHECK(hfi.currentLevel()==2 && hfi.currentBus()==2 && hfi.stats().votes==1 && hfi.stats().acks==7);
     CHECK(fw.msgqClears>=1 && (fw.info&A830_GMU2HOST_MSGQ)==0);
@@ -335,14 +354,20 @@ static void testStartVariants()
     CHECK(hfi.sendStart()==kIOReturnSuccess);
     expectCommand(6,0x0070010A,{});
     CHECK(hfi.status(8)==0);
-    /* ACD (P3): FEATURE_CTRL{12,1,0} then the 37-dword table, between M2 and M5. */
+    /* ACD (P3): FEATURE_CTRL{12,1,0} then the fixed-size table, between M2 and M5. */
     boot(hfi);
     options={A830HfiStartAcd,7,6,0,0};
     CHECK(hfi.start(tables,options)==kIOReturnSuccess && fw.received.size()==8);
     expectCommand(2,0x0030040B,{12,1,0});
+#if defined(XNU_SOC_SM8845)
+    expectCommand(3,0x00404507,payloadOf(tables.acd,69));
+    CHECK(fw.received[3][2]==0x3fffe && fw.received[3][1]==1 && fw.received[3][3]==1 && fw.received[3][4]==17);
+    CHECK(fw.received[3][5]==0xc82f5ffdu && fw.received[3][21]==0x88295ffdu);
+#else
     expectCommand(3,0x00402507,payloadOf(tables.acd,37));
     CHECK(fw.received[3][2]==0x0FF0 && fw.received[3][1]==1 && fw.received[3][3]==1 && fw.received[3][4]==8);
     CHECK(fw.received[3][5]==0xC8285FFDu && fw.received[3][12]==0x882A5FFDu);
+#endif
     expectCommand(4,0x0050040B,{9,0,0});
     expectCommand(5,0x0060020E,{0});
     expectCommand(6,0x0070010A,{});   /* no M7 without A830HfiStartQueryAb */
@@ -402,7 +427,7 @@ static void testFailures()
     boot(hfi);
     fw.scripts[A830_HFI_H2F_TABLE].status=7;
     CHECK(hfi.start(tables,2,2)==kIOReturnIOError);
-    CHECK(hfi.failure().step==0x11 && hfi.failure().reason==A830ReasonHfiStatus && hfi.failure().hdr==0x0010310F &&
+    CHECK(hfi.failure().step==0x11 && hfi.failure().reason==A830ReasonHfiStatus && hfi.failure().hdr==perfHeader &&
           hfi.failure().value==7 && hfi.status(1)==7 && fw.received.size()==1 && hfi.firstAckSeen());
     /* No answer at all: 1 s of 100 us sleeps, reason 5, and no first ACK (try the KGSL layout next boot). */
     boot(hfi);
@@ -497,7 +522,7 @@ static void testVersions()
     /* Bad start arguments. */
     boot(hfi);
     CHECK(hfi.start(tables,0,2)==kIOReturnBadArgument && hfi.failure().step==0x19 && fw.received.empty());
-    CHECK(hfi.start(tables,12,2)==kIOReturnBadArgument && hfi.start(tables,2,12)==kIOReturnBadArgument);
+    CHECK(hfi.start(tables,tables.gx_count,2)==kIOReturnBadArgument && hfi.start(tables,2,tables.ddr_levels)==kIOReturnBadArgument);
     static A830VoteTables broken;
     broken=tables;
     broken.perf_dwords=48;
@@ -527,16 +552,16 @@ static void testPerfVote()
     CHECK(hfi.perfVote(A830HfiNoVote,12)==kIOReturnSuccess && fw.received.size()==n);
     CHECK(hfi.perfVote(A830HfiNoVote,7)==kIOReturnSuccess);
     expectCommand(n++,0x00A0041E,{1,0xFF,0xFFFF0007u});
-    CHECK(hfi.perfVote(0,2)==kIOReturnBadArgument && hfi.perfVote(12,2)==kIOReturnBadArgument && fw.received.size()==n);
+    CHECK(hfi.perfVote(0,2)==kIOReturnBadArgument && hfi.perfVote(tables.gx_count,2)==kIOReturnBadArgument && fw.received.size()==n);
     CHECK(hfi.currentLevel()==9 && hfi.currentBus()==7);
     /* AB (the GMU answered GET_VALUE(GMU_AB_VOTE) with 1): quantized << 16 | 1 << 8 | bus. */
     CHECK(hfi.abSupported() && hfi.perfVote(7,6,5000000)==kIOReturnSuccess);
-    const uint32_t q=uint32_t(5000000ull*65536/(18597656ull*4));
+    const uint32_t q=uint32_t(5000000ull*65536/(topKbps*4ull));
     expectCommand(n++,0x00B0041E,{1,7,q<<16|1u<<8|6u});
     CHECK(hfi.perfVote(A830HfiNoVote,A830HfiNoVote,0)==kIOReturnSuccess);   /* AB 0 is a vote */
     expectCommand(n++,0x00C0041E,{1,0xFF,0x000001FFu});
     CHECK(hfi.perfVote(4,3,1000000)==kIOReturnSuccess);
-    expectCommand(n++,0x00D0041E,{1,4,A830Votes::bwWord(3,true,1000000,18597656)});
+    expectCommand(n++,0x00D0041E,{1,4,A830Votes::bwWord(3,true,1000000,topKbps)});
     CHECK(hfi.perfVote(4,64)==kIOReturnSuccess);   /* bus 64: out of range, unchanged */
     expectCommand(n++,0x00E0041E,{1,4,0xFFFF00FFu});
     /* A refused vote is counted and keeps the level. */
@@ -555,7 +580,7 @@ static void testPerfVote()
     for(unsigned i=0;i<3;++i)CHECK(shm[6+12*i+10]==0 && shm[6+12*i+11]==0);
     fw.received.clear();
     CHECK(hfi.start(tables,level,bus)==kIOReturnSuccess);
-    expectCommand(0,0x0010310F,payloadOf(tables.perf,49));
+    expectCommand(0,perfHeader,payloadOf(tables.perf,perfSize));
     expectCommand(6,0x0070041E,{1,8,0xFFFF0006u});
     hfi.stop();
     CHECK(!hfi.started() && hfi.perfVote(9,8)==kIOReturnSuccess && hfi.pending(nullptr,nullptr));
@@ -574,9 +599,9 @@ static void testWrap()
     A830Hfi hfi;
     boot(hfi);
     CHECK(hfi.start(tables,2,2)==kIOReturnSuccess);
-    for(unsigned i=0;i<700;++i)CHECK(hfi.perfVote(uint8_t(1+i%11),uint8_t(1+i%11))==kIOReturnSuccess);
+    for(unsigned i=0;i<700;++i)CHECK(hfi.perfVote(uint8_t(1+i%tables.levels),uint8_t(1+i%(tables.ddr_levels-1)))==kIOReturnSuccess);
     CHECK(!fw.paddingErrors && !fw.sizeErrors && hfi.stats().votes==701);
-    /* Both queues parked near the end, then a full start: M1 (52 dwords) and the ACKs straddle the wrap. */
+    /* Both queues parked near the end, then a full start: M1 and the ACKs straddle the wrap. */
     CHECK(hfi.resetQueues()==kIOReturnSuccess);
     const uint32_t cmd=6+A830_HFI_QHDR_READ_INDEX,msg=6+12+A830_HFI_QHDR_READ_INDEX;
     shm[cmd]=1016;shm[cmd+1]=1016;
@@ -584,11 +609,11 @@ static void testWrap()
     hostIndexes(lockState.snapshot);
     fw.received.clear();
     CHECK(hfi.start(tables,2,2)==kIOReturnSuccess && fw.received.size()==7 && !fw.paddingErrors);
-    expectCommand(0,0x0010310F,payloadOf(tables.perf,49));
+    expectCommand(0,perfHeader,payloadOf(tables.perf,perfSize));
     expectCommand(1,0x0020A003,payloadOf(tables.bw,160));
     CHECK(shm[cmd+1]<1016 && shm[msg]<1020 && (shm[cmd+1]&3)==0 && (shm[msg]&3)==0);
     /* The ring words around the wrap hold M1's tail. */
-    CHECK(sharedMem[0x1000/4+1016]==0x0010310F && sharedMem[0x1000/4+1023]==tables.perf[7] && sharedMem[0x1000/4]==tables.perf[8]);
+    CHECK(sharedMem[0x1000/4+1016]==perfHeader && sharedMem[0x1000/4+1023]==tables.perf[7] && sharedMem[0x1000/4]==tables.perf[8]);
     /* Full queue: refused before anything is written (reason 6, transport step). */
     CHECK(hfi.resetQueues()==kIOReturnSuccess);
     shm[cmd]=8;   /* GMU read index 8, host write index 0: 7 dwords free */
