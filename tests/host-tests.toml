@@ -524,6 +524,16 @@ c++ -std=c++20 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanit
 '''
 
 [[test]]
+name = "gpu-sm8845-power"
+paths = ["drivers/soc/gpu/Sm8750Gpu/adreno830/platform/sm8750/Sm8750GpuPower.", "drivers/soc/gpu/Sm8750Gpu/adreno830/tests/test_sm8845_power.c"]
+run = '''
+a=drivers/soc/gpu/Sm8750Gpu/adreno830
+cc -std=c11 -O2 -DXNU_SOC_SM8845=1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+    "$a/tests/test_sm8845_power.c" "$a/platform/sm8750/Sm8750GpuPower.c" -o "$OUT/t"
+"$OUT/t"
+'''
+
+[[test]]
 name = "gpu-sm8750-power"
 paths = ["drivers/soc/gpu/Sm8750Gpu/adreno830/platform/sm8750/Sm8750GpuPower.", "drivers/soc/gpu/Sm8750Gpu/adreno830/tests/test_sm8750_power.c"]
 run = "cc -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all drivers/soc/gpu/Sm8750Gpu/adreno830/tests/test_sm8750_power.c drivers/soc/gpu/Sm8750Gpu/adreno830/platform/sm8750/Sm8750GpuPower.c -o $OUT/t && $OUT/t"

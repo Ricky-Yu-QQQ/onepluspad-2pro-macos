@@ -63,12 +63,12 @@ typedef enum {
     Sm8750GpuStepOffDone,
 } Sm8750GpuPowerStep;
 
-/* Sm8750GpuPowerOff findings that do not stop the sequence (Linux only warns). */
+/* Sm8750GpuPowerOff findings. On SM8845 a failed park stops before switching off either source. */
 enum {
     Sm8750GpuOffCxoStillOn = 1u << 0,       /* gpu_cc_cxo_clk kept CLK_OFF clear for 200 us */
     Sm8750GpuOffGmuRcgNotParked = 1u << 1,  /* UPDATE to XO did not latch within 500 us */
     Sm8750GpuOffHubRcgNotParked = 1u << 2,
-    Sm8750GpuOffCxStillOn = 1u << 3,        /* CFG_GDSCR POWER_DOWN_COMPLETE clear: another voter keeps CX */
+    Sm8750GpuOffCxStillOn = 1u << 3,        /* another voter keeps CX powered */
 };
 
 typedef struct {
@@ -102,7 +102,12 @@ Sm8750GpuPowerStatus Sm8750GpuPowerReadGdsc(const Sm8750GpuPowerIo *io, uint32_t
  * branches qcom_cc_really_probe enables (gpucc-sm8750.c gpu_cc_sm8750_critical_cbcrs: 0x9004, 0x9008, 0x9064, 0x90cc,
  * 0x93a4, 0x93a8), GCC's gcc_gpu_cfg_ahb_clk (0x71004) and GPU_CC's GPLL0 feed (its branch votes, GPLL0's lock). Whole words;
  * CLK_OFF is bit 31 and the enable bit 0 of each CBCR. GPU_CC's XO comes from bi_tcxo_div2, an RPMh clock with no GCC register. */
+#if defined(XNU_SOC_SM8845)
+/* gpucc-canoe.c leaves five gates on, see Sm8750GpuDiagAonOffsets. */
+enum {Sm8750GpuDiagCfg = 3, Sm8750GpuDiagAon = 5};
+#else
 enum {Sm8750GpuDiagCfg = 3, Sm8750GpuDiagAon = 6};
+#endif
 typedef struct {
     uint32_t cfg[Sm8750GpuDiagCfg];
     uint32_t aon[Sm8750GpuDiagAon];

@@ -8,14 +8,13 @@ enum {
     GccClockVote = 0x52000,                 /* gcc_gpu_gpll0_clk_src BIT(15), _div_ BIT(16): HALT_DELAY */
     GccGpuCfgAhb = 0x71004,                 /* critical, set only */
     GccGpuGemnocGfx = 0x71010,              /* BRANCH_HALT_VOTED, hw clock gated */
-    GccDdrssGpuAxi = 0x71150,               /* BRANCH_HALT_SKIP, hw clock gated */
 };
 /* GPU_CC */
 enum {
     Pll0Mode = 0x0, Pll0Opmode = 0x4, Pll0L = 0x10, Pll0Alpha = 0x14, Pll0UserCtl = 0x18, Pll0UserCtlU = 0x1c,
     Pll0ConfigCtl = 0x20, Pll0ConfigCtlU = 0x24, Pll0ConfigCtlU1 = 0x28,
     CxBcr = 0x907c, CxGdscr = 0x9080, CxCfgGdscr = 0x9084, CxGdsHwCtrl = 0x9094, GmuBcr = 0x9314,
-    GmuRcg = 0x9318, HubRcg = 0x93ec, AhbCbcr = 0x90bc,
+    GmuRcg = 0x9318, AhbCbcr = 0x90bc,
 };
 
 enum {
@@ -27,11 +26,31 @@ enum {
     Gpll0Votes = 0x18000,
 };
 
+#if defined(XNU_SOC_SM8845)
+/* Alor gpucc-canoe.c: gpu_cc_alor_fixup overrides CONFIG_CTL_U. Its Taycan EKO_T uses
+ * clk_lucid_evo_pll_configure, which packs TRION_PLL_CAL_VAL at shifts 16 and 24.
+ * 19.2 MHz * (49 + 0x7aaa / 65536), then PLL0_OUT_EVEN / 2 gives 475 MHz. */
+enum {
+    HubRcg = 0x93f0, Pll0LVal = 0x44440031, Pll0AlphaVal = 0x7aaa,
+    Pll0ConfigVal = 0x25c400e7, Pll0ConfigUVal = 0x0a8060e0, Pll0ConfigU1Val = 0xf51dea20,
+    Pll0UserCtlVal = 0x408 | PllOutputs, Pll0UserCtlUVal = 2, PllNeedsCal = 1u << 8,
+    /* Alor sets gds_hw_ctrl without POLL_CFG_GDSCR (gdsc.c:gdsc_check_status). */
+    GdscStatus = CxGdsHwCtrl, GdscOnMask = 1u << 31, GdscOffMask = 1u << 31, GdscOffValue = 0,
+    GccDdrssGpuAxi = 0, BranchOnUs = 200, KeptLMask = ~0u, RcgHwCtl = 1u << 20,
+};
+#else
+enum {
+    GdscStatus = CxCfgGdscr, GdscOnMask = GdscPowerUpComplete, GdscOffMask = GdscPowerDownComplete,
+    GdscOffValue = GdscPowerDownComplete, GccDdrssGpuAxi = 0x71150, BranchOnUs = 500, HubRcg = 0x93ec,
+    KeptLMask = 0xffffff, RcgHwCtl = 0,
+};
 /* Linux gpucc-sm8750.c: gpu_cc_pll0_config (Taycan ELU), cal_l 0x44 in L[23:16]. */
 enum {
     Pll0LVal = 0x00440034, Pll0AlphaVal = 0x1555, Pll0ConfigVal = 0x19660387, Pll0ConfigUVal = 0x098060a0,
     Pll0ConfigU1Val = 0xb416cb20, Pll0UserCtlVal = 0x00000400, Pll0UserCtlUVal = 0x00000002,
 };
+
+#endif
 
 /* clk_branch_wait: what a branch toggle waits for. */
 typedef enum {HaltSkip, HaltDelay, HaltWait} Halt;
@@ -120,6 +139,10 @@ static Sm8750GpuPowerStatus poll(Ctx *c, unsigned block, uint32_t offset, uint32
         Sm8750GpuPowerStatus s = rd(c, block, offset, &value);
         if (s)
             return s;
+#if defined(XNU_SOC_SM8845)
+        if (value == UINT32_MAX)
+            return Sm8750GpuPowerUnexpectedState;
+#endif
         if ((value & mask) == want)
             return Sm8750GpuPowerOk;
         if (spent == budget_us)
@@ -138,7 +161,7 @@ static int branch_settled(uint32_t value, int on)
     return on ? !(value & CbcrClkOff) || (value & CbcrNocFsm) == CbcrNocFsmOn : !!(value & CbcrClkOff);
 }
 
-/* clk_branch2 enable/disable. HaltWait polls (500 us on, 200 us off); HaltDelay, and voted
+/* clk_branch2 enable/disable. HaltWait polls (200 us, 500 us for Erhai on); HaltDelay, and voted
  * branches when turned off, get 10 us; HaltSkip nothing. */
 static Sm8750GpuPowerStatus branch(Ctx *c, unsigned block, uint32_t cbcr, int on, Halt halt)
 {
@@ -147,10 +170,15 @@ static Sm8750GpuPowerStatus branch(Ctx *c, unsigned block, uint32_t cbcr, int on
         return s;
     if (halt == HaltDelay)
         return wait_us(c, 10);
-    for (unsigned spent = 0, budget = on ? 500 : 200;; spent++) {
+    for (unsigned spent = 0, budget = on ? BranchOnUs : 200;; spent++) {
         uint32_t value;
         if ((s = rd(c, block, cbcr, &value)))
             return s;
+#if defined(XNU_SOC_SM8845)
+        /* gcc-alor.c marks only GEMNOC as HWCG among these clocks. */
+        if (block != Sm8750GpuGcc || cbcr != GccGpuGemnocGfx)
+            value &= ~CbcrHwCtl;
+#endif
         if (branch_settled(value, on))
             return Sm8750GpuPowerOk;
         if (spent == budget)
@@ -180,6 +208,7 @@ static Sm8750GpuPowerStatus deassert(Ctx *c, uint32_t bcr)
 /* clk_rcg2_shared_ops: force the root on, switch, latch with UPDATE, release. */
 static Sm8750GpuPowerStatus rcg(Ctx *c, uint32_t cmd, uint32_t cfg)
 {
+    cfg |= RcgHwCtl;
     Sm8750GpuPowerStatus s = update(c, Sm8750GpuGpuCc, cmd, RcgRootEn, RcgRootEn);
     if (!s)
         s = poll(c, Sm8750GpuGpuCc, cmd, RcgRootOff, 0, 500);
@@ -194,7 +223,7 @@ static Sm8750GpuPowerStatus rcg(Ctx *c, uint32_t cmd, uint32_t cfg)
     return s;
 }
 
-/* clk_rcg2_shared_disable: under a forced root, latch the safe source (XO, CFG 0), release. CFG stays 0: Linux keeps the
+/* Erhai clk_rcg2_shared_disable: under a forced root, latch the safe source (XO, CFG 0), release. CFG stays 0: Linux keeps the
  * rate's configuration in software (parked_cfg) and rcg() programs it again at the power-up. Written back into CFG
  * unlatched (DIRTY_CFG set, CFG on PLL0 and GPLL0), it is what the RCGs took after a CX collapse of the SoC, sources that
  * no longer ran, and the CX GDSC's next power-up stalled (Linux reads CMD 0x80000000/0 and CFG 0/0 here; ours read
@@ -202,6 +231,13 @@ static Sm8750GpuPowerStatus rcg(Ctx *c, uint32_t cmd, uint32_t cfg)
  * go. A timeout is a warning (Linux ignores the force-enable result and only warns on UPDATE). */
 static Sm8750GpuPowerStatus park(Ctx *c, uint32_t cmd, uint32_t warning)
 {
+#if defined(XNU_SOC_SM8845)
+    /* clk_rcg2_disable parks on bi_tcxo / 1. Keep the old parent powered on a failed switch. */
+    Sm8750GpuPowerStatus s = rcg(c, cmd, 1);
+    if (s == Sm8750GpuPowerTimeout)
+        c->trace->warnings |= warning;
+    return s;
+#else
     Sm8750GpuPowerStatus s;
     if ((s = update(c, Sm8750GpuGpuCc, cmd, RcgRootEn, RcgRootEn)))
         return s;
@@ -214,11 +250,33 @@ static Sm8750GpuPowerStatus park(Ctx *c, uint32_t cmd, uint32_t warning)
         s = Sm8750GpuPowerOk;
     }
     return s ? s : update(c, Sm8750GpuGpuCc, cmd, RcgRootEn, 0);
+#endif
 }
 
-/* GPU_CC_PLL0 at 1000 MHz (L 0x34, alpha 0x1555); out_even (/2) feeds the GMU.
- * clk_lucid_evo_pll_configure + alpha_pll_lucid_evo_enable, stopping the PLL before it is
- * reprogrammed. */
+#if defined(XNU_SOC_SM8845)
+/* DISABLE_TO_OFF: keep the output mask, assert reset after entering standby. */
+static Sm8750GpuPowerStatus pll0_stop(Ctx *c)
+{
+    Sm8750GpuPowerStatus s;
+    if ((s = update(c, Sm8750GpuGpuCc, Pll0Mode, PllOutctrl, 0)) ||
+        (s = wr(c, Sm8750GpuGpuCc, Pll0Opmode, PllStandby)))
+        return s;
+    return update(c, Sm8750GpuGpuCc, Pll0Mode, PllResetN, 0);
+}
+#endif
+
+static Sm8750GpuPowerStatus pll0_run(Ctx *c)
+{
+    Sm8750GpuPowerStatus s;
+    if ((s = update(c, Sm8750GpuGpuCc, Pll0Mode, PllResetN, PllResetN)) ||
+        (s = wr(c, Sm8750GpuGpuCc, Pll0Opmode, PllRun)) ||
+        (s = poll(c, Sm8750GpuGpuCc, Pll0Mode, PllLockDet, PllLockDet, 1500)) ||
+        (s = update(c, Sm8750GpuGpuCc, Pll0UserCtl, PllOutputs, PllOutputs)))
+        return s;
+    return update(c, Sm8750GpuGpuCc, Pll0Mode, PllOutctrl, PllOutctrl);
+}
+
+/* An enabled PLL may feed a bootloader-owned mux. Never reset it to change its rate. */
 static Sm8750GpuPowerStatus pll0(Ctx *c)
 {
     uint32_t mode, opmode;
@@ -236,30 +294,67 @@ static Sm8750GpuPowerStatus pll0(Ctx *c)
         return expect(c, Sm8750GpuGpuCc, Pll0Mode, PllLockDet | PllResetN | PllOutctrl,
             PllLockDet | PllResetN | PllOutctrl);
     }
-    /* Not enabled, including RUN without outputs after an earlier lock timeout: outputs off and
-     * STANDBY first (the tail of clk_lucid_evo_pll_configure, moved ahead of the writes). */
+#if defined(XNU_SOC_SM8845)
+    uint32_t l;
+    if ((s = expect(c, Sm8750GpuGpuCc, Pll0UserCtl, 1u << 25, 0)) ||
+        (s = rd(c, Sm8750GpuGpuCc, Pll0L, &l)))
+        return s;
+    /* clk_lucid_evo_pll_configure leaves an inherited rate alone. Check it before writing. */
+    if (l & 0xffff) {
+        if ((l & 0xffff) != (Pll0LVal & 0xffff))
+            return Sm8750GpuPowerUnexpectedState;
+        if ((s = expect(c, Sm8750GpuGpuCc, Pll0Alpha, 0xffff, Pll0AlphaVal)) ||
+            (s = expect(c, Sm8750GpuGpuCc, Pll0UserCtl, 0x3c00, 0x400)))
+            return s;
+    }
+    if ((s = pll0_stop(c)))
+        return s;
+    const int program = !(l & 0xffff);
+#else
     if ((s = update(c, Sm8750GpuGpuCc, Pll0Mode, PllOutctrl, 0)) ||
         (opmode != PllStandby && (s = wr(c, Sm8750GpuGpuCc, Pll0Opmode, PllStandby))))
         return s;
-    if ((s = wr(c, Sm8750GpuGpuCc, Pll0L, Pll0LVal)) || (s = wr(c, Sm8750GpuGpuCc, Pll0Alpha, Pll0AlphaVal)) ||
-        (s = wr(c, Sm8750GpuGpuCc, Pll0ConfigCtl, Pll0ConfigVal)) ||
-        (s = wr(c, Sm8750GpuGpuCc, Pll0ConfigCtlU, Pll0ConfigUVal)) ||
-        (s = wr(c, Sm8750GpuGpuCc, Pll0ConfigCtlU1, Pll0ConfigU1Val)) ||
-        (s = wr(c, Sm8750GpuGpuCc, Pll0UserCtl, Pll0UserCtlVal)) ||
-        (s = wr(c, Sm8750GpuGpuCc, Pll0UserCtlU, Pll0UserCtlUVal)))
+    const int program = 1;
+#endif
+    if (program) {
+        if ((s = wr(c, Sm8750GpuGpuCc, Pll0L, Pll0LVal)) || (s = wr(c, Sm8750GpuGpuCc, Pll0Alpha, Pll0AlphaVal)) ||
+            (s = wr(c, Sm8750GpuGpuCc, Pll0ConfigCtl, Pll0ConfigVal)) ||
+            (s = wr(c, Sm8750GpuGpuCc, Pll0ConfigCtlU, Pll0ConfigUVal)) ||
+            (s = wr(c, Sm8750GpuGpuCc, Pll0ConfigCtlU1, Pll0ConfigU1Val)) ||
+            (s = wr(c, Sm8750GpuGpuCc, Pll0UserCtl, Pll0UserCtlVal)) ||
+            (s = wr(c, Sm8750GpuGpuCc, Pll0UserCtlU, Pll0UserCtlUVal)))
+            return s;
+    }
+#if defined(XNU_SOC_SM8845)
+    if ((s = update(c, Sm8750GpuGpuCc, Pll0UserCtl, PllOutputs, PllOutputs)) ||
+        (s = rd(c, Sm8750GpuGpuCc, Pll0Mode, &mode)))
         return s;
-    if ((s = update(c, Sm8750GpuGpuCc, Pll0Mode, PllResetN, PllResetN)) ||
-        (s = wr(c, Sm8750GpuGpuCc, Pll0Opmode, PllRun)) ||
-        (s = poll(c, Sm8750GpuGpuCc, Pll0Mode, PllLockDet, PllLockDet, 1500)) ||
-        (s = update(c, Sm8750GpuGpuCc, Pll0UserCtl, PllOutputs, PllOutputs)))
-        return s;
-    return update(c, Sm8750GpuGpuCc, Pll0Mode, PllOutctrl, PllOutctrl);
+    if (mode & PllNeedsCal) {
+        /* The caller holds MX LOW_SVS. gpucc-canoe allows 1.6 GHz at LOW_SVS_D1.
+         * A retained calibration multiplier must fit that vote before RUN. */
+        if ((s = rd(c, Sm8750GpuGpuCc, Pll0L, &l)))
+            return s;
+        uint32_t cal = (l >> 16) & 0xff;
+        if (!cal || cal * 19200 > 1600000)
+            return Sm8750GpuPowerUnexpectedState;
+        if ((s = pll0_run(c)) || (s = pll0_stop(c)))
+            return s;
+    }
+#endif
+    return pll0_run(c);
 }
 
-static const uint32_t critical_cbcrs[] = {0x9004, 0x9008, 0x9064, 0x90cc, 0x93a4, 0x93a8};
+#if defined(XNU_SOC_SM8845)
+/* gpucc-canoe.c: the five branches left enabled at probe. The SMMU's vote (0x7000)
+ * belongs to msm-arm-smmu-alor.dtsi and is released only after the SMMU users. */
+const uint32_t Sm8750GpuDiagAonOffsets[Sm8750GpuDiagAon] = {0x93a4, 0x9008, 0x93e8, 0x9004, 0x90cc};
+static const uint32_t waited_cbcrs[] = {0x90d4, 0x90e4, 0x90e8, 0x7000};
+#else
+const uint32_t Sm8750GpuDiagAonOffsets[Sm8750GpuDiagAon] = {0x9004, 0x9008, 0x9064, 0x90cc, 0x93a4, 0x93a8};
 /* cx_gmu, cxo, hub_cx_int: DT GMU clocks; hlos1_vote_gpu_smmu: kgsl_smmu; demet, hub_aon: not in
  * the DT, kept from the author's tested sequence. All but cxo (BRANCH_HALT) are HALT_VOTED. */
 static const uint32_t waited_cbcrs[] = {0x9010, 0x90d4, 0x90e4, 0x93e8, 0x90e8, 0x7000};
+#endif
 /* clk_branch2_aon_ops in gpucc-sm8750.c (cx_gmu, hub_aon, hub_cx_int): enabled, never disabled. */
 static int aon_cbcr(uint32_t cbcr)
 {
@@ -296,21 +391,21 @@ Sm8750GpuPowerStatus Sm8750GpuPowerOn(const Sm8750GpuPowerIo *io, Sm8750GpuPower
     if ((s = deassert(c, CxBcr)) || (s = deassert(c, GmuBcr)))
         return s;
 
-    /* gpu_cc_cx_gdsc: wait values 2/2/8, SW_COLLAPSE off, POWER_UP_COMPLETE in CFG_GDSCR, RETAIN_FF_ENABLE. The stock
+    /* Erhai gpu_cc_cx_gdsc: wait values 2/2/8, SW_COLLAPSE off, POWER_UP_COMPLETE in CFG_GDSCR, RETAIN_FF_ENABLE. The stock
      * device tree gives this GDSC qcom,support-cfg-gdscr, and the stock gdsc-regulator.c poll_gdsc_status then waits for
      * CFG_GDSCR bit 16, the GDSC's own power-up acknowledgement (gds_hw_ctrl is read only for its timeout message). The
      * GDS_HW_CTRL PWR_ON that Linux's gdsc.c polls instead stayed clear after a CX collapse of the SoC (0x2e000002). */
     trace->step = Sm8750GpuStepCxGdsc;
     if ((s = update(c, Sm8750GpuGpuCc, CxGdscr, 0xfff007, 0x228000)) || (s = wait_us(c, 1)) ||
-        (s = poll(c, Sm8750GpuGpuCc, CxCfgGdscr, GdscPowerUpComplete, GdscPowerUpComplete, 2000)) || (s = wait_us(c, 1)) ||
+        (s = poll(c, Sm8750GpuGpuCc, GdscStatus, GdscOnMask, GdscOnMask, 2000)) || (s = wait_us(c, 1)) ||
         (s = update(c, Sm8750GpuGpuCc, CxGdscr, GdscRetainFf, GdscRetainFf)))
         return s;
 
-    /* gpucc-sm8750.c's critical clocks, which Linux sets once at probe. Not before the GDSC: in Linux GX_AHB_FF and CB read
+    /* The critical clocks, which Linux sets once at probe. Not before the GDSC: in Linux GX_AHB_FF and CB read
      * disabled while it is off and enabled once it is on, unwritten (RETAIN_FF), and Linux writes nothing in GPU_CC before
      * its power-up. */
-    for (size_t i = 0; i < sizeof(critical_cbcrs) / sizeof(critical_cbcrs[0]); i++)
-        if ((s = critical(c, Sm8750GpuGpuCc, critical_cbcrs[i])))
+    for (size_t i = 0; i < Sm8750GpuDiagAon; i++)
+        if ((s = critical(c, Sm8750GpuGpuCc, Sm8750GpuDiagAonOffsets[i])))
             return s;
 
     /* GPLL0 (600 MHz, owned by boot firmware) feeds the hub RCG: route it and check its rate. */
@@ -325,7 +420,7 @@ Sm8750GpuPowerStatus Sm8750GpuPowerOn(const Sm8750GpuPowerIo *io, Sm8750GpuPower
     if ((s = pll0(c)))
         return s;
 
-    /* gmu_clk_src = PLL0_OUT_EVEN / 1 (500 MHz); hub_clk_src = GPLL0 / 3 (200 MHz). */
+    /* gmu_clk_src = PLL0_OUT_EVEN / 1 (Alor 475 MHz, Erhai 500 MHz); hub_clk_src = GPLL0 / 3 (200 MHz). */
     trace->step = Sm8750GpuStepRcg;
     if ((s = rcg(c, GmuRcg, 0x201)) || (s = rcg(c, HubRcg, 0x505)))
         return s;
@@ -336,8 +431,9 @@ Sm8750GpuPowerStatus Sm8750GpuPowerOn(const Sm8750GpuPowerIo *io, Sm8750GpuPower
     for (size_t i = 0; i < WaitedCbcrs; i++)
         if ((s = branch(c, Sm8750GpuGpuCc, waited_cbcrs[i], 1, HaltWait)))
             return s;
-    if ((s = branch(c, Sm8750GpuGcc, GccDdrssGpuAxi, 1, HaltSkip)) ||
-        (s = branch(c, Sm8750GpuGcc, GccGpuGemnocGfx, 1, HaltWait)))
+    if (GccDdrssGpuAxi != 0 && (s = branch(c, Sm8750GpuGcc, GccDdrssGpuAxi, 1, HaltSkip)))
+        return s;
+    if ((s = branch(c, Sm8750GpuGcc, GccGpuGemnocGfx, 1, HaltWait)))
         return s;
 
     trace->step = Sm8750GpuStepDone;
@@ -350,7 +446,7 @@ const uint32_t Sm8750GpuKeptOffsets[Sm8750GpuKeptWords] = {
     Pll0L, Pll0Alpha, Pll0ConfigCtl, Pll0ConfigCtlU, Pll0ConfigCtlU1, Pll0UserCtlU, CxGdscr,
 };
 static const uint32_t kept_masks[Sm8750GpuKeptWords] = {
-    0xffffff, 0xffff, ~0u, ~0u, ~0u, ~0u, 0xfff000 | GdscRetainFf,
+    KeptLMask, 0xffff, ~0u, ~0u, ~0u, ~0u, 0xfff000 | GdscRetainFf,
 };
 
 Sm8750GpuPowerStatus Sm8750GpuPowerReadKept(const Sm8750GpuPowerIo *io, uint32_t words[Sm8750GpuKeptWords])
@@ -379,7 +475,6 @@ Sm8750GpuPowerStatus Sm8750GpuPowerReadGdsc(const Sm8750GpuPowerIo *io, uint32_t
 }
 
 const uint32_t Sm8750GpuDiagCfgOffsets[Sm8750GpuDiagCfg] = {0x9088, 0x908c, 0x9090};
-const uint32_t Sm8750GpuDiagAonOffsets[Sm8750GpuDiagAon] = {0x9004, 0x9008, 0x9064, 0x90cc, 0x93a4, 0x93a8};
 
 Sm8750GpuPowerStatus Sm8750GpuPowerReadDiag(const Sm8750GpuPowerIo *io, Sm8750GpuPowerDiag *diag)
 {
@@ -406,8 +501,9 @@ Sm8750GpuPowerStatus Sm8750GpuPowerOff(const Sm8750GpuPowerIo *io, Sm8750GpuPowe
 
     /* D1: branches off in reverse order; critical CBCRs, the always-on branches and gcc_gpu_cfg_ahb stay on. */
     trace->step = Sm8750GpuStepOffBranches;
-    if ((s = branch(c, Sm8750GpuGcc, GccGpuGemnocGfx, 0, HaltDelay)) ||
-        (s = branch(c, Sm8750GpuGcc, GccDdrssGpuAxi, 0, HaltSkip)))
+    if ((s = branch(c, Sm8750GpuGcc, GccGpuGemnocGfx, 0, HaltDelay)))
+        return s;
+    if (GccDdrssGpuAxi != 0 && (s = branch(c, Sm8750GpuGcc, GccDdrssGpuAxi, 0, HaltSkip)))
         return s;
     for (size_t i = WaitedCbcrs; i-- > 0;) {
         if (aon_cbcr(waited_cbcrs[i]))
@@ -427,6 +523,11 @@ Sm8750GpuPowerStatus Sm8750GpuPowerOff(const Sm8750GpuPowerIo *io, Sm8750GpuPowe
     if ((s = park(c, HubRcg, Sm8750GpuOffHubRcgNotParked)) || (s = park(c, GmuRcg, Sm8750GpuOffGmuRcgNotParked)))
         return s;
 
+#if defined(XNU_SOC_SM8845)
+    trace->step = Sm8750GpuStepOffPll0;
+    if ((s = pll0_stop(c)))
+        return s;
+#else
     /* D2: _alpha_pll_lucid_evo_disable without reset: RESET_N and the configuration stay. */
     trace->step = Sm8750GpuStepOffPll0;
     if ((s = update(c, Sm8750GpuGpuCc, Pll0Mode, PllOutctrl, 0)) ||
@@ -434,18 +535,17 @@ Sm8750GpuPowerStatus Sm8750GpuPowerOff(const Sm8750GpuPowerIo *io, Sm8750GpuPowe
         (s = wr(c, Sm8750GpuGpuCc, Pll0Opmode, PllStandby)))
         return s;
 
+#endif
     trace->step = Sm8750GpuStepOffGpll0;
     if ((s = gcc_gpll0_vote(c, 0)) || (s = wait_us(c, 10)))
         return s;
 
-    /* D4: gpu_cc_cx_gdsc is VOTABLE: request the collapse and wait 500 us without polling; the GMU
-     * may still hold CX, so POWER_DOWN_COMPLETE is only reported. */
+    /* VOTABLE: the GMU may still need CX. Sample the vote result once after 500 us. */
     trace->step = Sm8750GpuStepOffGdsc;
     if ((s = update(c, Sm8750GpuGpuCc, CxGdscr, GdscSwCollapse, GdscSwCollapse)) || (s = wait_us(c, 500)) ||
-        (s = rd(c, Sm8750GpuGpuCc, CxCfgGdscr, &value)))
+        (s = rd(c, Sm8750GpuGpuCc, GdscStatus, &value)))
         return s;
-    /* An all-ones read from an unclocked/powered block must never look like POWER_DOWN_COMPLETE. */
-    if (value == UINT32_MAX || !(value & GdscPowerDownComplete))
+    if (value == UINT32_MAX || (value & GdscOffMask) != GdscOffValue)
         trace->warnings |= Sm8750GpuOffCxStillOn;
 
     trace->step = Sm8750GpuStepOffDone;
