@@ -27,13 +27,26 @@ _OUTSIDE = not DIR.is_relative_to(REPO)
 _ROOT = Path(os.path.commonpath(PATHS)) if _OUTSIDE else REPO
 
 
+def kernel_flags():
+    """Board inputs to XNU and to the driver compile recipes it emits."""
+    soc = CONFIG.get('project', {}).get('soc', 'sm8750')
+    if soc not in ('sm8750', 'sm8845'):
+        raise ValueError(f'Unsupported project.soc {soc!r}')
+    offset = CONFIG.get('sleep', {}).get('sdam_poll_offset', 0)   # zero disables the record
+    if offset and not 0x40 <= offset <= 0x78:
+        raise ValueError(f'sleep.sdam_poll_offset {offset:#x} outside SDAM2 nvmem window 0x40..0x78')
+    return (f'-DXNU_SOC_{soc.upper()}=1', f'-DSM8750_SLEEP_SDAM_OFFSET={offset:#x}')
+
+
 def container_path(path):
     return Path('/board' if _OUTSIDE else '/project') / path.relative_to(_ROOT)
 
 
 def docker_args():
     """What a container run with this repository at /project needs to find the board."""
-    if not _OUTSIDE:
+    if DIR == DEFAULT:
         return []
+    if not _OUTSIDE:
+        return ['-e', f'BOARD_DIR={container_path(DIR)}']
     mounts = [arg for path in PATHS for arg in ('-v', f'{path}:{container_path(path)}:ro')]
     return [*mounts, '-e', f'BOARD_DIR={container_path(DIR)}']

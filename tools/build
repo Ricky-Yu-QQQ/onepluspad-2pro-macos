@@ -557,7 +557,7 @@ def collection(output, inputs, persistent):
 def kernel_version():
     root = REPO / 'kernel/patches/xnu-12377.121.6'
     meta = {k: PIN[k] for k in ('builder', 'container', 'kdk', 'sdk', 'mac17j_segments')}
-    meta['sdam_poll_offset'] = board().get('sleep', {}).get('sdam_poll_offset', 0)
+    meta['kernel_flags'] = board_files()['kernel_flags']()
     return product_key(meta, REPO / 'pins/kernel.lock.toml', root / 'series', *sources(root, '*.patch'),
                        REPO / 'tools/build-support/kernel.py', REPO / 'tools/build-support/kdk-headers.py', REPO / 'tools/xnu-tree',
                        REPO / 'tools/project_identity.py', REPO / 'VERSION')
@@ -566,6 +566,8 @@ def kernel_version():
 def kernel_toolchain_version():
     """Subset of kernel inputs built only on a fresh build (kernel.py --incremental skips tools and headers)."""
     meta = {k: PIN[k] for k in ('builder', 'container', 'kdk', 'sdk')}
+    # XNU make does not rebuild objects on a command-line flag change.
+    meta['kernel_flags'] = board_files()['kernel_flags']()
     meta['xnu'] = tomllib.loads((REPO / 'pins/kernel.lock.toml').read_text())['xnu']
     return product_key(meta, REPO / 'tools/build-support/kernel.py', REPO / 'tools/build-support/kdk-headers.py',
                        REPO / 'kernel/patches/xnu-12377.121.6/platform/armdt-options.patch')
@@ -1697,11 +1699,14 @@ def _dispatch(args, output, inputs, mode, data_size):
         pack_boot(output, inputs, args.data_seed, args.trust_cache, args.persistent_data, args.esp, args.reset_after, args.development, args.root_image,
                   args.project_image, args.boot_arg)
         return
-    if args.target == 'kernel' and kernel.is_file():
-        print(kernel)
-        return
-    if args.target == 'collection' and kernel.is_file():
-        collection(output, inputs, args.persistent_data)
+    if args.target in ('kernel', 'collection') and kernel.is_file():
+        stamp = kernel.with_name('kernel.inputs.sha256')
+        if not stamp.is_file() or stamp.read_text() != kernel_version():
+            sys.exit('Kernel inputs changed or are unknown. Run kernel-update or use a new output directory.')
+        if args.target == 'collection':
+            collection(output, inputs, args.persistent_data)
+        else:
+            print(kernel)
         return
     build_kernel_fresh(output, inputs)
     if args.target == 'collection':

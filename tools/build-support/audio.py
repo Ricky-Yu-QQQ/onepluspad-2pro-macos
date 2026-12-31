@@ -106,6 +106,7 @@ def compiler_inputs(group=None):
     # the macOS/iOS SDK headers, the desktop collection display ABI, and shared driver headers.
     pin = tomllib.loads((PROJECT / 'pins/kernel-build.lock.toml').read_text())
     meta = {k: pin[k] for k in KERNEL_BUILD_KEYS}
+    meta['kernel_flags'] = runpy.run_path(str(PROJECT / 'tools/board.py'))['kernel_flags']()
     digest = hashlib.sha256(json.dumps(meta, sort_keys=True).encode())
     pc = runpy.run_path(str(PROJECT / 'tools/build-support/product_cache.py'))
     paths = [

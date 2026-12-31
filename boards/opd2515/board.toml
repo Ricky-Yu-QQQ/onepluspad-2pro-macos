@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: BSD-2-Clause-Patent
 # OS identity follows the same Mac17,11 payload as boards/erhai. Hardware is in opd2515.dts.
 [project]
+soc = "sm8845"
 name = "onepluspad-2pro-macos"
 product_zh = "OPPO Pad Mini"
 

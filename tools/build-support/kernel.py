@@ -313,13 +313,11 @@ def build_kernel(incremental=False):
     link = re.search(r'^ARM64_LINK_ADDR\s*=\s*(0x[0-9a-f]+)$', (output / 'xnu/makedefs/MakeInc.def').read_text(), re.M)
     offsets = PIN['mac17j_segments']
     layout = ' '.join(f'-Wl,-segaddr,{name},{int(link[1], 16) + offset:#x}' for name, offset in offsets.items())
-    sdam_off = runpy.run_path(str(PROJECT / 'tools/board.py'))['CONFIG'].get('sleep', {}).get('sdam_poll_offset', 0)   # 0: no record
-    if sdam_off and not 0x40 <= sdam_off <= 0x78:
-        raise ValueError(f'sleep.sdam_poll_offset {sdam_off:#x} outside SDAM2 nvmem window 0x40..0x78')
+    board_flags = runpy.run_path(str(PROJECT / 'tools/board.py'))['kernel_flags']()
     cflags = ('-DXNU_NATIVE_CS_HASH_CACHE=1 -DXNU_VM_GUEST=0 '
               '-DXNU_OWNER_DATA_MOUNT=1 -DXNU_NATIVE_RAM_BLOCK=1 -DXNU_OWNER_CACHE_MOUNT=1 '
               '-DXNU_OWNER_BOOT_MANIFEST=1 '
-              f'-DSM8750_SLEEP_SDAM_OFFSET={sdam_off:#x} -ffile-prefix-map=/build/builder/=')
+              f'{" ".join(board_flags)} -ffile-prefix-map=/build/builder/=')
     firehose = X / 'fakeroot/usr/local/lib/kernel-arm64e'
     linker = f'-Wl,-no_fixup_chains -Wl,-threaded_starts_section -Wl,-oso_prefix,{WORK}/ -L{firehose} -lfirehose_kernel'
     identity = runpy.run_path(str(PROJECT / 'tools/project_identity.py'))
