@@ -33,13 +33,14 @@ extern "C" {
 #define PBM_OP_BATTERY_SET 0x31u
 #define PBM_OP_USB_GET 0x32u
 #define PBM_OP_USB_SET 0x33u
+#define PBM_OP_OPLUS_GET 0x301u
 #define PBM_REQUEST_BYTES 24u
 #define PBM_NOTIFY_REQUEST_BYTES 28u
 #define PBM_MESSAGE_MAX 64u         /* the longest message this codec reads (answers are 24 bytes, notifications 16) */
 #define PBM_PENDING_SETS 4u
 
-/* Property layouts. */
-enum {PbmLayoutUnknown = 0, PbmLayoutOplus = 1, PbmLayoutQti = 2};
+/* Soccp is a board-selected read-only dialect. It never participates in ADSP layout probing. */
+enum {PbmLayoutUnknown = 0, PbmLayoutOplus = 1, PbmLayoutQti = 2, PbmLayoutSoccp = 3};
 
 /* Property numbers this driver writes (stable in both layouts unless noted). */
 enum {

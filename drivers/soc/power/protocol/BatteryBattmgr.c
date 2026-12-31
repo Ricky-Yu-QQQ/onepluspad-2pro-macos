@@ -86,10 +86,31 @@ uint32_t pagani_bm_enable_request(uint8_t out[PBM_NOTIFY_REQUEST_BYTES])
 
 static int layout_known(const PbmState *b) {return b->layout != PbmLayoutUnknown;}
 
+typedef struct { uint16_t opcode; uint8_t property; } Read;
+
+/* OPPO SM8845 oplus_hal_adsp.c:4183-4191 skips the generic battery handler on SoCCP.
+ * Use only the scalar reads made explicitly by the Ivy QBG paths. OPLUS numbers from
+ * oplus_pmic_glink_id.h:4-16,74-77; requests are otherwise the same 24 bytes. */
+static Read select_read(const PbmState *b, int field)
+{
+    const Read none = {0, NA};
+    if (field < 0 || field >= PbmFields) return none;
+    if (b->layout == PbmLayoutSoccp) {
+        switch (field) {
+        case PbmUsbOnline:     return (Read){PBM_OP_OPLUS_GET, 6};
+        case PbmTemperature:   return (Read){PBM_OP_OPLUS_GET, 67};
+        case PbmCapacity:      return (Read){PBM_OP_OPLUS_GET, 68};
+        case PbmChargeCounter: return (Read){PBM_OP_OPLUS_GET, 69};
+        case PbmVoltage: case PbmCurrent: case PbmUsbVoltage: case PbmUsbCurrent: break;
+        default: return none;
+        }
+    }
+    return (Read){kFields[field].opcode, b->layout == PbmLayoutQti ? kFields[field].qti : kFields[field].oplus};
+}
+
 uint32_t pagani_bm_property(const PbmState *b, int field)
 {
-    if (field < 0 || field >= PbmFields) return NA;
-    return b->layout == PbmLayoutQti ? kFields[field].qti : kFields[field].oplus;
+    return select_read(b, field).property;
 }
 
 static int wanted(const PbmState *b, unsigned field)
@@ -121,7 +142,8 @@ void pagani_bm_refresh(PbmState *b, int slow)
         if (want > b->refresh_wanted) b->refresh_wanted = want;
         return;
     }
-    b->slow_due = slow || (!pagani_bm_has(b, PbmFull) && !(b->external & pagani_bm_bit(PbmFull))) || !layout_known(b);
+    b->slow_due = slow || !layout_known(b) || (b->layout != PbmLayoutSoccp &&
+        !pagani_bm_has(b, PbmFull) && !(b->external & pagani_bm_bit(PbmFull)));
     b->cursor = 0;
     b->in_flight = 0;
     skip_to_wanted(b);
@@ -202,7 +224,7 @@ static int set_allowed(const PbmState *b, uint32_t opcode, uint32_t property)
 
 int pagani_bm_set(PbmState *b, uint32_t opcode, uint32_t property, uint32_t value, uint32_t tag)
 {
-    if (!set_allowed(b, opcode, property)) return -2;
+    if (b->layout == PbmLayoutSoccp || !set_allowed(b, opcode, property)) return -2;
     if (b->queued >= PBM_PENDING_SETS) {b->sets_dropped++; return -1;}
     PbmSet *s = &b->queue[b->queued++];
     s->opcode = opcode;
@@ -218,6 +240,7 @@ uint32_t pagani_bm_next(PbmState *b, uint8_t out[PBM_REQUEST_BYTES])
 {
     if (b->in_flight || b->set_in_flight) return 0;
     if (b->queued) {
+        if (b->layout == PbmLayoutSoccp) return 0;
         b->flight = b->queue[0];
         for (uint32_t i = 1; i < b->queued; ++i) b->queue[i - 1] = b->queue[i];
         b->queued--;
@@ -230,9 +253,11 @@ uint32_t pagani_bm_next(PbmState *b, uint8_t out[PBM_REQUEST_BYTES])
         return PBM_REQUEST_BYTES;
     }
     if (b->cursor == NO_CYCLE || b->cursor >= PbmFields) return 0;
-    header(out, PBM_TYPE_REQUEST, kFields[b->cursor].opcode);
+    const Read request = select_read(b, b->cursor);
+    if (request.property == NA) return 0;
+    header(out, PBM_TYPE_REQUEST, request.opcode);
     pbat_put32(out + 12, 0);
-    pbat_put32(out + 16, pagani_bm_property(b, b->cursor));
+    pbat_put32(out + 16, request.property);
     pbat_put32(out + 20, 0);
     b->in_flight = 1;
     return PBM_REQUEST_BYTES;
@@ -267,6 +292,12 @@ int pagani_bm_receive(PbmState *b, const uint8_t *data, uint32_t length)
 {
     if (!data || length < 12 || pbat_le32(data) != PBM_OWNER) {b->ignored++; return PbmIgnored;}
     const uint32_t opcode = pbat_le32(data + 8);
+    if (b->layout == PbmLayoutSoccp &&
+        (length != PBM_REQUEST_BYTES || pbat_le32(data + 4) != PBM_TYPE_REQUEST ||
+         (opcode != PBM_OP_OPLUS_GET && opcode != PBM_OP_BATTERY_GET && opcode != PBM_OP_USB_GET))) {
+        b->ignored++;
+        return PbmIgnored;
+    }
     if (opcode == PBM_OP_NOTIFY) {
         b->notifications++;
         b->last_notification = length >= 16 ? pbat_le32(data + 12) : 0;
@@ -282,7 +313,8 @@ int pagani_bm_receive(PbmState *b, const uint8_t *data, uint32_t length)
     }
     if (b->cursor == NO_CYCLE || b->cursor >= PbmFields || !b->in_flight || length < 24) {b->ignored++; return PbmIgnored;}
     const uint32_t property = pbat_le32(data + 12), value = pbat_le32(data + 16), result = pbat_le32(data + 20);
-    if (opcode != kFields[b->cursor].opcode || property != pagani_bm_property(b, b->cursor)) {b->ignored++; return PbmIgnored;}
+    const Read request = select_read(b, b->cursor);
+    if (opcode != request.opcode || property != request.property) {b->ignored++; return PbmIgnored;}
     b->responses++;
     if (result) {
         b->errors++;

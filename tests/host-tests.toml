@@ -769,6 +769,15 @@ python3 drivers/soc/gpu/Sm8750Gpu/adreno830/tests/run-host-tests.py --turnipmeta
 '''
 
 [[test]]
+name = "power-soccp"
+paths = ["drivers/soc/power/protocol/"]
+run = '''
+src=drivers/soc/power/protocol
+cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all "$src/Test/soccp.c" "$src/BatteryBattmgr.c" -o "$OUT/t"
+"$OUT/t"
+'''
+
+[[test]]
 name = "power-battmgr"
 paths = ["drivers/soc/power/protocol/"]
 run = "cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all drivers/soc/power/protocol/Test/battmgr.c drivers/soc/power/protocol/BatteryBattmgr.c -o $OUT/t && $OUT/t"
