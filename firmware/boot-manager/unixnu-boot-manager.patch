@@ -269,7 +269,7 @@ index 08f07b8..b56b407 100644
      //
      // Global (config + kits) first, then the entry's own, /chosen last.
 diff --git a/package/UniXNUPkg/Library/UniXNULib/Internal.h b/package/UniXNUPkg/Library/UniXNULib/Internal.h
-index e3a1220..284d915 100644
+index e3a1220..1b8cb54 100644
 --- a/package/UniXNUPkg/Library/UniXNULib/Internal.h
 +++ b/package/UniXNUPkg/Library/UniXNULib/Internal.h
 @@ -20,6 +20,7 @@
@@ -431,7 +431,7 @@ index e3a1220..284d915 100644
  // ---------------------------------------------------------------------------
  // Volumes and files (Volume.c)
  // ---------------------------------------------------------------------------
-@@ -617,6 +730,66 @@ UniXNUUiOcLikeDrawStatus (
+@@ -617,6 +730,67 @@ UniXNUUiOcLikeDrawStatus (
    IN CONST CHAR16   *Text
    );
  
@@ -487,6 +487,7 @@ index e3a1220..284d915 100644
 +  IN UINTN                TargetIdx,
 +  IN BOOLEAN              Terminal,
 +  IN BOOLEAN              HasInput,
++  IN BOOLEAN              HasTouch,
 +  IN INTN                 RemMs
 +  );
 +
@@ -498,7 +499,7 @@ index e3a1220..284d915 100644
  VOID
  UniXNULogoRender (
    OUT EFI_GRAPHICS_OUTPUT_BLT_PIXEL  *Buffer,
-@@ -628,22 +801,28 @@ UniXNULogoRender (
+@@ -628,22 +802,28 @@ UniXNULogoRender (
  // Menu (Menu.c)
  // ---------------------------------------------------------------------------
  
@@ -533,7 +534,7 @@ index e3a1220..284d915 100644
  **/
  VOID
  UniXNUMenuRunTools (
-@@ -654,16 +833,17 @@ UniXNUMenuRunTools (
+@@ -654,16 +834,17 @@ UniXNUMenuRunTools (
  /**
    Ask the user to confirm an entry that has a `confirm` text. Without choices only the Enter key (the power key on a device with
    hardware keys) confirms and any other key cancels. With choices, Up/Down step through them and a final Cancel (selected first),
@@ -637,7 +638,7 @@ index c54a57a..8eb5ef2 100644
    }
  }
 diff --git a/package/UniXNUPkg/Library/UniXNULib/Menu.c b/package/UniXNUPkg/Library/UniXNULib/Menu.c
-index e3e4619..88fb069 100644
+index e3e4619..702c521 100644
 --- a/package/UniXNUPkg/Library/UniXNULib/Menu.c
 +++ b/package/UniXNUPkg/Library/UniXNULib/Menu.c
 @@ -12,6 +12,7 @@
@@ -673,7 +674,7 @@ index e3e4619..88fb069 100644
  //
  // Physical input = a SimpleTextIn instance that sits on a device path; the
  // ConSplitter's virtual handle has none.
-@@ -62,20 +81,36 @@ VOID
+@@ -62,20 +81,37 @@ VOID
  DrawCountdown (
    IN UNIXNU_UI      *Ui,
    IN UNIXNU_CONFIG  *Config,
@@ -682,13 +683,14 @@ index e3e4619..88fb069 100644
 +  IN UINTN          TargetIndex,
 +  IN BOOLEAN        Terminal,
 +  IN BOOLEAN        HasInput,
++  IN BOOLEAN        HasTouch,
 +  IN INTN           RemainingMs
    )
  {
    CHAR16  Line[128];
  
 +  if (UniXNUUiPickerIsActive (Ui)) {
-+    UniXNUUiPickerDrawCountdown (Ui, Config, TargetIndex, Terminal, HasInput, RemainingMs);
++    UniXNUUiPickerDrawCountdown (Ui, Config, TargetIndex, Terminal, HasInput, HasTouch, RemainingMs);
 +    return;
 +  }
 +
@@ -719,7 +721,7 @@ index e3e4619..88fb069 100644
    } else {
      UnicodeSPrint (Line, sizeof (Line), L"Select an entry");
    }
-@@ -83,40 +118,100 @@ DrawCountdown (
+@@ -83,40 +119,100 @@ DrawCountdown (
    UniXNUUiDrawStatus (Ui, 0, Line);
  }
  
@@ -840,7 +842,7 @@ index e3e4619..88fb069 100644
    }
  
    RotateMs = Config->RotateSeconds * 1000;
-@@ -124,17 +219,23 @@ UniXNUMenuRun (
+@@ -124,17 +220,23 @@ UniXNUMenuRun (
      RotateMs = DEFAULT_ROTATE_SEC * 1000;
    }
  
@@ -871,7 +873,7 @@ index e3e4619..88fb069 100644
    if (Ui->Notice[0] != L'\0') {
      UniXNUUiDrawStatus (Ui, 2, Ui->Notice);
    }
-@@ -149,23 +250,38 @@ UniXNUMenuRun (
+@@ -149,23 +251,38 @@ UniXNUMenuRun (
      (UINT32)RotateMs
      );
  
@@ -914,12 +916,12 @@ index e3e4619..88fb069 100644
  
    UserActive      = FALSE;
    RotateAccum     = 0;
-@@ -174,11 +290,11 @@ UniXNUMenuRun (
+@@ -174,11 +291,11 @@ UniXNUMenuRun (
      INTN  Second = (RemainingMs < 0) ? -1 : (RemainingMs + 999) / 1000;
  
      if (Second != LastShownSecond) {
 -      DrawCountdown (Ui, Config, RemainingMs, HasInput);
-+      DrawCountdown (Ui, Config, CountdownTarget, CountdownTerminal, HasInput, RemainingMs);
++      DrawCountdown (Ui, Config, CountdownTarget, CountdownTerminal, HasInput, Touch != NULL, RemainingMs);
        LastShownSecond = Second;
      }
  
@@ -928,7 +930,7 @@ index e3e4619..88fb069 100644
      if (EFI_ERROR (Status)) {
        break;
      }
-@@ -188,10 +304,47 @@ UniXNUMenuRun (
+@@ -188,10 +305,47 @@ UniXNUMenuRun (
        if (RemainingMs > 0) {
          RemainingMs -= TICK_MS;
          if (RemainingMs <= 0) {
@@ -978,7 +980,7 @@ index e3e4619..88fb069 100644
        }
  
        if (!UserActive && (RotateMs > 0) && (Count > 1)) {
-@@ -201,29 +354,66 @@ UniXNUMenuRun (
+@@ -201,29 +355,66 @@ UniXNUMenuRun (
            Selected    = (Selected + 1) % Count;
          }
        }
@@ -1054,7 +1056,7 @@ index e3e4619..88fb069 100644
        } else if ((Key.UnicodeChar >= L'1') && (Key.UnicodeChar <= L'9') && ((UINTN)(Key.UnicodeChar - L'1') < Count)) {
          Selected = Key.UnicodeChar - L'1';
          UniXNULog ("menu: key %c, booting %u", Key.UnicodeChar, (UINT32)Selected);
-@@ -231,6 +421,11 @@ UniXNUMenuRun (
+@@ -231,6 +422,11 @@ UniXNUMenuRun (
        } else if ((Key.UnicodeChar == CHAR_CARRIAGE_RETURN) || (Key.UnicodeChar == CHAR_LINEFEED) ||
                   (Key.UnicodeChar == L' ') || (Key.ScanCode == SCAN_RIGHT) || (Key.ScanCode == SCAN_SUSPEND))
        {
@@ -1066,7 +1068,7 @@ index e3e4619..88fb069 100644
          UniXNULog ("menu: enter, booting %u", (UINT32)Selected);
          break;
        }
-@@ -244,9 +439,22 @@ UniXNUMenuRun (
+@@ -244,9 +440,22 @@ UniXNUMenuRun (
  
    gBS->SetTimer (Timer, TimerCancel, 0);
    gBS->CloseEvent (Timer);
@@ -1089,7 +1091,7 @@ index e3e4619..88fb069 100644
  //
  // The Tools submenu reuses the ordinary menu loop against a temporary config
  // whose entries are the installed menu plugins plus a leading Back entry. The
-@@ -365,7 +573,7 @@ UniXNUMenuRunTools (
+@@ -365,7 +574,7 @@ UniXNUMenuRunTools (
    CopyMem (SavedNotice, Ui->Notice, sizeof (SavedNotice));
    Ui->Notice[0] = L'\0';
    for ( ; ;) {
@@ -1098,7 +1100,7 @@ index e3e4619..88fb069 100644
      if ((Selected == 0) || (Selected > PluginCount)) {
        break;
      }
-@@ -403,19 +611,37 @@ Done:
+@@ -403,19 +612,37 @@ Done:
  
  BOOLEAN
  UniXNUMenuConfirm (
@@ -1147,7 +1149,7 @@ index e3e4619..88fb069 100644
      UniXNULog ("menu: confirmation needs an input device, cancelled");
      return FALSE;
    }
-@@ -428,39 +654,118 @@ UniXNUMenuConfirm (
+@@ -428,39 +655,118 @@ UniXNUMenuConfirm (
  
    UnicodeSPrint (Line, sizeof (Line), L"%s", Entry->Confirm);
    UniXNUUiDrawStatus (Ui, 0, Line);
@@ -1278,7 +1280,7 @@ index e3e4619..88fb069 100644
          continue;
        }
      }
-@@ -468,16 +773,21 @@ UniXNUMenuConfirm (
+@@ -468,16 +774,21 @@ UniXNUMenuConfirm (
      if ((Key.UnicodeChar == CHAR_CARRIAGE_RETURN) || (Key.UnicodeChar == CHAR_LINEFEED)) {
        if (Items > 0) {
          if (Shown + 1 == Items) {

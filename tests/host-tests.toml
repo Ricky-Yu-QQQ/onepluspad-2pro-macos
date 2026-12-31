@@ -1477,6 +1477,9 @@ PY
 cc -std=c11 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I"$OUT" -Idrivers/common/touch -Idrivers/board/erhai/touch \
     -Idrivers/board/erhai/touch/tests firmware/boot-manager/tests/test_touch.c -o "$OUT/touch"
 "$OUT/touch"
+cc -std=c11 -O1 -Wall -Wextra -Werror -fshort-wchar -fsanitize=address,undefined -fno-sanitize-recover=all -I"$OUT" \
+    -Ifirmware/boot-manager/generated firmware/boot-manager/tests/test_picker.c -o "$OUT/picker"
+"$OUT/picker"
 FONT=/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc
 PIN_SHA=b76b0433203017ca80401b2ee0dd69350349871c4b19d504c34dbdd80541690a
 if [ -f "$FONT" ] && [ "$(sha256sum "$FONT" | awk '{print $1}')" = "$PIN_SHA" ] && python3 -c "import PIL" 2>/dev/null; then

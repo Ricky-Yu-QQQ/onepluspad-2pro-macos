@@ -746,9 +746,9 @@ static unsigned decode_rle_count(const UINT8 *rle, size_t max_bytes, unsigned ex
 
 static void test_picker_layout_touch_and_assets(void)
 {
-    /* 1. Layout non-overlap across 1..4 OS entries at native 3392x2400 and min 1600x900. */
-    const pkr_u32 sizes[2][2] = { { 3392U, 2400U }, { 1600U, 900U } };
-    for (unsigned s = 0U; s < 2U; ++s) {
+    /* 1. Native panels, threshold-adjacent auto layout, minimum landscape. */
+    const pkr_u32 sizes[][2] = { { 3392U, 2400U }, { 1600U, 900U }, { 1680U, 2520U }, { 1600U, 1700U } };
+    for (unsigned s = 0U; s < sizeof(sizes) / sizeof(sizes[0]); ++s) {
         for (pkr_u32 os_n = 1U; os_n <= PICKER_MAX_OS; ++os_n) {
             pkr_u32 total_entries = os_n + 3U; /* OSes + Reset/Shutdown/Fastboot */
             pkr_u32 util_mask = ((1U << 3U) - 1U) << os_n;
@@ -784,8 +784,25 @@ static void test_picker_layout_touch_and_assets(void)
         }
     }
 
-    /* 2. Rejection / fallback cases (portrait, small screen, 0 OS, >4 OS, overflow). */
+    /* A forced single-macOS menu can have just the language button or up to three actions. */
+    for (pkr_u32 utils = 0; utils <= 3; ++utils) {
+        for (pkr_u32 n = 1; n <= PICKER_MAX_OS; ++n) {
+            struct picker_layout l;
+            assert(picker_compute_layout(1680, 2520, n + utils, ((1U << utils) - 1U) << n, &l));
+            assert(l.os_count == n && l.count == n + utils + 1);
+            assert(l.slots[0].w == (n == 4 ? 356U : n == 3 ? 485U : 540U));
+            const struct picker_slot *lang = &l.slots[n + utils];
+            assert(lang->kind == PICKER_SLOT_LANG && lang->y > l.status_y + PICKER_BAND_H);
+            assert(lang->y + lang->h < l.hint_y);
+            assert(picker_hit_test(&l, lang->x + lang->w, lang->y + lang->h - 1) == -1);
+        }
+    }
+
+    /* 2. Rejection / fallback cases (narrow portrait, small screen, 0 OS, >4 OS, overflow). */
     struct picker_layout bad;
+    assert(picker_compute_layout(1599, 2520, 4, 0x0e, &bad) == 0);
+    assert(picker_compute_layout(1600, 899, 4, 0x0e, &bad) == 0);
+    assert(picker_compute_layout(1680, 2520, 8, 0xfe, &bad) == 0);
     assert(picker_compute_layout(1080U, 2400U, 4U, 0x0EU, &bad) == 0);
     assert(picker_compute_layout(1280U, 720U, 4U, 0x0EU, &bad) == 0);
     assert(picker_compute_layout(3392U, 2400U, 3U, 0x07U, &bad) == 0); /* 0 OS */

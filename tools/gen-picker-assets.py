@@ -38,6 +38,7 @@ UI_STRINGS = [
         "Vol +/- : Select   Power : Confirm   Tap : Select/Boot",
         "音量+/-：选择   电源键：确认   触控：点击选择/启动",
     ),
+    ("PICKER_STR_HINT_KEYS", "Vol +/- : Select   Power : Confirm", "音量+/-：选择   电源键：确认"),
     (
         "PICKER_STR_HINT_PAUSED",
         "Vol +/- : Select   Power : Confirm   Idle : %u s",

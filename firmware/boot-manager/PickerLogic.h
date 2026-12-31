@@ -35,7 +35,7 @@ struct picker_layout {
 static inline int picker_compute_layout(pkr_u32 w, pkr_u32 h, pkr_u32 entry_count,
     pkr_u32 util_mask, struct picker_layout *out)
 {
-    if (!out || w < PICKER_MIN_W || h < PICKER_MIN_H || w < h ||
+    if (!out || w < PICKER_MIN_W || h < PICKER_MIN_H ||
         entry_count == 0U || entry_count >= PICKER_MAX_SLOTS)
         return 0;
 
@@ -53,7 +53,7 @@ static inline int picker_compute_layout(pkr_u32 w, pkr_u32 h, pkr_u32 entry_coun
     pkr_u32 top_h    = hi_h ? 104U : 84U;
     pkr_u32 card_h   = hi_h ? 500U : 310U;
     pkr_u32 card_gap = hi_w ? 64U : 32U;
-    pkr_u32 card_w   = hi_w ? 540U : 340U;
+    pkr_u32 card_w   = (hi_w || h > w) ? 540U : 340U;
     pkr_u32 max_cw   = (w - 160U - (os_n - 1U) * card_gap) / os_n;
     if (card_w > max_cw)
         card_w = max_cw;

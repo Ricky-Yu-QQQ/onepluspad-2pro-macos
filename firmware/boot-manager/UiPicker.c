@@ -113,14 +113,37 @@ STATIC VOID DrawText (EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop, UINTN X, UINTN Y, UINTN
   }
 }
 
+STATIC UINTN TextWidth (CONST CHAR16 *S)
+{
+  UINTN  W = 0;
+  for (; S != NULL && *S != 0; ++S)
+    W += FindGlyph (*S)->Adv;
+  return W;
+}
+
+// DrawText clips a glyph when its ink extends beyond the last advance.
+STATIC BOOLEAN FitsCard (CONST CHAR16 *S, UINTN Width)
+{
+  UINTN  W = TextWidth (S);
+  if (W > Width)
+    return FALSE;
+
+  INTN  X = (INTN)((Width - W) / 2);
+  for (; S != NULL && *S != 0; ++S) {
+    CONST PICKER_GLYPH  *G = FindGlyph (*S);
+    if (G->W > 0 && (X + G->Dx < 0 || X + G->Dx + G->W > (INTN)Width))
+      return FALSE;
+    X += G->Adv;
+  }
+  return TRUE;
+}
+
 STATIC VOID DrawBand (EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop, UINTN Y, CONST CHAR16 *S,
                       EFI_GRAPHICS_OUTPUT_BLT_PIXEL Fg)
 {
   FillRect (Gop, 0, Y, mLay.w, PICKER_FONT_HEIGHT + 8, mPal[C_BG]);
   if (S != NULL && *S != 0) {
-    UINTN  W = 0;
-    for (CONST CHAR16 *p = S; *p != 0; ++p)
-      W += FindGlyph (*p)->Adv;
+    UINTN  W = TextWidth (S);
     DrawText (Gop, (W < mLay.w) ? (mLay.w - W) / 2 : 0, Y + 4, mLay.w, S, Fg, mPal[C_BG]);
   }
 }
@@ -154,6 +177,11 @@ STATIC BOOLEAN IsUtil (CONST UNIXNU_ENTRY *E)
          E->Action == UniXNUActionShutdown || E->Action == UniXNUActionFastboot);
 }
 
+STATIC BOOLEAN IsInstaller (CONST UNIXNU_ENTRY *E)
+{
+  return E->Id != NULL && AsciiStriCmp (E->Id, BOOT_INSTALLER_ENTRY) == 0;
+}
+
 STATIC CONST CHAR16 *SlotLabel (CONST UNIXNU_CONFIG *Cfg, UINTN Idx, UINTN *IconOut)
 {
   if (Idx == mLay.lang_slot) {
@@ -161,7 +189,7 @@ STATIC CONST CHAR16 *SlotLabel (CONST UNIXNU_CONFIG *Cfg, UINTN Idx, UINTN *Icon
     return gPickerStr[mLang][PICKER_STR_LANG_LABEL];
   }
   CONST UNIXNU_ENTRY  *E = &Cfg->Entries[Idx];
-  if (E->Id != NULL && AsciiStriCmp (E->Id, BOOT_INSTALLER_ENTRY) == 0) {
+  if (IsInstaller (E)) {
     *IconOut = PickerIconGeneric;
     return gPickerStr[mLang][PICKER_STR_ENTRY_INSTALLER];
   }
@@ -181,7 +209,9 @@ VOID UniXNUUiPickerInit (IN UNIXNU_CONFIG *Config, OUT UNIXNU_UI *Ui)
 {
   mActive = FALSE;
   mLang   = (Config->Lang != 0) ? 1 : 0;
-  if (Ui->Mode != UniXNUUiGraphics || Ui->Gop == NULL || Ui->Portrait)
+  if (Ui->Mode != UniXNUUiGraphics || Ui->Gop == NULL || Config->EntryCount >= PICKER_MAX_SLOTS ||
+      (Config->Layout == UniXNULayoutPortrait && Ui->Width >= Ui->Height) ||
+      (Config->Layout == UniXNULayoutLandscape && Ui->Width < Ui->Height))
     return;
   pkr_u32  Mask = 0U;
   for (UINTN i = 0; i < Config->EntryCount && i < PICKER_MAX_SLOTS; ++i) {
@@ -192,6 +222,18 @@ VOID UniXNUUiPickerInit (IN UNIXNU_CONFIG *Config, OUT UNIXNU_UI *Ui)
       Mask |= (1U << i);
   }
   if (picker_compute_layout (Ui->Width, Ui->Height, (pkr_u32)Config->EntryCount, Mask, &mLay) != 0) {
+    if (Ui->Height > Ui->Width) {
+      for (UINTN i = 0; i < Config->EntryCount; ++i) {
+        CONST struct picker_slot  *S = &mLay.slots[i];
+        if (S->kind != PICKER_SLOT_OS)
+          continue;
+        UINTN  Icon;
+        if (!FitsCard (SlotLabel (Config, i, &Icon), S->w))
+          return;
+        if (IsInstaller (&Config->Entries[i]) && !FitsCard (gPickerStr[mLang ^ 1][PICKER_STR_ENTRY_INSTALLER], S->w))
+          return;
+      }
+    }
     mActive         = TRUE;
     Ui->VisibleRows = mLay.count;
   }
@@ -212,9 +254,7 @@ VOID UniXNUUiPickerDrawEntry (IN UNIXNU_UI *Ui, IN UNIXNU_CONFIG *Config, IN UIN
   EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Fill = mPal[Selected ? C_SEL : C_IDLE];
   EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Bdr  = mPal[Selected ? C_BDR_SEL : C_BDR];
   EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Fg   = mPal[Selected ? C_FG : C_MUTED];
-  UINTN                          Tw   = 0;
-  for (CONST CHAR16 *p = Lbl; p != NULL && *p != 0; ++p)
-    Tw += FindGlyph (*p)->Adv;
+  UINTN                          Tw   = TextWidth (Lbl);
 
   DrawRoundBox (Ui->Gop, S->x, S->y, S->w, S->h, Fill, Bdr, mPal[C_BG], TRUE);
   if (S->kind == PICKER_SLOT_OS) {
@@ -240,9 +280,7 @@ VOID UniXNUUiPickerDrawFrame (IN UNIXNU_UI *Ui, IN UNIXNU_CONFIG *Config)
     return;
   FillRect (Ui->Gop, 0, 0, mLay.w, mLay.h, mPal[C_BG]);
   CONST CHAR16  *Author = gPickerStr[0][PICKER_STR_AUTHOR];
-  UINTN         Aw      = 0;
-  for (CONST CHAR16 *p = Author; *p != 0; ++p)
-    Aw += FindGlyph (*p)->Adv;
+  UINTN         Aw      = TextWidth (Author);
   DrawText (Ui->Gop, 72, (mLay.top_h - PICKER_FONT_HEIGHT) / 2, mLay.w - 72 - Aw - 48, Config->Title, mPal[C_FG], mPal[C_BG]);
   DrawText (Ui->Gop, mLay.w - 72 - Aw, (mLay.top_h - PICKER_FONT_HEIGHT) / 2, mLay.w - 72, Author, mPal[C_MUTED], mPal[C_BG]);
   FillRect (Ui->Gop, 0, mLay.top_h - 1, mLay.w, 1, mPal[C_BDR]);
@@ -265,12 +303,12 @@ VOID UniXNUUiPickerToggleLang (IN UNIXNU_UI *Ui, IN UNIXNU_CONFIG *Config, IN UI
     return;
   DrawBanner (Ui, Config);
   for (UINTN i = 0; i < mLay.count; ++i)
-    if (mLay.slots[i].kind != PICKER_SLOT_OS)
+    if (mLay.slots[i].kind != PICKER_SLOT_OS || IsInstaller (&Config->Entries[i]))
       UniXNUUiPickerDrawEntry (Ui, Config, i, i == Selected);
 }
 
 VOID UniXNUUiPickerDrawCountdown (IN UNIXNU_UI *Ui, IN CONST UNIXNU_CONFIG *Config, IN UINTN TargetIdx,
-                                  IN BOOLEAN Terminal, IN BOOLEAN HasInput, IN INTN RemMs)
+                                  IN BOOLEAN Terminal, IN BOOLEAN HasInput, IN BOOLEAN HasTouch, IN INTN RemMs)
 {
   CHAR16  Buf[128];
   UINTN   IdleSec = (Config->FallbackTimeout > 0) ? Config->FallbackTimeout : 1;
@@ -292,8 +330,8 @@ VOID UniXNUUiPickerDrawCountdown (IN UNIXNU_UI *Ui, IN CONST UNIXNU_CONFIG *Conf
   }
   DrawBand (Ui->Gop, mLay.status_y, Buf, mPal[C_FG]);
   if (!HasInput || RemMs >= 0) {
-    CONST CHAR16  *H = gPickerStr[mLang][!HasInput ? PICKER_STR_HINT_NO_INPUT : PICKER_STR_HINT_TIMER];
-    DrawBand (Ui->Gop, mLay.hint_y, H, mPal[C_MUTED]);
+    UINTN  Hint = !HasInput ? PICKER_STR_HINT_NO_INPUT : HasTouch ? PICKER_STR_HINT_TIMER : PICKER_STR_HINT_KEYS;
+    DrawBand (Ui->Gop, mLay.hint_y, gPickerStr[mLang][Hint], mPal[C_MUTED]);
   } else {
     UnicodeSPrint (Buf, sizeof (Buf), gPickerStr[mLang][PICKER_STR_HINT_PAUSED], (UINT32)IdleSec);
     DrawBand (Ui->Gop, mLay.hint_y, Buf, mPal[C_MUTED]);
