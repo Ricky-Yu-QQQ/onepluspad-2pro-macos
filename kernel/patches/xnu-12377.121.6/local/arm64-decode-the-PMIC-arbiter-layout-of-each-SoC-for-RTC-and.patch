@@ -1,0 +1,352 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ricky-Yu-QQQ <196549440+Ricky-Yu-QQQ@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 00:50:00 +0800
+Subject: [PATCH] arm64: decode the PMIC arbiter layout of each SoC for RTC and
+ SDAM
+
+Alor exposes a bus-0 v8 channel map with 13-bit peripheral IDs
+and 512-byte write channels. Select the proper windows and validate
+the major revision and owner before using a channel. Release lookup
+mappings after discovery. Keep Erhai SDAM assignments off Alor and
+reject a failed final restart read even when the old byte matches.
+
+Co-Authored-By: GPT-6 <noreply@openai.com>
+
+diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
+index 1e78807..ba8bc52 100644
+--- a/osfmk/arm64/machine_routines.c
++++ b/osfmk/arm64/machine_routines.c
+@@ -1102,10 +1102,7 @@ erhai_reset_tick(thread_call_param_t p0 __unused, thread_call_param_t p1 __unuse
+  * byte: bootloader at EARLY_BOOT, normal again once the boot is healthy; WHO names the writer in the line, and the read-back
+  * must say REASON.
+  */
+-#define SPMI_CORE       0x0C400000ULL
+-#define SPMI_CNFG       0x0C42D000ULL
+-#define SPMI_OBSV       0x0C440000ULL
+-#define SPMI_CHNL       0x0C500000ULL
++#include <arm64/qcom_spmi.h>
+ #define SDAM_PPID       0x071u
+ #define SDAM_REASON     0x48u
+ #define PMIC_LOG_PPID   0x074u  /* pmk8550 SDAM5, SDAM6 next (OnePlus's sun-pmic-overlay.dtsi, pmic-pon-log) */
+@@ -1194,44 +1191,30 @@ sm8750_spmi_wait(volatile uint32_t *status)
+ static int
+ sm8750_spmi_channel(uint16_t ppid, bool read_only, uint32_t *apid_out)
+ {
+-	volatile uint32_t *core = (volatile uint32_t *)ml_io_map(SPMI_CORE, 0x3000);
+-	volatile uint32_t *cnfg = (volatile uint32_t *)ml_io_map(SPMI_CNFG, 0x1000);
+-	if (core == NULL || cnfg == NULL) {
+-		return -1;
+-	}
+-	uint32_t version = core[0], count = core[1] & 0x7ff;
+-	if ((version >> 28) != 7 || count == 0 || count > 1024) {
+-		return -2;
++	struct qcom_spmi_bus bus;
++	int err = qcom_spmi_open(&bus);
++	if (err) {
++		return err;
+ 	}
+-	uint32_t apid = count;
+-	for (uint32_t i = 0; i < count; i++) {
+-		uint32_t map = core[(0x2000 >> 2) + i];
+-		if (map == 0 || ((map >> 8) & 0xfff) != ppid) {
+-			continue;
+-		}
+-		if ((cnfg[i] & 7) == 0) {
+-			apid = i;
+-			break;
+-		}
+-		if (read_only && apid == count) {
+-			apid = i;
+-		}
++	int apid = qcom_spmi_apid(&bus, ppid, read_only ? QCOM_SPMI_READ : QCOM_SPMI_WRITE);
++	qcom_spmi_close(&bus);
++	if (apid < 0) {
++		return -3;
+ 	}
+-	*apid_out = apid;
+-	return apid == count ? -3 : 0;
++	*apid_out = (uint32_t)apid;
++	return 0;
+ }
+ 
+ static volatile uint32_t *
+ sm8750_spmi_observer(uint32_t apid)
+ {
+-	const vm_offset_t page = ml_io_map((SPMI_OBSV + 0x20ULL * apid) & ~0xfffULL, 0x1000);
+-	return page == 0 ? NULL : (volatile uint32_t *)(page + ((0x20ULL * apid) & 0xfff));
++	return (volatile uint32_t *)ml_io_map(QCOM_SPMI_OBS + QCOM_SPMI_OBS_STRIDE * apid, QCOM_SPMI_OBS_STRIDE);
+ }
+ 
+ static int
+ sm8750_sdam_map(uint16_t ppid, volatile uint32_t **obsv_out, volatile uint32_t **chnl_out, uint32_t *apid_out)
+ {
+-	if (ppid == 0) {
++	if (!QCOM_SPMI_SDAM || ppid == 0) {
+ 		return -3;
+ 	}
+ 	boolean_t were = sm8750_spmi_take();
+@@ -1252,7 +1235,7 @@ sm8750_sdam_map(uint16_t ppid, volatile uint32_t **obsv_out, volatile uint32_t *
+ 		return err;
+ 	}
+ 	volatile uint32_t *obsv = sm8750_spmi_observer(apid);
+-	volatile uint32_t *chnl = (volatile uint32_t *)ml_io_map(SPMI_CHNL + 0x1000ULL * apid, 0x1000);
++	volatile uint32_t *chnl = qcom_spmi_writer((int)apid);
+ 	if (obsv == NULL || chnl == NULL) {
+ 		return -4;
+ 	}
+@@ -1399,6 +1382,9 @@ sm8750_sdam_update8(uint16_t ppid, uint8_t reg, uint8_t mask, uint8_t val)
+ __attribute__((used)) int
+ sm8750_sdam_update8_now(uint16_t ppid, uint8_t reg, uint8_t mask, uint8_t val)
+ {
++	if (!QCOM_SPMI_SDAM) {
++		return -3;
++	}
+ 	if (reg < 0x40u || ppid == 0) {
+ 		return -1;
+ 	}
+@@ -1497,7 +1483,7 @@ static void
+ erhai_reset_cause_init(void)
+ {
+ 	uint32_t reg = 0;
+-	if (!PE_parse_boot_argn("erhai-reset-cause-sdam", &reg, sizeof(reg)) || reg == 0 || ml_psci_conduit != ML_PSCI_CONDUIT_SMC) {
++	if (!QCOM_SPMI_SDAM || !PE_parse_boot_argn("erhai-reset-cause-sdam", &reg, sizeof(reg)) || reg == 0 || ml_psci_conduit != ML_PSCI_CONDUIT_SMC) {
+ 		return;
+ 	}
+ 	uint8_t last = 0;
+@@ -1704,7 +1690,10 @@ sm8750_set_restart_reason(uint8_t reason, const char *who)
+ 		return -6;
+ 	}
+ 	obsv[0] = (1u << 27) | (SDAM_REASON << 4);
+-	(void)sm8750_spmi_wait(&obsv[2]);
++	if (!sm8750_spmi_wait(&obsv[2])) {
++		sm8750_spmi_give(were);
++		return -6;
++	}
+ 	uint8_t now = (uint8_t)obsv[6];
+ 	sm8750_spmi_give(were);
+ 	printf("%s: SDAM restart reason 0x%02x -> 0x%02x (APID %u)\n", who, old, now, apid);
+@@ -2211,30 +2200,11 @@ static int sm8750_rtc_sdam_apid = -1;                /* the SDAM's APID when EE
+ static volatile uint32_t *sm8750_rtc_sdam_chnl;      /* its read/write channel */
+ static uint8_t sm8750_rtc_sdam_cell = SM8750_RTC_SDAM_OFFSET;
+ 
+-/* The APID of a PPID; one owned by EE 0 wins over another (observer reads need no ownership). */
+-static int
+-sm8750_spmi_apid(volatile uint32_t *core, volatile uint32_t *cnfg, uint32_t count, uint32_t ppid, uint32_t *owner)
+-{
+-	int found = -1;
+-	for (uint32_t i = 0; i < count; i++) {
+-		uint32_t map = core[(0x2000 >> 2) + i];
+-		if (map == 0 || ((map >> 8) & 0xfff) != ppid) {
+-			continue;
+-		}
+-		uint32_t o = cnfg[i] & 7;
+-		if (found < 0 || (o == 0 && *owner != 0)) {
+-			found = (int)i;
+-			*owner = o;
+-		}
+-	}
+-	return found;
+-}
+-
+ /* sm8750_rtc_read_fn: n (1..8) registers from reg of APID (uintptr_t)ctx, through its observer channel. */
+ static int
+ sm8750_rtc_spmi_read(void *ctx, uint8_t reg, uint8_t *value, unsigned n)
+ {
+-	volatile uint32_t *ch = sm8750_rtc_obsv + (0x20 >> 2) * (uintptr_t)ctx;
++	volatile uint32_t *ch = sm8750_rtc_obsv + (QCOM_SPMI_OBS_STRIDE >> 2) * (uintptr_t)ctx;
+ 	if (n == 0 || n > 8) {
+ 		return -1;
+ 	}
+@@ -2259,21 +2229,17 @@ sm8750_rtc_setup(void)
+ 	if (!PE_parse_boot_argn("sm8750-rtc", &on, sizeof(on)) || on != 1) {
+ 		return -1;
+ 	}
+-	volatile uint32_t *core = (volatile uint32_t *)ml_io_map(SPMI_CORE, 0x3000);
+-	volatile uint32_t *cnfg = (volatile uint32_t *)ml_io_map(SPMI_CNFG, 0x1000);
+-	if (core == NULL || cnfg == NULL) {
+-		printf("sm8750-rtc: the SPMI arbiter does not map: the calendar is not set from the RTC\n");
+-		return -1;
+-	}
+-	uint32_t version = core[0], count = core[1] & 0x7ff;
+-	if ((version >> 28) != 7 || count == 0 || count > 1024) {
+-		printf("sm8750-rtc: SPMI arbiter version %#x, %u APIDs: not v7, the calendar is not set from the RTC\n", version, count);
++	struct qcom_spmi_bus bus;
++	if (qcom_spmi_open(&bus) != 0) {
++		printf("sm8750-rtc: unavailable SPMI arbiter, the calendar is not set from the RTC\n");
+ 		return -1;
+ 	}
+-	uint32_t rtc_owner = 8, sdam_owner = 8;
+-	int rtc = sm8750_spmi_apid(core, cnfg, count, SM8750_RTC_PPID, &rtc_owner);
+-	int sdam = sm8750_spmi_apid(core, cnfg, count, SM8750_RTC_SDAM_PPID, &sdam_owner);
+-	sm8750_rtc_obsv = (volatile uint32_t *)ml_io_map(SPMI_OBSV, 0x20 * 1024);
++	int rtc = qcom_spmi_apid(&bus, SM8750_RTC_PPID, QCOM_SPMI_READ);
++	int sdam = QCOM_SPMI_SDAM ? qcom_spmi_apid(&bus, SM8750_RTC_SDAM_PPID, QCOM_SPMI_READ) : -1;
++	uint32_t rtc_owner = rtc >= 0 ? bus.owners[rtc] & 7u : 8u;
++	bool sdam_owned = sdam >= 0 && (bus.owners[sdam] & 7u) == 0;
++	qcom_spmi_close(&bus);
++	sm8750_rtc_obsv = (volatile uint32_t *)ml_io_map(QCOM_SPMI_OBS, QCOM_SPMI_OBS_STRIDE * bus.count);
+ 	if (rtc < 0 || sm8750_rtc_obsv == NULL) {
+ 		printf("sm8750-rtc: %s: the calendar is not set from the RTC\n",
+ 		    rtc < 0 ? "RTC_RW (PPID 0x061) is not in the arbiter's map" : "the observer channels do not map");
+@@ -2294,14 +2260,14 @@ sm8750_rtc_setup(void)
+ 			sdam_off = SM8750_RTC_SDAM_OFFSET;
+ 		}
+ 		if (sdam < 0 || sm8750_rtc_spmi_read((void *)(uintptr_t)sdam, (uint8_t)sdam_off, cell, 4) != 0) {
+-			printf("sm8750-rtc: no sm8750-rtc-offset and the SDAM offset cell does not read: the calendar is not set from the RTC\n");
++			printf("sm8750-rtc: no explicit offset or readable SDAM cell, the calendar is not set from the RTC\n");
+ 			return -1;
+ 		}
+ 		sm8750_rtc_offset = sm8750_rtc_le32(cell);
+ 		source = "the SDAM cell";
+ 		sm8750_rtc_sdam_cell = (uint8_t)sdam_off;
+-		if (sdam_owner == 0) {
+-			sm8750_rtc_sdam_chnl = (volatile uint32_t *)ml_io_map(SPMI_CHNL + 0x1000ULL * (uint32_t)sdam, 0x1000);
++		if (sdam_owned) {
++			sm8750_rtc_sdam_chnl = qcom_spmi_writer(sdam);
+ 			sm8750_rtc_sdam_apid = sm8750_rtc_sdam_chnl != NULL ? sdam : -1;
+ 		}
+ 	}
+diff --git a/osfmk/arm64/qcom_spmi.h b/osfmk/arm64/qcom_spmi.h
+new file mode 100644
+index 0000000..8f156a6
+--- /dev/null
++++ b/osfmk/arm64/qcom_spmi.h
+@@ -0,0 +1,138 @@
++/* SPDX-License-Identifier: BSD-2-Clause-Patent */
++/* Bus 0, HLOS (EE 0). See sm8750.dtsi, alor.dtsi and drivers/spmi/spmi-pmic-arb.c. */
++#ifndef QCOM_SPMI_H
++#define QCOM_SPMI_H
++
++#include <stdbool.h>
++#include <stdint.h>
++
++#define QCOM_SPMI_CORE          0x0c400000ULL
++#define QCOM_SPMI_OBS_STRIDE    0x20u
++#if defined(XNU_SOC_SM8845)
++/* v8: chnl_map immediately follows core. Ownership is in chnl_owner, not cnfg. */
++#define QCOM_SPMI_MAJOR         8u
++#define QCOM_SPMI_MAP_OFFSET    0x3000u
++#define QCOM_SPMI_OWNER         0x0c42a000ULL
++#define QCOM_SPMI_OBS           0x0c4c0000ULL
++#define QCOM_SPMI_CHNLS         0x0c900000ULL
++#define QCOM_SPMI_INTR          0x0c8c0000ULL
++#define QCOM_SPMI_STRIDE        0x200u
++#define QCOM_SPMI_MAX_APIDS     8192u
++#define QCOM_SPMI_FEATURES_MASK 0x1fffu
++#define QCOM_SPMI_PPID_SHIFT    0u
++#define QCOM_SPMI_PPID_MASK     0x1fffu
++/* No Ivy SDAM assignment for the Erhai scratch or UTC cells, or verified normal reset encoding. */
++#define QCOM_SPMI_SDAM          0
++#else
++#define QCOM_SPMI_MAJOR         7u
++#define QCOM_SPMI_MAP_OFFSET    0x2000u
++#define QCOM_SPMI_OWNER         0x0c42d000ULL
++#define QCOM_SPMI_OBS           0x0c440000ULL
++#define QCOM_SPMI_CHNLS         0x0c500000ULL
++#define QCOM_SPMI_INTR          0x0c4c0000ULL
++#define QCOM_SPMI_STRIDE        0x1000u
++#define QCOM_SPMI_MAX_APIDS     1024u
++#define QCOM_SPMI_FEATURES_MASK 0x7ffu
++#define QCOM_SPMI_PPID_SHIFT    8u
++#define QCOM_SPMI_PPID_MASK     0xfffu
++#define QCOM_SPMI_SDAM          1
++#endif
++
++#define QCOM_SPMI_TABLE_BYTES   (4u * QCOM_SPMI_MAX_APIDS)
++#define QCOM_SPMI_CORE_BYTES    (QCOM_SPMI_MAP_OFFSET + QCOM_SPMI_TABLE_BYTES)
++
++struct qcom_spmi_bus {
++	const volatile uint32_t *core;
++	const volatile uint32_t *owners;
++	uint32_t count;
++};
++
++static inline uint32_t
++qcom_spmi_count(uint32_t version, uint32_t features)
++{
++	const uint32_t count = features & QCOM_SPMI_FEATURES_MASK;
++	return version >> 28 == QCOM_SPMI_MAJOR && count <= QCOM_SPMI_MAX_APIDS ? count : 0;
++}
++
++static inline uint32_t
++qcom_spmi_ppid(uint32_t entry)
++{
++	return (entry >> QCOM_SPMI_PPID_SHIFT) & QCOM_SPMI_PPID_MASK;
++}
++
++enum qcom_spmi_use { QCOM_SPMI_READ, QCOM_SPMI_WRITE, QCOM_SPMI_IRQ };
++
++/* An observer may read another EE's peripheral. Only EE 0 may write through its own channel.
++ * On v8, the last IRQ mapping for a PPID selects its receiver independently of write ownership. */
++static inline int
++qcom_spmi_apid(const struct qcom_spmi_bus *bus, uint32_t ppid, enum qcom_spmi_use use)
++{
++	int found = -1, irq = -1;
++	for (uint32_t i = 0; i < bus->count; i++) {
++		const uint32_t entry = bus->core[QCOM_SPMI_MAP_OFFSET / 4u + i];
++		if (!entry || qcom_spmi_ppid(entry) != ppid) {
++			continue;
++		}
++		if (QCOM_SPMI_MAJOR == 8 && (entry & (1u << 31))) {
++			irq = (int)i;
++		}
++		if ((bus->owners[i] & 7u) == 0) {
++			found = (int)i;
++			if (QCOM_SPMI_MAJOR == 7) {
++				break;
++			}
++		} else if (found < 0 && use == QCOM_SPMI_READ) {
++			found = (int)i;
++		}
++	}
++	return QCOM_SPMI_MAJOR == 8 && use == QCOM_SPMI_IRQ && irq != found ? -1 : found;
++}
++
++#ifdef KERNEL
++/* io_map includes the PA's in-page offset in the VA it returns. Free the entire allocation. */
++static inline void
++qcom_spmi_unmap(const volatile uint32_t *ptr, vm_size_t bytes)
++{
++	if (ptr) {
++		vm_offset_t va = (vm_offset_t)ptr;
++		vm_offset_t start = trunc_page(va);
++		ml_io_unmap(start, round_page(bytes + va - start));
++	}
++}
++
++static inline void
++qcom_spmi_close(struct qcom_spmi_bus *bus)
++{
++	qcom_spmi_unmap(bus->owners, QCOM_SPMI_TABLE_BYTES);
++	qcom_spmi_unmap(bus->core, QCOM_SPMI_CORE_BYTES);
++}
++
++/* Only needed during discovery. No pointers into these tables survive the lookup. */
++static inline int
++qcom_spmi_open(struct qcom_spmi_bus *bus)
++{
++	bus->core = (const volatile uint32_t *)ml_io_map_unmappable(QCOM_SPMI_CORE, QCOM_SPMI_CORE_BYTES, VM_WIMG_IO);
++	if (!bus->core) {
++		return -1;
++	}
++	bus->count = qcom_spmi_count(bus->core[0], bus->core[1]);
++	bus->owners = bus->count ? (const volatile uint32_t *)ml_io_map_unmappable(QCOM_SPMI_OWNER,
++	    QCOM_SPMI_TABLE_BYTES, VM_WIMG_IO) : NULL;
++	if (!bus->owners) {
++		qcom_spmi_close(bus);
++		return bus->count ? -1 : -2;
++	}
++	return 0;
++}
++
++/* A v8 channel can start partway into a page. Map just that channel, including its PIC. */
++static inline volatile uint32_t *
++qcom_spmi_writer(int apid)
++{
++	if (apid < 0 || (uint32_t)apid >= QCOM_SPMI_MAX_APIDS) {
++		return NULL;
++	}
++	return (volatile uint32_t *)ml_io_map(QCOM_SPMI_CHNLS + (uint64_t)apid * QCOM_SPMI_STRIDE, QCOM_SPMI_STRIDE);
++}
++#endif /* KERNEL */
++#endif /* QCOM_SPMI_H */

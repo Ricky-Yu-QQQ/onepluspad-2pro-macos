@@ -1404,6 +1404,18 @@ done
 '''
 
 [[test]]
+name = "kernel-spmi-bus"
+paths = ["kernel/patches/xnu-12377.121.6/", "tests/kernel/series_file.py", "tests/kernel/test_spmi_bus.c"]
+run = '''
+python3 tests/kernel/series_file.py "$OUT/xnu" osfmk/arm64/qcom_spmi.h
+for soc in SM8750 SM8845; do
+  cc -std=c11 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+    -D"XNU_SOC_$soc=1" -I"$OUT/xnu/osfmk/arm64" tests/kernel/test_spmi_bus.c -o "$OUT/t"
+  "$OUT/t"
+done
+'''
+
+[[test]]
 name = "kernel-pdc-wake"
 paths = ["kernel/patches/xnu-12377.121.6/", "tests/kernel/series_file.py", "tests/kernel/test_pdc_wake.c"]
 run = '''
