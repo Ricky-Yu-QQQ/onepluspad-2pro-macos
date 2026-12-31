@@ -1,10 +1,8 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 /* ErhaiTouch.c against the model of the controller and a page of registers for each pin. */
-#define _GNU_SOURCE
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <sys/mman.h>
 #include "controller.h"
 
 typedef uint8_t UINT8, BOOLEAN;
@@ -80,6 +78,13 @@ static uint32_t touch_tlmm_gpio(uint32_t found, unsigned drive, int output)
     return (found & ~0x3ffu) | drive << 6 | (output ? 1u << 9 : 0);
 }
 
+#include "ErhaiBootBoard.h"
+_Static_assert(ERHAI_TOUCH_TLMM == 0x0f100000UL, "Erhai TLMM base from board.toml");
+enum { TLMM_WORDS = 163 * 1024 };
+_Alignas(4096) static uint32_t tlmm[TLMM_WORDS];
+#undef ERHAI_TOUCH_TLMM
+#define ERHAI_TOUCH_TLMM ((UINTN)tlmm)
+
 #include "../ErhaiTouch.c"
 
 static EFI_STATUS stall(UINTN us)
@@ -93,8 +98,7 @@ static EFI_STATUS stall(UINTN us)
 static diag_u64 counter(void) { return now_us * 96 / 5 + mSpi.edges * mSpi.half_cycle_ticks; }
 static UINT64 clock_us(void) { return counter() * 5 / 96; }
 
-enum { TLMM_WORDS = 163 * 1024 };
-static uint32_t *tlmm, found[TLMM_WORDS];
+static uint32_t found[TLMM_WORDS];
 
 static uint32_t *pin(unsigned gpio) { return tlmm + gpio * 1024; }
 
@@ -304,9 +308,6 @@ static void test_reports(void)
 
 int main(void)
 {
-    tlmm = mmap((void *)ERHAI_TOUCH_TLMM, TLMM_WORDS * 4, PROT_READ | PROT_WRITE,
-                MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
-    assert(tlmm == (void *)ERHAI_TOUCH_TLMM);
     test_start();
     test_interrupted();
     test_failures();
