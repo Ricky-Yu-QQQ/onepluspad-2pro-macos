@@ -1,0 +1,74 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ricky-Yu-QQQ <196549440+Ricky-Yu-QQQ@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 00:35:13 +0800
+Subject: [PATCH] arm64: select the Alor APSS_OFF request in the native idle
+ tables
+
+Alor and SM8750 share residency and exit latency for CL5 and SS3, but
+alor.dtsi specifies 0x0200b354 for APSS_OFF. Keep the existing domain
+coordination and the last-CPU rules for both clusters.
+
+Co-Authored-By: GPT-6 <noreply@openai.com>
+
+diff --git a/osfmk/arm64/sm8750_pm.c b/osfmk/arm64/sm8750_pm.c
+index f4675dc..cecfbce 100644
+--- a/osfmk/arm64/sm8750_pm.c
++++ b/osfmk/arm64/sm8750_pm.c
+@@ -10,21 +10,20 @@
+  * the votes to the firmware. (gunyah-hypervisor, BSD-3-Clause, read as the specification: hyp/vm/vcpu/aarch64/src/wfi.c,
+  * hyp/core/idle, hyp/vm/psci*.)
+  *
+- * The states are piano's (its Linux DT, cpus/idle-states and domain-idle-states, read as data), extended StateID format,
++ * The states are from the SoC's Linux DT (cpus/idle-states and domain-idle-states, read as data), extended StateID format,
+  * StateType (bit 30) clear in all of them: retention states, CPU_SUSPEND returns to the caller with the context intact
+  * (Gunyah returns SUCCESS; Linux calls them without saving anything); no local-timer-stop, so the arch timer wakes them.
+  *
+  *   level  name  power_state  cores 0-5 (E) entry/exit/min-residency us    cores 6-7 (P)
+  *   1      ret   0x00000004   93 / 129 / 560                                 172 / 130 / 686
+  *   2      cl5   0x01000054   2150 / 1983 / 9144 (a cluster's domain)
+- *   3      ss3   0x0200c354   2800 / 4400 / 10150 (the CPU subsystem; with no APPS vote left and the LLCC island
+- *                                                   reserved, the SoC goes on to CX collapse and DDR self-refresh)
++ *   3      ss3   QCOM_PSCI_SS3 2800 / 4400 / 10150 (CPU subsystem, see sm8750_pm_policy.h for APSS_OFF)
+  *
+  * The domain states go to PSCI as Linux sends them (cpuidle-psci-domain, read as the specification): a cluster's state only
+  * from the last CPU of the cluster to idle, the system's only from the last CPU of all, the domain's param in place of the
+  * CPU's (not ORed), in OS-initiated mode, which Linux switches to at boot when PSCI_FEATURES(CPU_SUSPEND) has bit 0 (Gunyah's
+  * HLOS gets 3). This CPU's next timer deadline and its cluster's (or every CPU's) must leave the state's min-residency; a DENIED
+- * (another CPU woke) falls back to the CPU state at once. Level 3 needs the LLCC island slice reserved (sm8750_llcc_island).
++ * (another CPU woke) falls back to the CPU state at once. Level 3 needs the SoC's LLCC condition (sm8750_llcc_island).
+  * A state PSCI rejects as INVALID_PARAMETERS is disabled for that CPU (sm8750_pm_level_off).
+  *
+  * Choice: the deepest enabled level up to sm8750-cpuidle=N whose min-residency fits before the CPU's next timer deadline
+diff --git a/osfmk/arm64/sm8750_pm_policy.h b/osfmk/arm64/sm8750_pm_policy.h
+index 5076e7c..465d760 100644
+--- a/osfmk/arm64/sm8750_pm_policy.h
++++ b/osfmk/arm64/sm8750_pm_policy.h
+@@ -16,18 +16,25 @@ struct sm8750_pm_state {
+ 	uint32_t    entry_us, exit_us, residency_us;
+ };
+ 
+-/* The SoC's states (Linux sm8750.dtsi, idle-states and domain-idle-states): cores 0-5 (E) and cores 6-7 (P). */
++/* APSS_OFF differs even though the two SoCs have the same latencies and cluster states. */
++#if defined(XNU_SOC_SM8845)
++#define QCOM_PSCI_SS3 0x0200b354u /* alor.dtsi */
++#else
++#define QCOM_PSCI_SS3 0x0200c354u /* sm8750.dtsi */
++#endif
++
++/* idle-states and domain-idle-states: cores 0-5 (E) and cores 6-7 (P). */
+ static const struct sm8750_pm_state sm8750_pm_states_e[SM8750_PM_LEVELS] = {
+ 	{ "wfi", 0, 0, 0, 0 },
+ 	{ "ret", 0x00000004, 93, 129, 560 },
+ 	{ "cl5", 0x01000054, 2150, 1983, 9144 },
+-	{ "ss3", 0x0200c354, 2800, 4400, 10150 },
++	{ "ss3", QCOM_PSCI_SS3, 2800, 4400, 10150 },
+ };
+ static const struct sm8750_pm_state sm8750_pm_states_p[SM8750_PM_LEVELS] = {
+ 	{ "wfi", 0, 0, 0, 0 },
+ 	{ "ret", 0x00000004, 172, 130, 686 },
+ 	{ "cl5", 0x01000054, 2150, 1983, 9144 },
+-	{ "ss3", 0x0200c354, 2800, 4400, 10150 },
++	{ "ss3", QCOM_PSCI_SS3, 2800, 4400, 10150 },
+ };
+ 
+ /* The inputs of one idle choice; times in one unit (the caller's), RESIDENCY per level in it. */
