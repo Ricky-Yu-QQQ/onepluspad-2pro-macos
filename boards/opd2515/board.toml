@@ -65,3 +65,16 @@ vendor_id = 0x610
 product_id = 0x8845
 uuid = "4E474F50-4449-5350-0000-000000008845"
 logical_sizes = [[840, 1260], [720, 1080], [672, 1008], [600, 900], [560, 840]]
+
+[input]
+# pmk8550.dtsi PON and ivy-oplus-tp-25928-alor.dtsi PM8550 GPIO6.
+# Keep the boot pin state. Require normal input, pull-up and source 1.
+pon_ppid = 0x013
+pon_power_bit = 0x80
+pon_vol_up_bit = 0x40
+pon_vol_down_bit = 0
+gpio_ppid = 0x18d
+gpio_vol_down_bit = 1
+gpio_vol_up_bit = 0
+# Retain the OnePlus power + volume up screenshot chord.
+near_volume_bit = 2

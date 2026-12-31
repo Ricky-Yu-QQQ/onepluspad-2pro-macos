@@ -18,6 +18,52 @@ using namespace sm8750spmi;
 static int failures;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
 
+#if defined(XNU_SOC_SM8845)
+static void testSpmi()
+{
+  std::vector<uint32_t> core(0xb000 / 4), owners(0x8000 / 4, 3);
+  qcom_spmi_bus bus{core.data(), owners.data(), 4097};
+  auto *map = core.data() + 0x3000 / 4;
+  static_assert(kPonPpid == 0x13 && kGpioPpid == 0x18d && kPonKeys == 0xc0 && kGpioKeys == 1);
+  map[1] = 0x80001013;   // different SID
+  owners[1] = 0;
+  map[2] = 0x80000013;   // other owner
+  map[3] = 0x13;
+  owners[3] = 0;
+  CHECK(qcom_spmi_apid(&bus, kPonPpid, QCOM_SPMI_IRQ) < 0);
+  map[3] |= 1u << 31;
+  map[4096] = 0x8000018d;
+  owners[4096] = 0;
+  CHECK(qcom_spmi_apid(&bus, kPonPpid, QCOM_SPMI_IRQ) == 3);
+  CHECK(qcom_spmi_apid(&bus, kGpioPpid, QCOM_SPMI_IRQ) == 4096);
+  owners[4096] = 2;
+  CHECK(qcom_spmi_apid(&bus, kGpioPpid, QCOM_SPMI_IRQ) < 0);
+
+  uint8_t cfg[] = {0, 1, 0, 0, 0, 0, 0x80};
+  CHECK(gpioInputReady(0x10, 0x12, cfg) && gpioInputReady(0x10, 1, cfg));
+  CHECK(!gpioInputReady(0x11, 0x12, cfg) && !gpioInputReady(0x10, 0xff, cfg));
+  constexpr uint8_t flip[] = {1, 1, 4, 0x80, 1, 0, 0x80};
+  for (unsigned i = 0; i < sizeof cfg; ++i) {
+    if (!flip[i]) continue;
+    cfg[i] ^= flip[i];
+    CHECK(!gpioInputReady(0x10, 0x12, cfg));
+    cfg[i] ^= flip[i];
+  }
+  // PDC1 -> SPI 746, bit 10 of word 23. The DT's 0xf0 is counted exactly once.
+  for (unsigned fault = 0; fault <= 4; ++fault) {
+    std::map<uint32_t, uint32_t> pdc{{0x1000, 0x30200}, {0x114, 0x21}}, spi{{0x14c, 0x80}};
+    if (fault == 1) pdc[0x1000] = 0x301ff;
+    if (fault == 2) pdc[0x1000] = ~0u;
+    if (fault == 3) pdc[0x114] = ~0u;
+    if (fault == 4) spi[0x14c] = ~0u;
+    unsigned writes = 0;
+    bool ok = armSummary([&](bool s, uint32_t off) { return (s ? spi : pdc).at(off); },
+                         [&](bool s, uint32_t off, uint32_t v) { ++writes; (s ? spi : pdc).at(off) = v; });
+    CHECK(ok == !fault && writes == (fault ? 0u : 2u));
+    if (ok) CHECK(spi[0x14c] == 0x480 && pdc[0x114] == 0x2c);
+  }
+}
+#else
 // The arbiter: PON (PPID 0x013) twice, at APID 4 owned by EE 3 and at APID 9 owned by EE 0; GPIO6 (PPID 0x18d) at APID 200.
 struct Arb {
   std::map<uint32_t, uint32_t> core, cnfg, obsv;
@@ -92,6 +138,8 @@ static void testSpmi()
   old.core[0] = 0x50000000;   // v5: not read
   CHECK(!spmiArbiter(old.io()).v7);
 }
+
+#endif
 
 static void testDecode()
 {

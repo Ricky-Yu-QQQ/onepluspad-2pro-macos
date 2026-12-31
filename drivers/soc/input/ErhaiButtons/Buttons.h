@@ -21,6 +21,37 @@ constexpr uint32_t kPollMs = 10, kDebounceMs = 32;
 // deliberate press is 100 ms or more).
 constexpr uint32_t kIdlePollMs = 40;
 
+#if defined(XNU_SOC_SM8845)
+// PM8550 GPIO6, alor-pmic-overlay.dtsi:key_vol_up_default. The overlay's name predates the Ivy wiring.
+// pinctrl-spmi-gpio.c: mode, VIN, pull, digital input, LV/MV function, output and enable at 0x40..46.
+inline bool gpioInputReady(uint8_t type, uint8_t subtype, const uint8_t cfg[7])
+{
+  if (type != 0x10 || !(cfg[6] & 0x80) || (cfg[1] & 7) != 1 || (cfg[2] & 7) != 0) return false;
+  if (subtype >= 0x10 && subtype <= 0x15)
+    return !(cfg[0] & 3) && !(cfg[4] & 15) && !(cfg[3] & 0x80);
+  const bool basic = subtype == 1 || subtype == 5 || subtype == 9 || subtype == 13;
+  return basic && !(cfg[0] & 0x7e) && !(cfg[3] & 15);
+}
+
+// All offsets passed to SPI_CFG are relative to its mapped page, including the DT's +0xf0.
+template <class Read, class Write>
+bool armSummary(Read rd, Write wr)
+{
+  using namespace sm8750irq;
+  uint32_t word, mask;
+  const uint32_t version = rd(false, SM8750_PDC_VERSION_REG);
+  const uint32_t id = sm8750_pdc_pin_to_intid(kPdcSpmiArbiter);
+  if (version == ~0u || version < SM8750_PDC_MIN_VERSION || id != SM8750_PDC_SPMI_INTID ||
+      !sm8750_pdc_spi_cfg_pos(id, &word, &mask)) return false;
+  const uint32_t pin = pdcIrqCfg(kPdcSpmiArbiter);
+  const uint32_t cfg = rd(false, pin), level = rd(true, word);
+  if (cfg == ~0u || level == ~0u) return false;
+  wr(true, word, level | mask);
+  wr(false, pin, sm8750_pdc_irq_cfg_arm(cfg, SM8750_PDC_LEVEL_HIGH, false));
+  return true;
+}
+#endif
+
 // The keys held in one sample, as the bits of the buttons report.
 inline uint8_t decodeKeys(uint8_t pon, uint8_t gpio)
 {

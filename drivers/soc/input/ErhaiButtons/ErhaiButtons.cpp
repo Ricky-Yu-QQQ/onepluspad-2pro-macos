@@ -150,11 +150,18 @@ bool routeLine()
 {
   using namespace sm8750irq;
   static Region pdc, spiCfg;
+#if defined(XNU_SOC_SM8845)
+  if (!mapRegion(pdc, SM8750_PDC_BASE_PA, SM8750_PDC_SIZE) || !mapRegion(spiCfg, SM8750_PDC_SPI_CFG_PAGE_PA, 0x1000))
+    return false;
+  if (!armSummary([&](bool spi, uint32_t off) { return rd32((spi ? spiCfg : pdc).va + off); },
+                  [&](bool spi, uint32_t off, uint32_t v) { wr32((spi ? spiCfg : pdc).va + off, v); })) return false;
+#else
   const uint32_t spi = uint32_t(pdcSpi(kPdcSpmiArbiter));
   if (!mapRegion(pdc, kPdc, 0x1000) || !mapRegion(spiCfg, kPdcSpiCfg, kPdcSpiCfgBytes)) return false;
   const uintptr_t pin = pdc.va + pdcIrqCfg(kPdcSpmiArbiter), level = spiCfg.va + 4 * (spi / 32);
   wr32(level, rd32(level) | 1u << (spi % 32));
   wr32(pin, (rd32(pin) & ~7u) | 4u | 1u << 3);
+#endif
   __asm__ volatile("dsb sy" ::: "memory");
   return true;
 }
@@ -278,23 +285,30 @@ bool ErhaiButtons::start(IOService *provider)
 // Stages 1-3: the arbiter, the two key peripherals' APIDs, and their registers once (proof that the reads work).
 bool ErhaiButtons::probeKeys()
 {
-  stage(1, "map the SPMI arbiter (core 0x0c400000, cnfg 0x0c42d000, obsv 0x0c440000)");
+  stage(1, "map the SPMI arbiter, owner table and observer");
   if (!mapRegion(gCore, kSpmiCore, kSpmiCoreBytes) || !mapRegion(gCnfg, kSpmiCnfg, kSpmiCnfgBytes) ||
       !mapRegion(gObsv, kSpmiObsv, kSpmiObsvBytes)) {
     stage(-1, "cannot map the SPMI arbiter");
     return false;
   }
-  stage(2, "SPMI arbiter v7 and the APIDs of PON (PPID 0x013) and PM8550 GPIO6 (PPID 0x18d)");
+  stage(2, "PON and PM8550 GPIO6 APIDs");
   const Arbiter arbiter = spmiArbiter(gIo);
-  note("SPMI arbiter version %08x, %u peripherals%s", arbiter.version, arbiter.count, arbiter.v7 ? "" : ": not the v7 layout");
+  note("SPMI arbiter version %08x, %u peripherals", arbiter.version, arbiter.count);
+#if defined(XNU_SOC_SM8845)
+  // Use the very same channel as the XNU wake path. Both writer and IRQ receiver must be EE 0.
+  const qcom_spmi_bus bus{reinterpret_cast<volatile const uint32_t *>(gCore.va),
+                          reinterpret_cast<volatile const uint32_t *>(gCnfg.va), arbiter.count};
+  const Apid pon{qcom_spmi_apid(&bus, kPonPpid, QCOM_SPMI_IRQ)}, gpio{qcom_spmi_apid(&bus, kGpioPpid, QCOM_SPMI_IRQ)};
+#else
   if (!arbiter.v7) {
     stage(-2, "not an SPMI arbiter v7: nothing read");
     return false;
   }
   const Apid pon = spmiFindApid(gIo, arbiter, kPonPpid), gpio = spmiFindApid(gIo, arbiter, kGpioPpid);
+#endif
   note("PON (SID 0 0x1300) APID %d owner EE %u; GPIO6 (SID 1 0x8d00) APID %d owner EE %u", pon.apid, pon.owner, gpio.apid, gpio.owner);
   if (pon.apid < 0 || gpio.apid < 0) {
-    stage(-2, "a key peripheral is not in the APID map");
+    stage(-2, "no accessible IRQ channel for a key peripheral");
     return false;
   }
   gKeys.apid[kPon] = pon.apid;
@@ -341,6 +355,14 @@ bool ErhaiButtons::probeKeys()
     stage(-3, "the key status registers (PON 0x1310, GPIO6 0x8d10) cannot be read");
     return false;
   }
+#if defined(XNU_SOC_SM8845)
+  uint8_t id[2], cfg[7];
+  if (spmiReadStable(gIo, gpio.apid, kRegType, id, sizeof id) != ReadResult::ok ||
+      spmiReadStable(gIo, gpio.apid, kRegGpioMode, cfg, sizeof cfg) != ReadResult::ok || !gpioInputReady(id[0], id[1], cfg)) {
+    stage(-3, "PM8550 GPIO6 is not configured as the volume input");
+    return false;
+  }
+#endif
   fPon = raw[2].value;
   fGpio = raw[5].value;
   const uint8_t keys = decodeKeys(fPon, fGpio);
