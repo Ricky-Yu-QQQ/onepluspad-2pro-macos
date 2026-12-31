@@ -5,6 +5,13 @@ soc = "sm8845"
 name = "onepluspad-2pro-macos"
 product_zh = "OPPO Pad Mini"
 
+# Original OPD2515 CN01 16.0.8.310 UEFI PT_LOAD and extracted SecParti.cfg.
+# Only used for offline input checks. No stage0, console or installer layout.
+[boot.firmware]
+base = 0xA7000000
+size = 0x2A8000
+secpart_sha256 = "6970a330bd67203e7d6c05046ad5bf2f2f5e15cb239bfbbe0f33a556339d1c5e"
+
 [payload.adt]
 chip_id = "6050"
 unique_chip_id = "required"

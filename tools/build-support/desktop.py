@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import plistlib
-import re
 import runpy
 import struct
 import sys
@@ -127,14 +126,9 @@ def save_private(path, text):
 
 def firmware_entries():
     board = runpy.run_path(str(PROJECT / 'tools/board.py'))
-    specs = board['DRIVERS'] / 'gpu/StockFirmware.h'
-    records = re.findall(r'\{"([^"]+)",\s*(\d+),\s*\{([^}]*)\}\}', specs.read_text())
-    if not records:
-        raise ValueError(f'No GPU firmware entries in {specs}')
-    for name, length, values in records:
+    for name, (length, digest) in board['gpu_firmware']().items():
         src = board['FIRMWARE'] / 'Adreno830' / name
-        digest = bytes(int(v, 0) for v in values.split(','))
-        if src.stat().st_size != int(length) or hashlib.sha256(src.read_bytes()).digest() != digest:
+        if src.stat().st_size != length or hashlib.sha256(src.read_bytes()).digest() != digest:
             raise ValueError(f'GPU firmware differs from the board pin: {src}')
         yield src, 'Library/Firmware/Adreno830/' + name
 

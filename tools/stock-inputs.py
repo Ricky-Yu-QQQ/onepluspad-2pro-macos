@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-2-Clause-Patent
-"""Collect the stock UEFI configuration and GPU firmware for this board from its Ubuntu over SSH."""
+"""Check --inputs/firmware and SecParti.cfg locally, optionally reading missing stock files over SSH."""
 import argparse
 import base64
 import hashlib
@@ -9,7 +9,6 @@ import json
 import lzma
 import os
 from pathlib import Path
-import re
 import runpy
 import struct
 import subprocess
@@ -18,14 +17,6 @@ import tempfile
 PROJECT = Path(__file__).resolve().parents[1]
 BOARD = runpy.run_path(str(PROJECT / 'tools/board.py'))
 UEFI = BOARD['CONFIG']['boot']['firmware']
-
-
-def firmware_hashes():
-    source = BOARD['DRIVERS'] / 'gpu/StockFirmware.h'
-    records = re.findall(r'\{"([^"]+)",\s*\d+,\s*\{([^}]*)\}\}', source.read_text())
-    if not records:
-        raise ValueError(f'No firmware records in {source}')
-    return {name: bytes(int(x, 0) for x in values.split(',')).hex() for name, values in records}
 
 
 def read_device(wanted, need_uefi):
@@ -108,16 +99,22 @@ def secpart(uefi):
 def collect(inputs, host):
     if inputs.resolve().is_relative_to(PROJECT):
         raise ValueError('Choose an inputs directory outside the source repository')
-    pins = firmware_hashes()
-    hashes = {**pins, 'SecParti.cfg': UEFI['secpart_sha256']}
+    pins = BOARD['gpu_firmware']()
+    hashes = {name: digest.hex() for name, (_, digest) in pins.items()}
+    hashes['SecParti.cfg'] = UEFI['secpart_sha256']
     paths = {name: inputs / 'firmware' / name for name in pins}
     paths['SecParti.cfg'] = inputs / 'SecParti.cfg'
-    missing = {n for n, p in paths.items() if not p.is_file() or hashlib.sha256(p.read_bytes()).hexdigest() != hashes[n]}
+
+    def matches(name, data):
+        return (name in hashes and (name not in pins or len(data) == pins[name][0])
+                and hashlib.sha256(data).hexdigest() == hashes[name])
+
+    missing = {n for n, p in paths.items() if not p.is_file() or not matches(n, p.read_bytes())}
     inputs.mkdir(parents=True, exist_ok=True)
 
     def install(blobs):
         for name, data in blobs.items():
-            if name not in missing or hashlib.sha256(data).hexdigest() != hashes[name]:
+            if name not in missing or not matches(name, data):
                 raise ValueError(f'Unexpected stock input or digest: {name}')
             dest = paths[name]
             if not dest.parent.resolve().is_relative_to(inputs.resolve()):
@@ -138,7 +135,7 @@ def collect(inputs, host):
         if cfg and hashlib.sha256(cfg).hexdigest() == hashes['SecParti.cfg']:
             install({'SecParti.cfg': cfg})
     if host and missing:
-        selected = {n: pins[n] for n in missing if n in pins}
+        selected = {n: hashes[n] for n in missing if n in pins}
         code = inspect.getsource(read_device) + f'\nread_device({selected!r}, {"SecParti.cfg" in missing!r})\n'
         raw = subprocess.check_output(['ssh', '-T', '--', host, 'python3 -B -'], input=code.encode())
         blobs = {n: base64.b64decode(b, validate=True) for n, b in json.loads(raw).items()}
@@ -153,7 +150,7 @@ def collect(inputs, host):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--inputs', type=Path, required=True)
-    parser.add_argument('--ssh', metavar='USER@TABLET', required=True,
+    parser.add_argument('--ssh', metavar='USER@TABLET',
                         help='read the active UEFI and installed firmware from Ubuntu')
     args = parser.parse_args()
     try:

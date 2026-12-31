@@ -6,6 +6,7 @@ A board directory holds board.toml, gop.toml, one device tree source (.dts), sta
 which says where the board's drivers, vendor firmware and pins are and which drivers it has. A uefi.patch there is
 applied over firmware/erhai/uefi-erhai.patch."""
 import os
+import re
 from pathlib import Path
 import tomllib
 
@@ -36,6 +37,37 @@ if USB_HOST:
 PATHS = tuple(dict.fromkeys((DIR, DRIVERS, FIRMWARE, PINS)))
 _OUTSIDE = not DIR.is_relative_to(REPO)
 _ROOT = Path(os.path.commonpath(PATHS)) if _OUTSIDE else REPO
+
+
+def gpu_firmware():
+    """Read the four positional entries consumed by Sm8750GpuBoard."""
+    source = DRIVERS / 'gpu/StockFirmware.h'
+    table = re.search(r'\bkFiles\s*\[\s*\]\s*=\s*\{(.*?)\}\s*;', source.read_text(), re.S)
+    if not table:
+        raise ValueError(f'Missing GPU firmware table in {source}')
+    row = re.compile(r'\s*\{\s*"([a-zA-Z0-9_]+\.[a-zA-Z0-9]+)"\s*,\s*(\d+)\s*,\s*\{([^{}]+)\}\s*\}\s*(,?)')
+    entries = {}
+    prefix = None
+    rest = table[1]
+    for slot in ('gmu.bin', 'sqe.fw', 'aqe.fw', 'zap.mbn'):
+        match = row.match(rest)
+        if not match:
+            raise ValueError(f'Missing or invalid GPU firmware slot {slot} in {source}')
+        name, length, values, comma = match.groups()
+        if not comma and slot != 'zap.mbn':
+            raise ValueError(f'Expected separator after GPU firmware slot {slot} in {source}')
+        stem, _, suffix = name.rpartition('_')
+        if not stem or suffix != slot or (prefix is not None and stem != prefix):
+            raise ValueError(f'Expected GPU firmware slot {slot} in {source}')
+        prefix = stem
+        digest = bytes(int(x.strip(), 0) for x in values.rstrip().removesuffix(',').split(','))
+        if not 0 < int(length) <= 0xffffffff or len(digest) != 32:
+            raise ValueError(f'Invalid GPU length or digest for {name} in {source}')
+        entries[name] = (int(length), digest)
+        rest = rest[match.end():]
+    if rest.strip():
+        raise ValueError(f'Unexpected GPU firmware entries in {source}')
+    return entries
 
 
 def kernel_flags():
