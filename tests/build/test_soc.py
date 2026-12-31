@@ -38,6 +38,7 @@ class PlatformBuild(unittest.TestCase):
         cli = [sys.executable, ROOT / 'tools/build', '--board-dir', IVY, '--output', self.root]
         inputs = ['--inputs', self.root]
         for argv, expected in [(['kernel'], '--inputs'), (['boot', *inputs], 'installer'),
+                               (['collection', *inputs, '--persistent-data'], 'installer'),
                                (['prebuilt', *inputs], 'installer'), (['bundle', *inputs], 'installer'),
                                (['hardware', '--output', ROOT], 'outside')]:
             result = subprocess.run([*cli, *argv], text=True, capture_output=True)
@@ -123,13 +124,29 @@ class PlatformBuild(unittest.TestCase):
             output, inputs, groups, versions = driver_build.call_args.args
             self.assertEqual((output, inputs), (self.root, self.root))
             self.assertEqual(groups, versions)
-            self.assertTrue({'thermal', 'policy', 'storage'} <= set(versions))
+            self.assertTrue({'thermal', 'policy', 'storage', 'gpu'} <= set(versions))
             self.assertTrue(all(len(digest) == 64 for digest in versions.values()))
+
+    def test_read_only_link_uses_providers_before_consumers(self):
+        main = self.build['main']
+        cmd = ['build', 'collection', '--board-dir', str(IVY), '--inputs', str(self.root), '--output', str(self.root)]
+        link = unittest.mock.Mock()
+        forbidden = unittest.mock.Mock(side_effect=AssertionError('unexpected rebuild or packaging'))
+        with patch.dict(os.environ, BOARD_DIR=str(IVY)), patch.object(sys, 'platform', 'linux'), patch.object(sys, 'argv', cmd), \
+                patch.dict(main.__globals__, dict(collection=link, build_kernel_fresh=forbidden, firmware=forbidden)):
+            self.stamp.write_text(self.build['kernel_version']())
+            main()
+            modules = self.build['board_files']()['MODULES']
+            for provider, consumer in [('ARMPlatformStandIn', 'Sm8750Gpu'), ('Sm8750Gpu', 'Sm8750Thermal'),
+                                       ('Sm8750Thermal', 'NativeUfs'), ('NativeUfs', 'NativeRamBlock')]:
+                self.assertLess(modules.index(provider), modules.index(consumer))
+            self.assertNotIn('ErhaiBootMailbox', modules)
+        link.assert_called_once_with(self.root, self.root, False)
 
     def test_partial_driver_cache_keeps_desktop_abi_for_radio_and_usb(self):
         prepare = self.build['ensure_driver_compile_env']
-        for missing in (['policy', 'thermal'], ['storage'], ['thermal', 'storage', 'policy'],
-                        ['usb'], ['wifi'], ['display'], ['thermal', 'usb'], ['storage', 'display']):
+        for missing in (['policy', 'thermal'], ['storage'], ['gpu'], ['thermal', 'storage', 'policy', 'gpu'],
+                        ['usb'], ['wifi'], ['display'], ['thermal', 'usb'], ['storage', 'display'], ['gpu', 'usb']):
             abi = unittest.mock.Mock()
             with patch.dict(prepare.__globals__, dict(ensure_kernel_sdk=unittest.mock.Mock(),
                             ensure_mac_sdk=unittest.mock.Mock(), ensure_display_abi=abi)):

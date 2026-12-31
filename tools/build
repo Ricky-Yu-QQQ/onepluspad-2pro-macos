@@ -252,8 +252,8 @@ def ensure_mac_sdk(output, inputs):
 def ensure_driver_compile_env(output, inputs, groups):
     ensure_kernel_sdk(output, inputs)
     ensure_mac_sdk(output, inputs)
-    # The CPU and storage drivers need no desktop KC. Other groups can inspect it even on a display cache hit.
-    if set(groups) - {'thermal', 'policy', 'storage'}:
+    # USB and Wi-Fi can inspect the desktop KC even on a display cache hit.
+    if set(groups) - {'thermal', 'policy', 'storage', 'gpu'}:
         ensure_display_abi(output, inputs, need_header=True)
 
 
@@ -282,7 +282,8 @@ def storage_version():
 
 
 def gpu_version():
-    return driver_key('gpu', [board()['gpu'], turnipmetal()['version']()], REPO / 'drivers/soc/frametrace/FrameTrace.h', REPO / 'drivers/soc/gpu',
+    # The [gpu] memory policy is passed on the boot command line.
+    return driver_key('gpu', turnipmetal()['version'](), REPO / 'drivers/soc/frametrace/FrameTrace.h', REPO / 'drivers/soc/gpu',
                       board_files()['DRIVERS'] / 'gpu')
 
 
@@ -1548,7 +1549,8 @@ def main():
     parser.add_argument('--dist', type=Path, help='prebuilt: output directory for prebuilt release archives and manifest')
     parser.add_argument('--dry-run', action='store_true', help='bundle: print the steps without running them')
     args = parser.parse_args()
-    if layout_mod is None and args.target not in ('hardware', 'kernel', 'kernel-update', 'drivers'):
+    if layout_mod is None and (args.target not in ('hardware', 'kernel', 'kernel-update', 'drivers', 'collection')
+                               or args.persistent_data):
         parser.error(f'{args.target} needs a board with an installer layout')
     if args.target != 'hardware' and args.inputs is None:
         parser.error('--inputs is required except for hardware')

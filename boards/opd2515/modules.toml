@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: BSD-2-Clause-Patent
-# Compile-only. Thermal imports Sm8750Gpu and needs its hardware contract before a collection can link.
+# For local link checks only. Storage imports thermal, which in turn imports the GPU.
 drivers = "../../drivers/board/opd2515"
 firmware = "../../firmware/vendor/opd2515"
 pins = "../../pins"
-modules = ["ARMPlatformStandIn", "NativeUfs", "NativeRamBlock", "Sm8750Thermal", "Sm8750Policy"]
+modules = [
+    "ARMPlatformStandIn", "Sm8750Gpu", "Sm8750Thermal", "NativeUfs", "NativeRamBlock", "Sm8750Policy",
+]
 
 [group]
