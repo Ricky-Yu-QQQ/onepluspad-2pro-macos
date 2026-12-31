@@ -36,7 +36,7 @@ int main()
     CHECK(gmem==1 && ways==1 && A830_HWINIT_GMEM_PROTECT_VALUE==0x0c000000u);
     /* Protect table (4.8 step 13): entries 0..46 and 63, value = start | (end-start) << 18 | noaccess << 31; 47..62 unwritten. */
     CHECK(A830_HWINIT_PROTECT_COUNT==48 && A830_HWINIT_PROTECT_LAST_INDEX==63 && A830_HWINIT_PROTECT_LAST_VALUE==0x80027c02);
-    CHECK(A830_HWINIT_PROTECT_LAST_VALUE==A830_CP_PROTECT_LAST_VALUE);
+    CHECK(A830_HWINIT_PROTECT_LAST_VALUE==A8XX_CP_PROTECT_REG(0x27c02, 0, 1));
     for(uint32_t i=0;i<47;++i)CHECK(A830HwInitProtectRegs[i].index==i);
     CHECK(A830HwInitProtectRegs[47].index==63 && A830HwInitProtectRegs[47].value==0x80027c02);
     CHECK(A830HwInitProtectRegs[0].value==A8XX_CP_PROTECT_REG(0x0,0x3a3,0));

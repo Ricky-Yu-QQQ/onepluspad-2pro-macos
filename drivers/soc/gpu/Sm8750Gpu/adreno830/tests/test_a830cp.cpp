@@ -160,7 +160,7 @@ void reset()
     std::memset(ringMem,0xee,sizeof(ringMem));std::memset(memptrs,0xee,sizeof(memptrs));
     /* Pipe-routed registers: the BR/BV entries of the non-context table, the dynamic power-up list and the CP _PIPE block. */
     for(auto &entry:a830tables::nonctxt)if(entry.pipes&~1u)m.pipeRegs.insert(entry.offset);
-    for(uint32_t i=0;i<A830_HWINIT_DYN_COUNT;++i)m.pipeRegs.insert(A830HwInitDynPwrup[i].offset);
+    for(auto &entry:a830tables::dynamic)m.pipeRegs.insert(entry.offset);
     for(uint32_t reg:{0x8700u,0x8e08u,0x8f00u,0x84du,0x84eu,0x84fu,0x8b0u,0x8b3u,0x8b4u,0x8b7u,0x8b8u,0x8b9u,0x8bbu,0x8f0u,0x8f1u,
                       0x8e50u,0x900u,0x901u,0x902u,0x904u,0x905u,0x906u})
         m.pipeRegs.insert(reg);
@@ -198,8 +198,12 @@ std::vector<Expect> hwInitSequence()
     add(0x2f,0x40cfffff);add(0x58f,0x40000000);                                   /* 11 */
     add(0x23b0e,0xff000000);add(0x1fc40,0x1220);add(0x1fc10,1);                   /* 12 */
     add(0x84e,0xffff000b,1);add(0x84e,0xffff000b,2);                               /* 13 */
-    for(uint32_t i=0;i<A830_HWINIT_PROTECT_COUNT;++i)add(0x850+A830HwInitProtectRegs[i].index,A830HwInitProtectRegs[i].value);
+    for(auto &entry:a830tables::protect)add(0x850+entry.index,entry.value);
+#if defined(XNU_SOC_SM8845)
+    add(0x8af,0x80027c06,1);add(0x8af,0x80027c06,2);
+#else
     add(0x8af,0x80027c02,1);add(0x8af,0x80027c02,2);
+#endif
     add(0x8e50,1,1);                                                               /* 14 */
     for(uint32_t pipe:{1u,2u,4u,5u,6u,7u}) {add(0x84d,pipe==1?0x6f:0x0f,pipe);add(0x8b8,0x07e83f7f,pipe);add(0x8b4,0x77f,pipe);}   /* 15 */
     add(0x61,0xffffffffu);add(0x8b6,0x007f007f);add(0x62,0x33d283c2);              /* 16 */
@@ -242,7 +246,25 @@ int main()
         uint8_t page[4096];
         CHECK(cp.patchPwrup(page)==kIOReturnSuccess && cp.pwrupPatched());
         CHECK(m.aperture==0 && m.locks==m.unlocks && m.depth==0);
-        CHECK(m.reads.size()==77+49+60);
+        CHECK(m.reads.size()==72+48+65);
+        /* Independently compiled OEM lists with readback = 0xa5000000 | pipe<<20 | offset. */
+        uint32_t hash=2166136261u;
+        for(unsigned i=0;i<1756;i+=4) {
+            uint32_t value;std::memcpy(&value,page+i,4);
+            hash=(hash^value)*16777619u;
+        }
+        CHECK(hash==0x8121bf63);
+        for(size_t i=1756;i<sizeof(page);++i)CHECK(page[i]==0);
+        ++cases;
+    }
+    for(unsigned fail=1;fail<=72+48+65;++fail) {
+        reset();NativeAdrenoRing r;A830Cp cp;A830CpIo io=cpio;io.first_slice=1;
+        CHECK(attachRing(r)==kIOReturnSuccess && cp.attach(&io,&r)==kIOReturnSuccess);
+        m.capture=true;m.slice=1;m.failRead=fail;
+        uint8_t page[4096];std::memset(page,0xcc,sizeof(page));
+        CHECK(cp.patchPwrup(page)==kIOReturnIOError && !cp.pwrupPatched());
+        CHECK(m.reads.size()==fail && m.aperture==0 && m.locks==m.unlocks && m.depth==0);
+        for(auto byte:page)CHECK(byte==0xcc);
         ++cases;
     }
 #endif
@@ -278,6 +300,15 @@ int main()
             for(auto word:{w.reg,w.value,w.pipe})hash=(hash^word)*16777619u;
         }
         CHECK(hash==0x5a45ee00);
+        start=0;
+        while(start<writes.size() && writes[start].reg!=0x84e)++start;
+        CHECK(start+58<writes.size() && writes[start+58].reg==0x8e50);
+        hash=2166136261u;
+        for(size_t i=start;i<start+58;++i) {
+            const auto &w=writes[i];
+            for(auto word:{w.reg,w.value,w.pipe})hash=(hash^word)*16777619u;
+        }
+        CHECK(hash==0x11fe154b);
 #endif
         CHECK(cp.gmemProtect()==expectedGmem && cp.record().hw_inits==1 && cp.secure());
         for(auto &w:m.writes)CHECK(w.reg!=0x808 && w.reg!=0x815 && w.reg!=0xf400);   /* never SQE start, never SECVID_TRUST */
@@ -334,23 +365,34 @@ int main()
         while(m.writes[at].reg==A8XX_CP_APERTURE_CNTL_HOST)++at;
         CHECK(m.writes[at].reg==0x8e09 && m.writes[at].value==expectedGmem && m.writes[at].pipe==1 && !m.writes[at].secure);
         /* the power-up list: the generated lists with the model's current values; triplets read under their pipe */
-        CHECK(page[12]==77 && page[13]==49 && page[14]==60 && page[15]==0);
+#if defined(XNU_SOC_SM8845)
+        constexpr size_t ifpc=72,preempt=48,triples=65,irq=17,mode=2;
+#else
+        constexpr size_t ifpc=77,preempt=49,triples=60,irq=11,mode=0;
+#endif
+        CHECK(page[12]==ifpc && page[13]==preempt && page[14]==triples && page[15]==0);
         auto word=[](size_t i) {uint32_t v;std::memcpy(&v,page+4*i,4);return v;};
-        CHECK(word(4)==A830HwInitIfpc[0] && word(5)==m.regs[A830HwInitIfpc[0]]);
-        CHECK(word(4+2*11)==0x8b6 && word(4+2*11+1)==0x007f007f);           /* CP_INTERRUPT_STATUS_MASK_GLOBAL as programmed */
-        CHECK(word(4+2*77)==0xe01 && word(4+2*77+1)==expectedMode);           /* UCHE_MODE_CNTL from the non-context table */
-        const size_t dyn=4+2*126;
-        CHECK(word(dyn)==0x1000 && word(dyn+1)==0x8b4 && word(dyn+2)==0x77f);   /* BR HW fault mask as programmed */
-        bool sawLpac=false,sawGmem=false;
-        for(size_t t=0;t<60;++t) {
+        CHECK(word(4)==a830tables::ifpc[0] && word(5)==m.regs[a830tables::ifpc[0]]);
+        CHECK(word(4+2*irq)==0x8b6 && word(4+2*irq+1)==0x007f007f);
+        CHECK(word(4+2*(ifpc+mode))==0xe01 && word(4+2*(ifpc+mode)+1)==expectedMode);
+#if defined(XNU_SOC_SM8845)
+        for(size_t i=0;i<54;++i) {
+            const auto &span=a830tables::protect[i];
+            CHECK(word(4+2*(18+i))==0x850+span.index && word(5+2*(18+i))==span.value);
+        }
+#endif
+        const size_t dyn=4+2*(ifpc+preempt);
+        bool sawLpac=false,sawGmem=false,sawMask=false;
+        for(size_t t=0;t<triples;++t) {
             const uint32_t pipe=word(dyn+3*t)>>12,reg=word(dyn+3*t+1),value=word(dyn+3*t+2);
             auto it=m.piped.find({pipe,reg});
             CHECK(value==(it==m.piped.end()?(pipe<<20|reg):it->second));
             sawLpac|=pipe==3;
+            if(pipe==1 && reg==0x8b4) {sawMask=true;CHECK(value==0x77f);}
             if(reg==0x8e09) {sawGmem=true;CHECK(pipe==1 && value==expectedGmem);}
         }
-        CHECK(sawLpac && sawGmem);
-        for(size_t i=1744;i<sizeof(page);++i)CHECK(page[i]==0);
+        CHECK(sawLpac && sawGmem && sawMask);
+        for(size_t i=(dyn+3*triples)*4;i<sizeof(page);++i)CHECK(page[i]==0);
         /* HWCG: CGC_0_PC, the AO table, the global override on, load, P2S, override off */
         std::vector<Write> tail;
         for(auto &w:m.writes)if(w.reg==0x10b || w.reg==0x9a || w.reg==0x9b || w.reg==0x9c || (w.reg>=0x23b09 && w.reg<=0x23b0b))tail.push_back(w);

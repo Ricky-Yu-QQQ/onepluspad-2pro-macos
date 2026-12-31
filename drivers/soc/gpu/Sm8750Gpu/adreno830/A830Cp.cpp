@@ -203,14 +203,17 @@ IOReturn A830Cp::initLocked(const A830HwInitConfig &config)
     A830_TRY(write(A830CpStepGmuCounters,A8XX_GMUCX_POWER_COUNTER_SELECT_XOCLK_0,
                    (value&~A830_GMU_PWRCNT_SELECT_MASK)|A830_GMU_PWRCNT_XOCLK0_GPU_BUSY));
     A830_TRY(write(A830CpStepGmuCounters,A8XX_GMUCX_POWER_COUNTER_ENABLE,A830_GMU_POWER_COUNTER_ENABLE_VALUE));
-    /* 13. CP register protection: BR and BV control, the global table (0..46 and 63), the last span on CP_PROTECT_PIPE[15]. */
+    /* 13. CP register protection: BR and BV control, the SoC global table, the last span on CP_PROTECT_PIPE[15]. */
     A830_TRY(pipeWrite(A830CpStepProtect,A8XX_PIPE_BR,A8XX_CP_PROTECT_CNTL_PIPE,A830_CP_PROTECT_CNTL_VALUE));
     A830_TRY(pipeWrite(A830CpStepProtect,A8XX_PIPE_BV,A8XX_CP_PROTECT_CNTL_PIPE,A830_CP_PROTECT_CNTL_VALUE));
     A830_TRY(aperture(A830CpStepProtect,A8XX_PIPE_NONE));
-    for(uint32_t i=0;i<A830_HWINIT_PROTECT_COUNT;++i)
-        A830_TRY(write(A830CpStepProtect,A8XX_CP_PROTECT_GLOBAL(A830HwInitProtectRegs[i].index),A830HwInitProtectRegs[i].value));
-    A830_TRY(pipeWrite(A830CpStepProtect,A8XX_PIPE_BR,A8XX_CP_PROTECT_PIPE(15),A830_HWINIT_PROTECT_LAST_VALUE));
-    A830_TRY(pipeWrite(A830CpStepProtect,A8XX_PIPE_BV,A8XX_CP_PROTECT_PIPE(15),A830_HWINIT_PROTECT_LAST_VALUE));
+    uint32_t lastSpan=0;
+    for(const auto &entry:a830tables::protect) {
+        A830_TRY(write(A830CpStepProtect,A8XX_CP_PROTECT_GLOBAL(entry.index),entry.value));
+        lastSpan=entry.value;
+    }
+    A830_TRY(pipeWrite(A830CpStepProtect,A8XX_PIPE_BR,A8XX_CP_PROTECT_PIPE(15),lastSpan));
+    A830_TRY(pipeWrite(A830CpStepProtect,A8XX_PIPE_BV,A8XX_CP_PROTECT_PIPE(15),lastSpan));
     A830_TRY(aperture(A830CpStepProtect,A8XX_PIPE_NONE));
     /* 14. GMEM save/restore for preemption (Linux writes it unconditionally; harmless without preemption). */
     A830_TRY(pipeWrite(A830CpStepGmemSaveRestore,A8XX_PIPE_BR,A8XX_RB_CONTEXT_SWITCH_GMEM_SAVE_RESTORE_ENABLE,
@@ -486,26 +489,28 @@ IOReturn A830Cp::patchPwrup(void *page)
 {
     if(!attached_)return kIOReturnNotReady;
     if(!page)return kIOReturnBadArgument;
-    static uint32_t ifpc[A830_HWINIT_IFPC_COUNT],pwrup[A830_HWINIT_PWRUP_COUNT],dynamic[A830_HWINIT_DYN_TRIPLETS*3];
+    static uint32_t ifpc[a830tables::ifpcCount],pwrup[a830tables::pwrupCount],dynamic[a830tables::triplets*3];
     uint32_t triplets=0;
     lock();
     IOReturn s=aperture(A830CpStepPwrup,A8XX_PIPE_NONE);
-    for(uint32_t i=0;!s && i<A830_HWINIT_IFPC_COUNT;++i)s=read(A830CpStepPwrup,A830HwInitIfpc[i],&ifpc[i]);
-    for(uint32_t i=0;!s && i<A830_HWINIT_PWRUP_COUNT;++i)s=read(A830CpStepPwrup,A830HwInitPwrup[i],&pwrup[i]);
+    for(uint32_t i=0;!s && i<a830tables::ifpcCount;++i)s=read(A830CpStepPwrup,a830tables::ifpc[i],&ifpc[i]);
+    for(uint32_t i=0;!s && i<a830tables::pwrupCount;++i)s=read(A830CpStepPwrup,a830tables::pwrup[i],&pwrup[i]);
     for(uint32_t pipe=PipeFirst;!s && pipe<=PipeLast;++pipe)
-        for(uint32_t i=0;!s && i<A830_HWINIT_DYN_COUNT;++i) {
-            if(!(A830HwInitDynPwrup[i].pipes&A830_HWINIT_PIPE(pipe)))continue;
-            if(triplets>=A830_HWINIT_DYN_TRIPLETS) {s=kIOReturnIOError;break;}
+        for(const auto &entry:a830tables::dynamic) {
+            if(!(entry.pipes&A830_HWINIT_PIPE(pipe)))continue;
+            if(triplets>=a830tables::triplets) {s=kIOReturnIOError;break;}
             dynamic[triplets*3]=A8XX_CP_APERTURE_CNTL_HOST_PIPE(pipe);
-            dynamic[triplets*3+1]=A830HwInitDynPwrup[i].offset;
-            s=pipeRead(A830CpStepPwrup,pipe,A830HwInitDynPwrup[i].offset,&dynamic[triplets*3+2]);
+            dynamic[triplets*3+1]=entry.offset;
+            s=pipeRead(A830CpStepPwrup,pipe,entry.offset,&dynamic[triplets*3+2]);
+            if(s)break;
             ++triplets;
         }
     const IOReturn back=aperture(A830CpStepPwrup,A8XX_PIPE_NONE);
     unlock();
     if(s || back)return s?s:back;
-    const A830PwrupTables tables={A830HwInitIfpc,ifpc,A830_HWINIT_IFPC_COUNT,A830HwInitPwrup,pwrup,A830_HWINIT_PWRUP_COUNT,
-                                  dynamic,triplets};
+    if(triplets!=a830tables::triplets)return kIOReturnIOError;
+    const A830PwrupTables tables={a830tables::ifpc,ifpc,a830tables::ifpcCount,
+                                  a830tables::pwrup,pwrup,a830tables::pwrupCount,dynamic,triplets};
     size_t written=0;
     s=NativeAdrenoPwrup::buildGen8(tables,page,PwrupPage,&written);
     if(s)return fail(A830CpStepPwrup,A830ReasonArgument,0,written,PwrupPage,s);
