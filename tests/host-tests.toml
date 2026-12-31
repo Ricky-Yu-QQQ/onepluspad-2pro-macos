@@ -866,10 +866,17 @@ c++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-
 
 [[test]]
 name = "thermal-channels"
-paths = ["drivers/soc/thermal/", "drivers/common/include/", "boards/erhai/board.toml"]
+paths = ["drivers/soc/thermal/", "drivers/common/include/", "boards/erhai/board.toml", "kernel/patches/xnu-12377.121.6/", "tests/kernel/series_file.py"]
 run = '''
+python3 tests/kernel/series_file.py "$OUT/xnu" osfmk/arm64/qcom_spmi.h
+for soc in SM8750 SM8845; do
+  c++ -std=c++17 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+    -D"XNU_SOC_$soc=1" -I"$OUT/xnu/osfmk" -Idrivers/soc/thermal -Idrivers/common/include \
+    drivers/soc/thermal/tests/adc_bus.cpp -o "$OUT/t"
+  "$OUT/t"
+done
 python3 drivers/soc/thermal/board-header.py boards/erhai/board.toml "$OUT/ErhaiThermalConnectors.h"
-c++ -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Idrivers/soc/thermal -I"$OUT" -Idrivers/common/include drivers/soc/thermal/tests/channels.cpp -o "$OUT/t"
+c++ -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I"$OUT/xnu/osfmk" -Idrivers/soc/thermal -I"$OUT" -Idrivers/common/include drivers/soc/thermal/tests/channels.cpp -o "$OUT/t"
 "$OUT/t"
 '''
 
@@ -1039,7 +1046,8 @@ run = "c++ -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sa
 
 [[test]]
 name = "common-contracts"
-paths = ["drivers/common/include/", "drivers/common/rpmh/", "boards/erhai/board.toml"]
+paths = ["drivers/common/include/", "drivers/common/rpmh/", "boards/erhai/board.toml", "drivers/soc/thermal/PmicAdc.h",
+         "kernel/patches/xnu-12377.121.6/", "tests/kernel/series_file.py"]
 run = "bash drivers/common/include/tests/run.sh --sanitize"
 
 [[test]]

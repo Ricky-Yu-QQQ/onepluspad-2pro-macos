@@ -5,7 +5,8 @@ P=$(cd "$(dirname "$0")/.." && pwd)
 ROOT=$(cd "$P/../../.." && pwd)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 python3 "$ROOT/drivers/soc/wifi/board-header.py" "$ROOT/boards/erhai/board.toml" "$T/ErhaiWifiBoard.h"
-flags=(-Wall -Wextra -Werror)
+python3 "$ROOT/tests/kernel/series_file.py" "$T/xnu" osfmk/arm64/qcom_spmi.h
+flags=(-Wall -Wextra -Werror -I "$T/xnu/osfmk")
 if [[ ${1:-} == --sanitize ]]; then
   flags+=(-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all)
 fi

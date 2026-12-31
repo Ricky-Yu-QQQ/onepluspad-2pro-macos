@@ -3,6 +3,7 @@
 #ifndef SM8750_THERMAL_PMIC_ADC_H
 #define SM8750_THERMAL_PMIC_ADC_H
 #include <stdint.h>
+#include <arm64/qcom_spmi.h>
 #include <Sm8750Spmi.h>   // the SPMI lock and the transactions every kext shares
 #include "ThermalBoard.h"
 #include "Thermistor.h"
@@ -10,7 +11,7 @@
 namespace sm8750thermal::adc {
 
 // ------------------------------------------------------------------------------------------------------------- the arbiter
-constexpr uint32_t kMaxApids = 1024, kApidMap = 0x2000, kObsvStride = 0x20, kChnlStride = 0x1000;
+constexpr uint32_t kObserverBytes = QCOM_SPMI_MAX_APIDS * QCOM_SPMI_OBS_STRIDE;
 constexpr uint32_t kChCmd = 0x00, kChStatus = 0x08, kChWdata0 = 0x10, kChWdata1 = 0x14, kChRdata0 = 0x18, kChRdata1 = 0x1c;
 constexpr uint32_t kOpExtWriteL = 0, kOpExtReadL = 1;
 constexpr uint32_t kChDone = 1u << 0, kChFailure = 1u << 1, kChDenied = 1u << 2, kChDropped = 1u << 3;
@@ -47,7 +48,7 @@ constexpr bool writable(unsigned reg, unsigned bytes)
 constexpr int32_t kMinMilliC = -40000, kMaxMilliC = 125000;
 
 // ------------------------------------------------------------------------------------------------------------- access
-// The windows: core, cnfg and obsv as above (obsv: EE 0's 1024 observer channels), chnl = the read/write channel page of the ADC
+// The core and owner map are read during discovery. obsv spans EE 0 and chnl maps only the read/write channel of the ADC
 // SDAM's APID only (mapped by the caller after find()). rd/wr take a window and a byte offset into it; wr is only ever used on obsv
 // (a read command) and chnl. delayUs waits at least that long (it may sleep); nowUs is a monotonic clock.
 enum class Win : uint8_t { core, cnfg, obsv, chnl };
@@ -62,7 +63,7 @@ struct Io {
 enum class Err : uint8_t {
   none,
   // the shared machinery: the ADC stops for the boot
-  notArbiterV7,     // the arbiter is not a v7 one (or its windows read nonsense)
+  badArbiter,       // unsupported version or peripheral count
   noApid,           // PPID 0x090 is not in the APID map
   notOwned,         // its APID is another EE's: this processor may not write it
   spmiFailed,       // an arbiter transaction ended with failure or dropped
@@ -87,7 +88,7 @@ inline const char *errName(Err e)
 {
   switch (e) {
     case Err::none: return "ok";
-    case Err::notArbiterV7: return "not an SPMI arbiter v7";
+    case Err::badArbiter: return "wrong SPMI arbiter version or peripheral count";
     case Err::noApid: return "SDAM 0x9000 (PPID 0x090) not in the APID map";
     case Err::notOwned: return "SDAM 0x9000's APID belongs to another EE";
     case Err::spmiFailed: return "SPMI transaction failed";
@@ -107,41 +108,6 @@ inline const char *errName(Err e)
     case Err::badChannel: return "channel settings not encodable";
   }
   return "?";
-}
-
-struct Arbiter {
-  uint32_t version = 0, count = 0;
-  bool v7 = false;
-};
-inline Arbiter readArbiter(const Io &io)
-{
-  Arbiter a;
-  a.version = io.rd(io.ctx, Win::core, 0);
-  a.count = io.rd(io.ctx, Win::core, 4) & 0x7ffu;
-  a.v7 = (a.version >> 28) == 7 && a.count && a.count <= kMaxApids;
-  return a;
-}
-
-struct Apid {
-  int apid = -1;          // -1: the PPID is not in the map
-  uint32_t owner = 0;     // the owner EE of the entry chosen
-  unsigned entries = 0;   // map entries with this PPID
-};
-// The APID of a PPID; an entry owned by EE 0 wins (Linux's choice for its writes).
-inline Apid findApid(const Io &io, const Arbiter &a, uint16_t ppid)
-{
-  Apid f;
-  for (uint32_t i = 0; a.v7 && i < a.count; ++i) {
-    const uint32_t map = io.rd(io.ctx, Win::core, kApidMap + 4 * i);
-    if (!map || ((map >> 8) & 0xfffu) != ppid) continue;
-    ++f.entries;
-    const uint32_t owner = io.rd(io.ctx, Win::cnfg, 4 * i) & 7u;
-    if (f.apid < 0 || (owner == 0 && f.owner != 0)) {
-      f.apid = int(i);
-      f.owner = owner;
-    }
-  }
-  return f;
 }
 
 // One arbiter channel's transactions. Reads go through EE 0's observer channel of any APID; writes only through the chnl window
@@ -164,8 +130,8 @@ struct Bus {
   // Serialize the transaction with other users of the PMIC arbiter.
   Err readApid(int a, unsigned reg, uint8_t *buf, unsigned bytes)
   {
-    if (a < 0 || uint32_t(a) >= kMaxApids || !bytes || bytes > 8 || reg + bytes > 0x100) return Err::refused;
-    const uint32_t ch = kObsvStride * uint32_t(a);
+    if (a < 0 || uint32_t(a) >= QCOM_SPMI_MAX_APIDS || !bytes || bytes > 8 || reg + bytes > 0x100) return Err::refused;
+    const uint32_t ch = QCOM_SPMI_OBS_STRIDE * uint32_t(a);
     uint32_t st = 0;
     const sm8750spmi::Result r = sm8750spmi::read([&](uint32_t off) { return io.rd(io.ctx, Win::obsv, ch + off); },
                                                 [&](uint32_t off, uint32_t v) { io.wr(io.ctx, Win::obsv, ch + off, v); },
@@ -239,27 +205,23 @@ class Adc {
  public:
   Bus bus;
   Timing timing;
-  Arbiter arbiter;
-  Apid where;
   Err stopped = Err::none;   // set: no more conversions this boot
   uint8_t lastHs = 0, lastConvReq = 0, lastStatus1 = 0, lastEoc = 0;   // what a failed wait saw last
   uint32_t staleClears = 0, conversions = 0, failures = 0, maxUs = 0;
   uint64_t totalUs = 0;
 
-  // Reads only: the arbiter, the APID of the ADC's SDAM 0 and its owner. none = the caller may map the APID's read/write channel
-  // (kSpmiChnls + kChnlStride * where.apid) and call enableWrites().
-  Err find(const Io &io)
+  // Only a writer belonging to HLOS can be selected for ADC SDAM 0.
+  Err find(const Io &io, const volatile uint32_t *core, const volatile uint32_t *owners)
   {
     bus.io = io;
-    arbiter = readArbiter(io);
-    if (!arbiter.v7) return stop(Err::notArbiterV7);
-    where = findApid(io, arbiter, kAdcPpid);
-    if (where.apid < 0) return stop(Err::noApid);
-    bus.apid = where.apid;
-    if (where.owner != 0) return stop(Err::notOwned);
+    const qcom_spmi_bus map{core, owners, qcom_spmi_count(core[0], core[1])};
+    if (!map.count) return stop(Err::badArbiter);
+    bus.apid = qcom_spmi_apid(&map, kAdcPpid, QCOM_SPMI_WRITE);
+    if (bus.apid < 0)
+      return stop(qcom_spmi_apid(&map, kAdcPpid, QCOM_SPMI_READ) < 0 ? Err::noApid : Err::notOwned);
     return Err::none;
   }
-  void enableWrites() { bus.writes = stopped == Err::none && where.apid >= 0 && where.owner == 0; }
+  void enableWrites() { bus.writes = stopped == Err::none && bus.apid >= 0; }
 
   Err survey(Survey &s)
   {

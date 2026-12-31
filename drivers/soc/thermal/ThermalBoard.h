@@ -58,8 +58,6 @@ constexpr unsigned xoGpuLowerState = 5;
 constexpr unsigned controllers = sizeof(tsens) / sizeof(*tsens);
 }
 namespace sm8750thermal::adc {
-constexpr uint64_t kSpmiCore=0xc400000, kSpmiCnfg=0xc42d000, kSpmiObsv=0xc440000, kSpmiChnls=0xc500000;
-constexpr uint32_t kCoreBytes=0x3000, kCnfgBytes=0x1000, kObsvBytes=0x8000, kChnlBytes=0x1000;
 enum class Gen : uint8_t { gen3, gen4 };
 
 constexpr uint32_t kPullUpOhms = 100000;

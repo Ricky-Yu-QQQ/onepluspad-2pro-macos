@@ -337,12 +337,13 @@ void Sm8750Thermal::initScmi() {
 
 void Sm8750Thermal::initAdc() {
     using namespace adc;
-    if (!spmi[0].open(kSpmiCore, kCoreBytes) || !spmi[1].open(kSpmiCnfg, kCnfgBytes) ||
-        !spmi[2].open(kSpmiObsv, kObsvBytes)) return;
+    if (!spmi[0].open(QCOM_SPMI_CORE, QCOM_SPMI_CORE_BYTES) ||
+        !spmi[1].open(QCOM_SPMI_OWNER, QCOM_SPMI_TABLE_BYTES) ||
+        !spmi[2].open(QCOM_SPMI_OBS, kObserverBytes)) return;
     Io io = {spmi, [](void *p, Win w, uint32_t o) { return static_cast<Region *>(p)[unsigned(w)].read(o); },
           [](void *p, Win w, uint32_t o, uint32_t v) { static_cast<Region *>(p)[unsigned(w)].write(o, v); }, delayUs, nowUs};
-    if (adc.find(io) != Err::none ||
-        !spmi[3].open(kSpmiChnls + uint64_t(kChnlStride) * adc.where.apid, kChnlBytes)) return;
+    if (adc.find(io, spmi[0].base, spmi[1].base) != Err::none ||
+        !spmi[3].open(QCOM_SPMI_CHNLS + uint64_t(adc.bus.apid) * QCOM_SPMI_STRIDE, QCOM_SPMI_STRIDE)) return;
     Survey survey;
     if (adc.survey(survey) != Err::none) return;
     adc.enableWrites();

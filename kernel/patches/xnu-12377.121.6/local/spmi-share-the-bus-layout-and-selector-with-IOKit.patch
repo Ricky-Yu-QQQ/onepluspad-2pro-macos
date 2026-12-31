@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ricky-Yu-QQQ <196549440+Ricky-Yu-QQQ@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 01:12:42 +0800
+Subject: [PATCH] spmi: share the bus layout and selector with IOKit
+
+Keep the XNU physical mapping functions private to the C users. The C++ thermal driver already owns and releases its IODeviceMemory mappings and needs only the read-only selection logic.
+
+Co-Authored-By: GPT-6 <noreply@openai.com>
+
+diff --git a/osfmk/arm64/qcom_spmi.h b/osfmk/arm64/qcom_spmi.h
+index 8f156a6..910ef7e 100644
+--- a/osfmk/arm64/qcom_spmi.h
++++ b/osfmk/arm64/qcom_spmi.h
+@@ -88,7 +88,8 @@ qcom_spmi_apid(const struct qcom_spmi_bus *bus, uint32_t ppid, enum qcom_spmi_us
+ 	return QCOM_SPMI_MAJOR == 8 && use == QCOM_SPMI_IRQ && irq != found ? -1 : found;
+ }
+ 
+-#ifdef KERNEL
++#if defined(KERNEL) && !defined(__cplusplus)
++/* IOKit drivers own their IODeviceMemory maps. Only XNU C callers use ml_io_map. */
+ /* io_map includes the PA's in-page offset in the VA it returns. Free the entire allocation. */
+ static inline void
+ qcom_spmi_unmap(const volatile uint32_t *ptr, vm_size_t bytes)
+@@ -134,5 +135,5 @@ qcom_spmi_writer(int apid)
+ 	}
+ 	return (volatile uint32_t *)ml_io_map(QCOM_SPMI_CHNLS + (uint64_t)apid * QCOM_SPMI_STRIDE, QCOM_SPMI_STRIDE);
+ }
+-#endif /* KERNEL */
++#endif /* kernel C */
+ #endif /* QCOM_SPMI_H */

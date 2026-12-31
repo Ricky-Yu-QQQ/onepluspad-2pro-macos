@@ -364,7 +364,7 @@ def thermal_driver():
     thermal = DRIVERS / 'soc/thermal'
     stage_common_headers()
     run(sys.executable, thermal / 'board-header.py', BOARD['TOML'], INCLUDE / 'ErhaiThermalConnectors.h')
-    compile_driver('Sm8750Thermal', [thermal / 'Sm8750Thermal.cpp'], [INCLUDE],
+    compile_driver('Sm8750Thermal', [thermal / 'Sm8750Thermal.cpp'], [INCLUDE, WORK / 'out/k27/xnu/osfmk'],
                    ['U:TARGET_OS_OSX', 'TARGET_OS_OSX=1'], descriptor=thermal / 'Sm8750Thermal.json')
 
 
