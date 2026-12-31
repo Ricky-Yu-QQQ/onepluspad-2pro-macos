@@ -49,7 +49,6 @@ scmi::Domain makeDomain(const uint32_t (&table)[16])
 // What erhai_gpu_levels_khz returns for this board's bin 2, and with the top at 342 MHz (no ACD).
 constexpr uint32_t kBin2[14] = {160000, 222000, 342000, 389000, 443000, 525000, 607000,
                                 660000, 734000, 832000, 900000, 967000, 1050000, 1100000};
-constexpr unsigned kBin2NoAcd = 3;
 
 // Zones with this board's level counts: 16 CPU levels per cluster, 14 GPU levels.
 Zones boardZones()
@@ -61,10 +60,90 @@ Zones boardZones()
     return z;
 }
 
+#if defined(XNU_SOC_SM8845)
+struct Tm {
+    bool base = true;
+    unsigned count, sensor;
+    int temp;
+    mutable unsigned reads = 0;
+    enum Quality { Valid, NoMatch, LastPair, SecondValid } quality = Valid;
+    uint32_t read(unsigned offset) const {
+        CHECK(base && offset >= 0xa0 && offset < 0xa0 + 4 * count && offset % 4 == 0);
+        ++reads;
+        if (offset != 0xa0 + 4 * sensor) return (1u << 21) | 120;
+        const uint32_t value = uint32_t(temp) & 0xfff;
+        const auto n = reads - sensor;
+        if (quality == NoMatch) return n;
+        if (quality == LastPair) return n == 1 ? 0u : value;
+        if (quality == SecondValid && n == 1) return 0u;
+        return value | (1u << 21);
+    }
+};
+
+void testAlorTemps()
+{
+    static_assert(board::controllers == 7 && Zones::kTsensSensors == 12);
+    static_assert(board::tmBytes == 0x1ff && board::criticalMilliC == 125000);
+    const unsigned counts[] = {5, 12, 7, 4, 5, 8, 8};
+    const Cdev routes[] = {kCdevs, kCpu0, kCdevs, kCpu1, kCdevs, kGpu, kCdevs};
+    for (unsigned c = 0; c < 7; ++c) {
+        CHECK(board::tsens[c].tm == 0xc229000 + c * 4096 && board::tsens[c].count == counts[c]);
+        for (unsigned s = 0; s < counts[c]; ++s) {
+            Zones z = boardZones();
+            int peaks[3] = {-2049, -2049, -2049};
+            Tm tm{true, counts[c], s, 900};
+            auto result = z.scan(c, tm, 0, peaks);
+            CHECK(result.hottest == s && result.peak == 900 && !result.critical());
+            CHECK(result.valid == counts[c] && tm.reads == counts[c]);
+            for (unsigned d = 0; d < kCdevs; ++d) CHECK(peaks[d] == (routes[c] == d ? 900 : -2049));
+            const auto &zone = z.tsens[c][s];
+            CHECK(zone.seen && zone.temperature == 90000 && zone.hasHot);
+            if (c == 5) {
+                CHECK(zone.pollMs == 12 && zone.passiveCount == 1 && zone.instances[0][0].cdev == kGpu);
+                CHECK(zone.passive[0].milliC == 105000 && zone.passive[0].hystMilliC == 0);
+            } else CHECK(zone.passiveCount == 0);
+        }
+    }
+    Zones z = boardZones();
+    int peaks[3] = {-2049, -2049, -2049};
+    Tm absent{false, 8, 0, 1250};
+    CHECK(!z.scan(6, absent, 0, peaks).valid && absent.reads == 0 && !z.tsens[6][0].seen);
+    z.scan(1, Tm{true, 12, 11, 596}, 0, peaks);
+    z.scan(3, Tm{true, 4, 0, 601}, 0, peaks);
+    CHECK(!z.scan(6, Tm{true, 8, 0, 1249}, 10, peaks).critical());
+    CHECK(z.scan(6, Tm{true, 8, 0, 1250}, 20, peaks).critical());
+    CHECK(peaks[kCpu0] == 596 && peaks[kCpu1] == 601);
+    z.scan(6, Tm{true, 8, 0, 800}, 30, peaks);
+    CHECK(z.stage() == Stage::Nominal);
+    z.scan(0, Tm{true, 5, 1, 1120}, 40, peaks);
+    CHECK(z.stage() == Stage::Serious && !z.cdev[kCpu0].state);
+    z.scan(0, Tm{true, 5, 1, 1080}, 50, peaks);
+    CHECK(z.stage() == Stage::Serious);
+    z.scan(0, Tm{true, 5, 1, 1079}, 60, peaks);
+    CHECK(z.stage() == Stage::Nominal);
+    z.scan(5, Tm{true, 8, 7, 1050}, 70, peaks);
+    CHECK(z.cdev[kGpu].state == 1);
+    z.scan(5, Tm{true, 8, 7, 1100}, 81, peaks);
+    CHECK(z.cdev[kGpu].state == 1);
+    z.scan(5, Tm{true, 8, 7, 1100}, 82, peaks);
+    CHECK(z.cdev[kGpu].state == 2);
+    auto result = z.scan(5, Tm{true, 8, 7, 0, 0, Tm::NoMatch}, 100, peaks);
+    CHECK(result.valid == 7 && z.cdev[kGpu].state == 2);
+    z.scan(5, Tm{true, 8, 7, -21, 0, Tm::LastPair}, 110, peaks);
+    CHECK(z.cdev[kGpu].state == 0 && z.tsens[5][7].temperature == -2100);
+    z.scan(3, Tm{true, 4, 0, 1120, 0, Tm::SecondValid}, 120, peaks);
+    CHECK(z.stage() == Stage::Serious && peaks[kCpu1] == 1120);
+    z.scan(3, Tm{true, 4, 0, 500}, 130, peaks);
+    CHECK(!z.xo.passiveCount && z.stage() == Stage::Nominal);
+    z.sample(z.xo, 90000, 140);
+    CHECK(z.stage() == Stage::Serious);
+}
+#else
+constexpr unsigned kBin2NoAcd = 3;
 // Every passive zone of a CPU cluster at one temperature.
 void sampleCluster(Zones &z, unsigned cluster, int milliC, uint64_t ms)
 {
-    for (unsigned s = 1; s <= erhai::tsens[cluster].passiveLast; ++s) z.sample(z.tsens[cluster][s], milliC, ms);
+    for (unsigned s = 1; s <= board::tsens[cluster].last; ++s) z.sample(z.tsens[cluster][s], milliC, ms);
 }
 
 void testCpuFullSpeedBelowPassiveTrip()
@@ -247,6 +326,8 @@ void testHotTripsReport()
         CHECK(iopmThermalWarningLevel(s) < 100u);
 }
 
+#endif
+
 // Each branch of Linux's get_target_state (gov_step_wise.c), on a 16-level device.
 void testStepWiseRules()
 {
@@ -277,6 +358,7 @@ void testStepWiseRules()
     CHECK(stepWiseTarget(fresh, 0, 0, Trend::raising, true) == 0);
 }
 
+#if !defined(XNU_SOC_SM8845)
 // The zones and their bindings, as the trees describe them.
 void testZoneBindings()
 {
@@ -303,6 +385,8 @@ void testZoneBindings()
     CHECK(z.xo.hasHot && z.xo.hot.milliC == 100000 && z.xo.hot.hystMilliC == 0);
 }
 
+#endif
+
 // Cooling state n is the n-th level below the top (devfreq and cpufreq cooling).
 void testCoolingStateLevels()
 {
@@ -324,6 +408,7 @@ void testCoolingStateLevels()
     CHECK(cpuSpeedLimitPercent(1u, 3532800u) == 1u && cpuSpeedLimitPercent(5u, 0u) == 100u);
 }
 
+#if !defined(XNU_SOC_SM8845)
 // A zone that has not been read, or a sensor that stops reading, changes nothing.
 void testMissingReadings()
 {
@@ -336,6 +421,8 @@ void testMissingReadings()
     z.sample(z.tsens[0][1], 119500, 10000);
     CHECK(z.cdev[kCpu0].state == 2);
 }
+
+#endif
 
 void testGpuVoteFailures()
 {
@@ -663,6 +750,9 @@ extern "C" void sm8750_bandwidth(unsigned user, uint32_t average, uint32_t peak)
 
 int main()
 {
+#if defined(XNU_SOC_SM8845)
+    testAlorTemps();
+#else
     testCpuFullSpeedBelowPassiveTrip();
     testCpuStepsAtPassiveTrip();
     testCpuZonesShareTheCluster();
@@ -670,10 +760,11 @@ int main()
     testGpuLevels();
     testXoTrips();
     testHotTripsReport();
-    testStepWiseRules();
     testZoneBindings();
-    testCoolingStateLevels();
     testMissingReadings();
+#endif
+    testStepWiseRules();
+    testCoolingStateLevels();
     testGpuVoteFailures();
     testMultiThreadContinuityAndSubordinateInteractiveFloor();
     testUninterruptedQuantumRise();

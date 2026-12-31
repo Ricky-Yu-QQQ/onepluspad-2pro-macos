@@ -5,7 +5,7 @@
 #pragma once
 
 #include <stdint.h>
-#include "ErhaiThermalBoard.h"
+#include "ThermalBoard.h"
 #include "Scmi.h"
 
 namespace sm8750thermal::envelope {
@@ -14,14 +14,13 @@ namespace sm8750thermal::envelope {
 // or a device is at its slowest level with a passive trip still reached. Critical: a critical trip, halting.
 enum class Stage : uint8_t { Nominal = 0, Fair = 1, Serious = 2, Critical = 3 };
 
-enum Cdev : uint8_t { kCpu0, kCpu1, kGpu, kCdevs };
 constexpr int kNoTarget = -1;   // THERMAL_NO_TARGET
 enum class Trend : uint8_t { stable, raising, dropping };
 
 struct TripState {
     bool reached = false;
-    int threshold(const erhai::Trip &t) const { return reached ? t.milliC - t.hystMilliC : t.milliC; }
-    bool crosses(const erhai::Trip &t, int milliC) const { return reached ? milliC < threshold(t) : milliC >= t.milliC; }
+    int threshold(const board::Trip &t) const { return reached ? t.milliC - t.hystMilliC : t.milliC; }
+    bool crosses(const board::Trip &t, int milliC) const { return reached ? milliC < threshold(t) : milliC >= t.milliC; }
 };
 
 // struct thermal_instance; THERMAL_NO_LIMIT bounds are 0 and the device's maximum state.
@@ -50,10 +49,10 @@ inline int stepWiseTarget(const Instance &in, unsigned cur, unsigned maxState, T
 
 struct Zone {
     static constexpr unsigned kMaxPassive = 2, kMaxInstances = 3;
-    erhai::Trip passive[kMaxPassive]{};
+    board::Trip passive[kMaxPassive]{};
     Instance instances[kMaxPassive][kMaxInstances]{};
     unsigned passiveCount = 0;
-    erhai::Trip hot{};
+    board::Trip hot{};
     bool hasHot = false;
     uint32_t pollMs = 0;   // polling-delay-passive
 
@@ -82,37 +81,82 @@ struct CoolingDevice {
 
 class Zones {
 public:
-    static constexpr unsigned kTsensSensors = 16;
-    Zone tsens[4][kTsensSensors]{};
+    static constexpr unsigned kTsensSensors = [] {
+        unsigned n = 0;
+        for (const auto &ctl : board::tsens) if (ctl.count > n) n = ctl.count;
+        return n;
+    }();
+    static_assert(kTsensSensors <= 16, "TSENS v2 has at most 16 channels");
+    Zone tsens[board::controllers][kTsensSensors]{};
     Zone xo{};
     CoolingDevice cdev[kCdevs]{};
 
     Zones()
     {
-        for (unsigned c = 0; c < 4; ++c) {
-            for (unsigned s = 0; s < erhai::tsens[c].count && s < kTsensSensors; ++s) {
+        for (unsigned c = 0; c < board::controllers; ++c) {
+            const auto &ctl = board::tsens[c];
+            for (unsigned s = 0; s < ctl.count; ++s) {
                 Zone &z = tsens[c][s];
-                const bool passive = s >= 1 && s <= erhai::tsens[c].passiveLast;
-                if (passive && c < 2) {
-                    bindPassive(z, erhai::cpuPassive, c == 0 ? kCpu0 : kCpu1);
-                    z.pollMs = erhai::cpuPollMs;
-                } else if (passive && c == 2) {
-                    bindPassive(z, erhai::gpuPassive, kGpu);
-                    z.pollMs = erhai::gpuPollMs;
+                const auto device = ctl.route(s);
+                if (device == kGpu) {
+                    bindPassive(z, board::gpuPassive, kGpu);
+                    z.pollMs = board::gpuPollMs;
                 }
-                // gpuss0-7 have no hot trip.
-                if (!(passive && c == 2)) {
-                    z.hot = erhai::tsensHot;
-                    z.hasHot = true;
+#if !defined(XNU_SOC_SM8845)
+                if (device == kCpu0 || device == kCpu1) {
+                    bindPassive(z, board::cpuPassive, device);
+                    z.pollMs = board::cpuPollMs;
                 }
+#endif
+                z.hot = board::hotTrip(c, s);
+                z.hasHot = z.hot.milliC != 0;
             }
         }
-        bindPassive(xo, erhai::xoPassive0, kCpu0, kCpu1, kGpu);
-        xo.instances[0][2].lower = erhai::xoGpuLowerState;
-        bindPassive(xo, erhai::xoPassive1, kCpu0, kCpu1);
-        xo.hot = erhai::xoHot;
+#if !defined(XNU_SOC_SM8845)
+        bindPassive(xo, board::xoPassive0, kCpu0, kCpu1, kGpu);
+        xo.instances[0][2].lower = board::xoGpuLowerState;
+        bindPassive(xo, board::xoPassive1, kCpu0, kCpu1);
+        xo.pollMs = board::xoPollMs;
+#endif
+        xo.hot = board::xoHot;
         xo.hasHot = true;
-        xo.pollMs = erhai::xoPollMs;
+    }
+
+    struct Scan {
+        int peak = -2049;
+        unsigned hottest = 0, valid = 0;
+        bool critical() const { return peak * 100 >= board::criticalMilliC; }
+    };
+
+    template <class Region>
+    Scan scan(unsigned c, const Region &tm, uint64_t nowMs, int (&peaks)[kCdevs])
+    {
+        Scan result;
+        if (!tm.base) return result;
+        const auto &controller = board::tsens[c];
+        int routed = -2049;
+        for (unsigned s = 0; s < controller.count; ++s) {
+            // tsens-v2 TM_Sn_STATUS. Keep a reached trip if three invalid readings disagree.
+            uint32_t reads[3] = {}, raw = 0;
+            bool got = false;
+            for (unsigned r = 0; r < 3 && !got; ++r) {
+                reads[r] = tm.read(0xa0 + 4 * s);
+                if (reads[r] & (1u << 21)) { raw = reads[r]; got = true; }
+            }
+            if (!got) {
+                if ((reads[0] & 0xfff) == (reads[1] & 0xfff)) raw = reads[1];
+                else if ((reads[1] & 0xfff) == (reads[2] & 0xfff)) raw = reads[2];
+                else continue;
+            }
+            int temp = int(raw & 0xfff);
+            if (temp & 0x800) temp -= 4096;
+            if (temp > result.peak) { result.peak = temp; result.hottest = s; }
+            ++result.valid;
+            sample(tsens[c][s], temp * 100, nowMs);
+            if (controller.route(s) != kCdevs && temp > routed) routed = temp;
+        }
+        if (routed > -2049) peaks[controller.device] = routed;
+        return result;
     }
 
     // Evaluates the zone on a trip crossing (the threshold interrupt) or when its passive poll is due. A sensor without
@@ -167,7 +211,7 @@ public:
     }
 
 private:
-    static void bindPassive(Zone &z, const erhai::Trip &trip, Cdev a, Cdev b = kCdevs, Cdev c = kCdevs)
+    static void bindPassive(Zone &z, const board::Trip &trip, Cdev a, Cdev b = kCdevs, Cdev c = kCdevs)
     {
         const unsigned i = z.passiveCount++;
         z.passive[i] = trip;
@@ -176,7 +220,7 @@ private:
         z.instances[i][2].cdev = c;
     }
 
-    static void cross(TripState &st, const erhai::Trip &t, int milliC)
+    static void cross(TripState &st, const board::Trip &t, int milliC)
     {
         if (st.crosses(t, milliC)) st.reached = !st.reached;
     }

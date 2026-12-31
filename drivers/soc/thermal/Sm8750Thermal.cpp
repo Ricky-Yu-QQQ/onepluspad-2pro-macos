@@ -182,7 +182,7 @@ extern "C" void sm8750_cpu_storage_submit(void) {
 
 class Sm8750Thermal : public IOService {
     OSDeclareDefaultStructors(Sm8750Thermal)
-    Region tm[4], shm, mbox, spmi[4];
+    Region tm[board::controllers], shm, mbox, spmi[4];
     MmioMap fcSetChanMap[2], fcSetDbMap[2], fcGetMap[2];
     adc::Adc adc;
     bool adcReady = false;
@@ -550,38 +550,16 @@ void Sm8750Thermal::poll() {
     if (gpuLevelCount > scmi::kMaxLevels) gpuLevelCount = scmi::kMaxLevels;
     zones.setMaxState(envelope::kGpu, gpuLevelCount ? gpuLevelCount - 1 : 0);
     bool critical = false;
-    for (unsigned c = 0; c < 4; ++c) {
-        if (!tm[c].base) continue;
-        int peak = -2049, passivePeak = -2049;
-        unsigned hottest = 0, valid = 0;
-        for (unsigned s = 0; s < erhai::tsens[c].count && s < envelope::Zones::kTsensSensors; ++s) {
-            // Linux tsens_read_temp (drivers/thermal/qcom/tsens.c, MAX_READ_RETRY): up to three reads for a sample with the
-            // VALID bit; without one, the second read when it equals the first, else the third when it equals the second.
-            uint32_t reads[3] = {}, raw = 0;
-            bool got = false;
-            for (unsigned r = 0; r < 3 && !got; ++r) {
-                reads[r] = tm[c].read(0xa0 + 4 * s);
-                if (reads[r] & (1u << 21)) { raw = reads[r]; got = true; }
-            }
-            if (!got) {
-                if ((reads[0] & 0xfff) == (reads[1] & 0xfff)) raw = reads[1];
-                else if ((reads[1] & 0xfff) == (reads[2] & 0xfff)) raw = reads[2];
-                else continue;
-            }
-            int temp = int(raw & 0xfff);
-            if (temp & 0x800) temp -= 4096;
-            if (temp > peak) { peak = temp; hottest = s; }
-            ++valid;
-            if (temp * 100 >= erhai::criticalMilliC) critical = true;
-            zones.sample(zones.tsens[c][s], temp * 100, nowMs);
-            if (c < 3 && s >= 1 && s <= erhai::tsens[c].passiveLast && temp > passivePeak) passivePeak = temp;
-        }
-        if (c < 3 && passivePeak > -2049) hottestDeciC[c] = passivePeak;
-        if (doLog || critical) {
-            if (valid) IOLog("Sm8750Thermal: TSENS%u peak s%u = %d deci-C (%u valid)\n", c, hottest, peak, valid);
+    for (unsigned c = 0; c < board::controllers; ++c) {
+        const auto scan = zones.scan(c, tm[c], nowMs, hottestDeciC);
+        critical |= scan.critical();
+        if (tm[c].base && (doLog || critical)) {
+            if (scan.valid) IOLog("Sm8750Thermal: TSENS%u peak s%u = %d deci-C (%u valid)\n", c, scan.hottest,
+                                  scan.peak, scan.valid);
             else IOLog("Sm8750Thermal: TSENS%u no valid sensors\n", c);
         }
     }
+    const int peakCpu = hottestDeciC[0] > hottestDeciC[1] ? hottestDeciC[0] : hottestDeciC[1];
     if (critical) {
         const uint64_t critNow = mach_absolute_time();
         uint32_t speedPct = 100u;
@@ -593,7 +571,7 @@ void Sm8750Thermal::poll() {
                 if (pct < speedPct) speedPct = pct;
             }
         }
-        publishThermalPressure(envelope::Stage::Critical, speedPct, erhai::criticalMilliC / 100);
+        publishThermalPressure(envelope::Stage::Critical, speedPct, peakCpu);
         adreno830_dcvs_park();
         if (!halting) {
             halting = true;
@@ -642,7 +620,6 @@ void Sm8750Thermal::poll() {
     setProperty("gpu-cooling-state", gpuState, 32);
     setProperty("gpu-ceiling-khz", gpuCap, 32);
     if (hottestDeciC[2] > -2049) setProperty("gpu-temp-deci-c", uint64_t(uint32_t(hottestDeciC[2])), 32);
-    const int peakCpu = hottestDeciC[0] > hottestDeciC[1] ? hottestDeciC[0] : hottestDeciC[1];
     setProperty("cpu-input-boosts", __atomic_load_n(&schedState.inputBoosts, __ATOMIC_RELAXED), 64);
     publishThermalPressure(zones.stage(), speedPct, peakCpu);
     if (doLog)
@@ -686,8 +663,8 @@ void Sm8750Thermal::cleanup() {
 
 bool Sm8750Thermal::prepareHardware() {
     if (!connectorLock) __atomic_store_n(&connectorLock, IOSimpleLockAlloc(), __ATOMIC_RELEASE);
-    for (unsigned c = 0; c < 4; ++c) {
-        if (!tm[c].open(erhai::tsens[c].tm, 4096))
+    for (unsigned c = 0; c < board::controllers; ++c) {
+        if (!tm[c].open(board::tsens[c].tm, board::tmBytes))
             IOLog("Sm8750Thermal: cannot map TSENS%u\n", c);
     }
     loop = IOWorkLoop::workLoop();

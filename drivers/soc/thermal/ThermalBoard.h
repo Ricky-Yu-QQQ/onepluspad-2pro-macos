@@ -4,10 +4,44 @@
 // linux-sm8750 658c139dd9f3f51acd019545febb65f7a7956be2.
 #pragma once
 #include <stdint.h>
-namespace erhai {
-// Sensors 1..passiveLast carry the controller's passive zones.
-struct Controller { uint32_t tm; unsigned count, passiveLast; };
-constexpr Controller tsens[] = {{0xc228000,15,12},{0xc229000,7,4},{0xc22a000,16,8},{0xc22b000,9,0}};
+namespace sm8750thermal::envelope {
+enum Cdev : uint8_t { kCpu0, kCpu1, kGpu, kCdevs };
+}
+namespace sm8750thermal::board {
+struct Trip { int milliC, hystMilliC; };
+struct Controller {
+  uint32_t tm;
+  unsigned count;
+  envelope::Cdev device = envelope::kCdevs;
+  unsigned first = 0, last = 0;
+  constexpr envelope::Cdev route(unsigned sensor) const {
+    return sensor >= first && sensor <= last ? device : envelope::kCdevs;
+  }
+};
+// Native halt guard, independent of thermal pressure and passive cooling.
+constexpr int criticalMilliC = 125000;
+#if defined(XNU_SOC_SM8845)
+// alor-thermal.dtsi: TM, not SROT. Two samples per CPU, eight GPUSS samples.
+constexpr Controller tsens[] = {
+  {0xc229000,5}, {0xc22a000,12,envelope::kCpu0,0,11}, {0xc22b000,7},
+  {0xc22c000,4,envelope::kCpu1,0,3}, {0xc22d000,5}, {0xc22e000,8,envelope::kGpu,0,7}, {0xc22f000,8}};
+constexpr uint32_t tmBytes = 0x1ff;
+constexpr Trip hotTrip(unsigned c, unsigned s) {
+  // CPU and LLC emergency pressure only. No CPU pause/hotplug or frequency binding here.
+  if (c == 1 || c == 3 || ((c == 0 || c == 2) && s < 2)) return {112000, 4000};
+  return {125000, 0};
+}
+// GPUSS tj_cfg is the trip bound to msm_gpu. sys-therm-0 has no CPU/GPU binding.
+constexpr Trip gpuPassive{105000, 0}, xoHot{90000, 0};
+constexpr unsigned gpuPollMs = 12;
+#else
+constexpr Controller tsens[] = {
+  {0xc228000,15,envelope::kCpu0,1,12}, {0xc229000,7,envelope::kCpu1,1,4},
+  {0xc22a000,16,envelope::kGpu,1,8}, {0xc22b000,9}};
+constexpr uint32_t tmBytes = 4096;
+constexpr Trip hotTrip(unsigned c, unsigned s) {
+  return tsens[c].route(s) == envelope::kGpu ? Trip{} : Trip{120000, 5000};
+}
 // Trips in millidegrees, linux-sm8750 e87020348141 (erhai-v1.0.2):
 //  every TSENS zone: hot 120/5 C, critical 125 C (sm8750.dtsi 7480-7497 and on); Linux's hot trip has no action here.
 //  CPU, TSENS0 s1-12 (CPUs 0-5) and TSENS1 s1-4 (CPUs 6-7): passive 118/8 C, poll 250 ms (sm8750-erhai.dts 381-747).
@@ -15,13 +49,13 @@ constexpr Controller tsens[] = {{0xc228000,15,12},{0xc229000,7,4},{0xc22a000,16,
 //  vendor_boot DTB (gpuss-0..7), so evaluated at each TSENS read.
 //  XO: passive 88/8 C on both clusters and the GPU from state 5, 90/10 C on both clusters, hot 100 C, poll 5 s
 //  (sm8750-erhai.dts 768-822, the stock sys-therm-0 zone).
-struct Trip { int milliC, hystMilliC; };
-constexpr Trip tsensHot{120000, 5000}, cpuPassive{118000, 8000}, gpuPassive{105000, 5000};
+constexpr Trip cpuPassive{118000, 8000}, gpuPassive{105000, 5000};
 constexpr Trip xoPassive0{88000, 8000}, xoPassive1{90000, 10000}, xoHot{100000, 0};
-constexpr int criticalMilliC = 125000;
 // polling-delay-passive: sm8750-erhai.dts cpu-*-*-thermal and xo-thermal, stock vendor_boot DTB gpuss-0..7.
 constexpr unsigned cpuPollMs = 250, gpuPollMs = 4, xoPollMs = 5000;
 constexpr unsigned xoGpuLowerState = 5;
+#endif
+constexpr unsigned controllers = sizeof(tsens) / sizeof(*tsens);
 }
 namespace sm8750thermal::adc {
 constexpr uint64_t kSpmiCore=0xc400000, kSpmiCnfg=0xc42d000, kSpmiObsv=0xc440000, kSpmiChnls=0xc500000;
