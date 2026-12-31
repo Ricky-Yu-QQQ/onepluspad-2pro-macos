@@ -95,6 +95,10 @@ int main(void)
     WORD(tail + 8) = 4;
     assert(!qcom_smem_find(&mem, &part, 617, &at, &bytes));
     assert(at == tail - 344 && bytes == 340);
+    assert(qcom_smem_words(&mem, &part, 617, 340) == &WORD(tail - 344));
+    assert(!qcom_smem_words(&mem, &part, 617, 344));
+    assert(!qcom_smem_words(&mem, &part, 617, 336));
+    assert(!qcom_smem_words(&mem, &part, 616, 340));
     unchanged(617, 340, QcomSmemExists);
     WORD(tail + 8) = 344;
     unchanged(616, 340, QcomSmemCorrupt);
@@ -105,6 +109,10 @@ int main(void)
     WORD(tail + 4) = 344;
     assert(!qcom_smem_alloc(&mem, &part, 616, 340));
     assert(!qcom_smem_find(&mem, &part, 616, &at, &bytes) && bytes == 340 && at == B + 48);
+    assert(qcom_smem_words(&mem, &part, 616, 340) == &WORD(at));
+    WORD(B + 40) = 8;  /* 336 usable bytes despite a matching item ID */
+    unchanged(616, 340, QcomSmemExists);
+    assert(!qcom_smem_words(&mem, &part, 616, 340));
     WORD(B + 16) = 0x1000 - 32;
     unchanged(444, 8, QcomSmemCorrupt);
     return 0;

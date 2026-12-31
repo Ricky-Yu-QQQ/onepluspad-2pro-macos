@@ -38,6 +38,8 @@ enum {
 int qcom_smem_partition(const QcomSmem *smem, uint16_t host, uint16_t remote, QcomSmemPartition *out);
 /* Offset of the item's data from the SMEM base and its size; QcomSmemMissing when the item is not there. */
 int qcom_smem_find(const QcomSmem *smem, const QcomSmemPartition *part, uint16_t item, uint32_t *offset, uint32_t *size);
+/* Only an aligned item with this exact wire size can be used as a fixed-format structure. */
+volatile uint32_t *qcom_smem_words(const QcomSmem *s, const QcomSmemPartition *p, uint16_t id, uint32_t bytes);
 /* Allocates an uncached item of size bytes (rounded up to 8). QcomSmemExists if it is there already (not an error for callers that
  * only need it to exist). Hardware mutex held by the caller. */
 int qcom_smem_alloc(const QcomSmem *smem, const QcomSmemPartition *part, uint16_t item, uint32_t size);

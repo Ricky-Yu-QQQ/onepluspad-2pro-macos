@@ -134,7 +134,6 @@ void note(const char *prefix, const char *text) {
 Window gSmemW, gMutex, gIpcc, gAoss;
 QcomSmem gSmem;
 QcomSmemPartition gPart;
-bool gHavePart;
 QcomSmp2p gP2p;
 QcomQmp gQmp;
 QcomGlink gGlink;
@@ -384,14 +383,9 @@ int allocItemIn(const QcomSmemPartition &part, uint16_t item, uint32_t size) {
     unlockSmem();
     return rc == QcomSmemExists ? 0 : rc;
 }
-volatile uint8_t *itemIn(const QcomSmemPartition &part, uint16_t id, uint32_t *size) {
-    uint32_t at = 0, bytes = 0;
-    if (qcom_smem_find(&gSmem, &part, id, &at, &bytes)) return nullptr;
-    if (size) *size = bytes;
-    return gSmemW.va + at;
+volatile uint32_t *smpItem(const QcomSmemPartition &part, uint16_t id) {
+    return qcom_smem_words(&gSmem, &part, id, QCOM_SMP2P_ITEM_BYTES);
 }
-int allocItem(uint16_t item, uint32_t size) {return allocItemIn(gPart, item, size);}
-volatile uint8_t *item(uint16_t id, uint32_t *size) {return gHavePart ? itemIn(gPart, id, size) : nullptr;}
 
 void readCrashReason(char *out, size_t capacity) {
     QcomSmemPartition global;
@@ -426,15 +420,25 @@ int mapAll() {
 }
 
 // What the boot stages left, reads only: the partition we share with the DSP, and whether the DSP runs already.
-void findDsp() {
-    gHavePart = qcom_smem_partition(&gSmem, QCOM_SMEM_HOST_APPS, kRemotePid, &gPart) == 0;
-    volatile uint8_t *in = item(kItemIn, nullptr);
-    if (!in) return;
+bool findDsp() {
+    if (qcom_smem_partition(&gSmem, QCOM_SMEM_HOST_APPS, kRemotePid, &gPart)) return false;
+    uint32_t at, size;
+    if (qcom_smem_find(&gSmem, &gPart, kItemIn, &at, &size) == QcomSmemMissing) return true;
     QcomSmp2p view = {};
-    view.in = reinterpret_cast<volatile uint32_t *>(in);
-    view.local_pid = 0; view.remote_pid = kRemotePid;
-    const int index = qcom_smp2p_check_in(view.in, 0, kRemotePid) ? -1 : qcom_smp2p_find_in(&view, "slave-kernel");
-    if (index >= 0) gSlaveBits = (int32_t)qcom_smp2p_in_value(&view, index);
+    view.in = smpItem(gPart, kItemIn);
+    if (!view.in) return false;
+    if (!view.in[0] && !view.in[1]) return true;  // allocated, unpublished
+    if (qcom_smp2p_check_in(view.in, 0, kRemotePid)) return false;
+    const int index = qcom_smp2p_find_in(&view, "slave-kernel");
+    if (index >= 0) {
+        const uint32_t value = qcom_smp2p_in_value(&view, index);
+        gSlaveBits = (int32_t)value;
+        if (value) {
+            note("", "the DSP is running already");
+            return false;
+        }
+    }
+    return true;
 }
 
 void service(uint32_t bits);
@@ -650,10 +654,9 @@ uint32_t gSlave;
 bool gHandedOver;
 uint32_t gSlaveChanges, gHandoverAgain;
 void serviceSmp2p() {
-    if (!gP2p.in) {
-        if (volatile uint8_t *in = item(kItemIn, nullptr)) gP2p.in = reinterpret_cast<volatile uint32_t *>(in);
-        else return;
-    }
+    if (!gP2p.out) return;
+    if (!gP2p.in) gP2p.in = smpItem(gPart, kItemIn);
+    if (!gP2p.in) return;
     uint32_t value = 0, changed = 0;
     if (qcom_smp2p_service(&gP2p, "slave-kernel", &value, &changed)) kickSmp2p();
     // The piano ADSP raises handover again after every power collapse (kernel.md §2.5, K:9adeb3213d24), so the bits may change often:
@@ -701,9 +704,9 @@ bool gReturnsLogged, gReturnRecoveryLogged;
 void serviceGlink() {
     if (!gGlinkStarted) return;
     if (!gGlink.rx.data) {
-        uint32_t size = 0;
-        if (volatile uint8_t *rx = item(kItemGlinkRx, &size)) {
-            qcom_glink_set_rx(&gGlink, rx, size);
+        uint32_t at, size;
+        if (!qcom_smem_find(&gSmem, &gPart, kItemGlinkRx, &at, &size) && size >= 16 && !(size & 7)) {
+            qcom_glink_set_rx(&gGlink, gSmem.base + at, size);
             say("GLINK: the DSP's FIFO is there (%u bytes)", size);
         }
     }
@@ -908,15 +911,13 @@ bool start() {
     if (rc) {note("fw: ", name); fail(Sm8750AdspFirmware, rc); return false;}
     say("firmware: %llu KiB, %u segments; DTB image %u segments", (unsigned long long)(adsp.size >> 10), adsp.mdt.count, dtb.mdt.count);
     stage(Sm8750AdspFirmware);
-    if (gSlaveBits > 0) {  // running already: left alone
-        note("", "the DSP is running already");
-        fail(Sm8750AdspFirmware, -114); release(dtb); release(adsp); return false;
-    }
 
     // Our SMP2P item, before the DSP starts (it looks for it at boot).
     begin(Sm8750AdspSmp2p, "SMEM item 429 under TCSR mutex 3 (0x1f43000)");
-    if ((rc = allocItem(kItemOut, QCOM_SMP2P_ITEM_BYTES))) {fail(Sm8750AdspSmp2p, rc); release(dtb); release(adsp); return false;}
-    qcom_smp2p_init_out(&gP2p, reinterpret_cast<volatile uint32_t *>(item(kItemOut, nullptr)), 0, kRemotePid);
+    rc = allocItemIn(gPart, kItemOut, QCOM_SMP2P_ITEM_BYTES);
+    auto *out = rc ? nullptr : smpItem(gPart, kItemOut);
+    if (!out) {fail(Sm8750AdspSmp2p, rc ? rc : QcomSmemCorrupt); release(dtb); release(adsp); return false;}
+    qcom_smp2p_init_out(&gP2p, out, 0, kRemotePid);
     (void)qcom_smp2p_add_entry(&gP2p, "master-kernel");
     stage(Sm8750AdspSmp2p);
     begin(Sm8750AdspDoorbells, "IPCC: receive LPASS SMP2P/GLINK and AOP, ring LPASS SMP2P");
@@ -988,20 +989,19 @@ bool start() {
 
 bool startGlink() {
     say("GLINK: SMEM items 478 (descriptor) and 479 (our FIFO, %u bytes); the DSP's FIFO is item 480", kGlinkFifo);
-    int rc = allocItem(kItemGlinkDesc, 32);
-    if (!rc) rc = allocItem(kItemGlinkTx, kGlinkFifo);
-    uint32_t size = 0;
-    volatile uint8_t *desc = item(kItemGlinkDesc, nullptr), *txf = item(kItemGlinkTx, &size);
-    if (rc || !desc || !txf) {fail(Sm8750AdspGlink, rc ? rc : -2); return false;}
-    volatile uint32_t *d = reinterpret_cast<volatile uint32_t *>(desc);
+    int rc = allocItemIn(gPart, kItemGlinkDesc, 32);
+    if (!rc) rc = allocItemIn(gPart, kItemGlinkTx, kGlinkFifo);
+    auto *d = qcom_smem_words(&gSmem, &gPart, kItemGlinkDesc, 32);
+    auto *txf = qcom_smem_words(&gSmem, &gPart, kItemGlinkTx, kGlinkFifo);
+    if (rc || !d || !txf) {fail(Sm8750AdspGlink, rc ? rc : QcomSmemCorrupt); return false;}
     // Descriptor words: our FIFO's tail and head, then the DSP's FIFO's tail and head.
-    const QcomGlinkFifo tx = {&d[1], &d[0], txf, size}, rx = {&d[3], &d[2], nullptr, 0};
+    const QcomGlinkFifo tx = {&d[1], &d[0], reinterpret_cast<volatile uint8_t *>(txf), kGlinkFifo}, rx = {&d[3], &d[2], nullptr, 0};
     qcom_glink_init(&gGlink, tx, rx, kickGlink, nullptr);
     gGlink.intent_alloc = allocIntent;
     gGlink.intent_free = freeIntent;
     gGlink.intent_event = intentEvent;
     gGlinkStarted = true;
-    say("GLINK: our FIFO %u bytes, version sent", size);
+    say("GLINK: our FIFO %u bytes, version sent", kGlinkFifo);
     applyClients();
     serviceGlink();
     return true;
@@ -1057,10 +1057,8 @@ bool soccpProxy(bool on) {
 // returns the slave-kernel bits seen so far (fatal 0, ready 1, handover 2), 0 before the SoCCP has made its item.
 uint32_t serviceSoccpSmp2p(const QcomSmemPartition &part) {
     if (!gSoccpP2p.out) return 0;
-    if (!gSoccpP2p.in) {
-        if (volatile uint8_t *in = itemIn(part, kSoccpItemIn, nullptr)) gSoccpP2p.in = reinterpret_cast<volatile uint32_t *>(in);
-        else return 0;
-    }
+    if (!gSoccpP2p.in) gSoccpP2p.in = smpItem(part, kSoccpItemIn);
+    if (!gSoccpP2p.in) return 0;
     uint32_t value = 0, changed = 0;
     if (qcom_smp2p_service(&gSoccpP2p, "slave-kernel", &value, &changed)) ring(kClientSoccp, kSignalSmp2p);
     return value;
@@ -1119,8 +1117,8 @@ void startSoccp(bool serviceDsp) {
     QcomSmemPartition &part = gSoccpPart;
     const bool smp2p = !qcom_smem_partition(&gSmem, QCOM_SMEM_HOST_APPS, kSoccpPid, &part) &&
         !allocItemIn(part, kSoccpItemOut, QCOM_SMP2P_ITEM_BYTES);
-    if (volatile uint8_t *out = smp2p ? itemIn(part, kSoccpItemOut, nullptr) : nullptr) {
-        qcom_smp2p_init_out(&gSoccpP2p, reinterpret_cast<volatile uint32_t *>(out), 0, kSoccpPid);
+    if (auto *out = smp2p ? smpItem(part, kSoccpItemOut) : nullptr) {
+        qcom_smp2p_init_out(&gSoccpP2p, out, 0, kSoccpPid);
         (void)qcom_smp2p_add_entry(&gSoccpP2p, "master-kernel");
         ring(kClientSoccp, kSignalSmp2p);
         say("soccp: SMP2P item %u (master-kernel) made for pid %u", kSoccpItemOut, kSoccpPid);
@@ -1169,7 +1167,7 @@ void adspThread(void *, wait_result_t) {
     __atomic_store_n(&gThread, current_thread(), __ATOMIC_RELEASE);
     if (const int window = mapAll()) {fail(Sm8750AdspMapped, window); return;}
     stage(Sm8750AdspMapped);
-    findDsp();
+    if (!findDsp()) {fail(Sm8750AdspSurveyed, -114); return;}
     stage(Sm8750AdspSurveyed);
     const bool dsp = start() && startGlink();
 #if !defined(XNU_SOC_SM8845)

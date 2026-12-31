@@ -117,6 +117,13 @@ int qcom_smem_find(const QcomSmem *smem, const QcomSmemPartition *p, uint16_t it
     return locate(smem, p, item, offset, size, &space);
 }
 
+volatile uint32_t *qcom_smem_words(const QcomSmem *s, const QcomSmemPartition *p, uint16_t id, uint32_t bytes)
+{
+    uint32_t at, found;
+    if (!bytes || (bytes & 3) || qcom_smem_find(s, p, id, &at, &found) || found != bytes || (at & 3)) return 0;
+    return (volatile uint32_t *)(s->base + at);
+}
+
 int qcom_smem_alloc(const QcomSmem *smem, const QcomSmemPartition *p, uint16_t item, uint32_t size)
 {
     if (item < 8) return QcomSmemCorrupt;   /* static items */
