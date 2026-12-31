@@ -13,7 +13,7 @@ static OSDictionary *owner;
 IOReturn retainVendorFirmware(OSDictionary *files)
 {
 #if defined(XNU_SOC_SM8845)
-    // No verified OPD2515 stock manifest yet. Never hand any files to the worker.
+    // OPD2515 pins are for offline checks. The live GPU path has not been qualified.
     (void)files;
     return kIOReturnUnsupported;
 #else

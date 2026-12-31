@@ -78,7 +78,6 @@
 #define A830_CX_MISC_BYTES              0x00002000u
 #define A830_SMMU_PHYS                  0x03DA0000ull  /* kgsl-smmu@3da0000 */
 #define A830_SMMU_BYTES                 0x00040000u
-#define A830_ZAP_PHYS                   0x9B09A000ull  /* gpu-microcode@9b09a000，no-map */
 #define A830_ZAP_BYTES                  0x00002000u
 #define SM8750_GCC_PHYS                 0x00100000ull
 #define SM8750_GCC_BYTES                0x001F4200u
@@ -994,7 +993,7 @@ static inline uint32_t a830FaultReadSlice(uint32_t reg,uint32_t first)
 #endif
 #define A830_ZAP_FW_FILE_BYTES          12088u                 /* gen80000_zap.mbn = 0x2F38 */
 #define A830_ZAP_PAS_ID                 13u
-#define A830_ZAP_MEM_SETUP_BYTES        0x00001000u            /* PAS_MEM_SETUP(13, 0x9B09A000, 0x1000) */
+#define A830_ZAP_MEM_SETUP_BYTES        0x00001000u            /* PAS_MEM_SETUP(13, board->zap.phys, 0x1000) */
 #define A830_ZAP_METADATA_BYTES         0x00000FCCu            /* [0,0x94) + [0x2000,0x2F38) */
 
 /* ===================================================================================================================

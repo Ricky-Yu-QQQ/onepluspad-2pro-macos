@@ -19,7 +19,7 @@
  *      through a write-combined CPU mapping into one physically contiguous, 4 KiB aligned page (TZ puts an XPU over it
  *      during the calls: no dirty CPU line may reach it later), then dsb sy;
  *   3  PAS_INIT_IMAGE(13, metadata PA)
- *   4  PAS_MEM_SETUP(13, 0x9B09A000, span) when the loadable segment is relocatable (QCOM_MDT_RELOCATABLE);
+ *   4  PAS_MEM_SETUP(13, board->zap.phys, span) when the loadable segment is relocatable (QCOM_MDT_RELOCATABLE);
  *   5  write-combined CPU mapping of the region, the loadable segment copied to region + (p_paddr - lowest p_paddr)
  *      (not relocatable: p_paddr - region), the rest of the span zeroed, dsb sy;
  *   6  PAS_AUTH_AND_RESET(13); the region's CPU mapping is removed right after it returns (on success the region now
@@ -41,7 +41,6 @@
 
 enum : uint32_t {
     A830ZapPasId=13,                    /* GPU_PAS_ID */
-    A830ZapRegionPhys=0x9B09A000,       /* DT reserved-memory gpu-microcode@9b09a000, no-map (board->zap) */
     A830ZapRegionBytes=0x2000,
     A830ZapMetadataMax=0x1000,          /* one 4 KiB page */
     A830ZapPageBytes=0x1000,
@@ -159,7 +158,7 @@ public:
     /* scm: the boot's SCM instance (S2 attached its wait-queue interrupt when it could). */
     IOReturn init(Sm8750Scm *scm,const A830ZapMemoryOps *memory);
     /* Steps 1-7 once per boot; a second call after success returns success without SMCs, after a failed PAS call
-     * kIOReturnNotReady. region/bytes: board->zap (0x9B09A000, 0x2000). Writes the S7 step and status words. */
+     * kIOReturnNotReady. region/bytes: board->zap (board-specific physical base, 0x2000). Writes the S7 step and status words. */
     IOReturn load(const uint8_t *image,size_t length,uint64_t region,uint64_t bytes);
     /* Steps 2-7 for a parsed image; out[0..2] get INIT_IMAGE, MEM_SETUP (fid 0 when not issued) and AUTH_AND_RESET. */
     IOReturn authenticate(const A830ZapImage &image,uint64_t region,uint64_t bytes,Sm8750SmcResult out[3]);

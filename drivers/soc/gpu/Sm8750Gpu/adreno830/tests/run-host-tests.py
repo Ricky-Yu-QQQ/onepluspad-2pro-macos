@@ -48,6 +48,9 @@ def run(command, **kw):
     return subprocess.run([str(c) for c in command], capture_output=True, text=True, **kw)
 
 
+ALOR_FLAGS = ['-DXNU_SOC_SM8845=1', '-I', REPO / 'drivers/board/opd2515/gpu']
+
+
 class Runner:
     def __init__(self, args):
         self.out = args.out
@@ -71,7 +74,7 @@ class Runner:
                    self.core, self.core / 'ArmSmmu4K', PM4, ROOT / 'platform/sm8750')
         soc = []
         if test.stem.startswith('test_sm8845_'):
-            soc = ['-DXNU_SOC_SM8845=1', '-I', REPO / 'drivers/board/opd2515/gpu']
+            soc = ALOR_FLAGS
         return [flag for folder in folders for flag in ('-I', folder)] + self.macos + soc
 
     def kit_objects(self):
@@ -162,9 +165,9 @@ def main():
             sources, expected = discovered_sources(test, args.turnipmetal), None
         includes = runner.includes(test)
         chosen.append((expected, (name, test, sources, includes)))
-        if name in ('test_a830cp', 'test_a830hfi', 'test_a830gmu', 'test_a830irq'):
+        if name in ('test_a830cp', 'test_a830hfi', 'test_a830gmu', 'test_a830irq', 'test_a830zap'):
             alor = name.replace('test_a830', 'test_sm8845_')
-            chosen.append((None, (alor, test, sources, [*includes, '-DXNU_SOC_SM8845=1'])))
+            chosen.append((None, (alor, test, sources, [*includes, *ALOR_FLAGS])))
     with ThreadPoolExecutor(min(4, os.cpu_count())) as pool:
         built = list(pool.map(lambda item: runner.build(*item[1]), chosen))
     for (expected, (name, *_)), (binary, error) in zip(chosen, built):

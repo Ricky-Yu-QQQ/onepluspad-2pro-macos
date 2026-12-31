@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-/* host-test: A830Zap.cpp Adreno830Status.cpp NativeAdrenoSha256.cpp drivers/common/scm/Sm8750Scm.c */
+/* host-test: A830Zap.cpp Adreno830Status.cpp NativeAdrenoSha256.cpp NativeAdrenoFirmware.cpp drivers/common/scm/Sm8750Scm.c */
 /* A830Zap against a model of the secure world behind SMC #0 and a model of the memory it uses. The model checks every
  * register of every SMC, the order of the whole sequence (metadata written and pushed out before PAS_INIT_IMAGE, the
  * region mapped only after PAS_MEM_SETUP and unmapped right after PAS_AUTH_AND_RESET, the metadata page freed only after
@@ -9,6 +9,11 @@
 #include "A830Zap.h"
 #include "Adreno830Status.h"
 #include "NativeAdrenoSha256.h"
+#if defined(XNU_SOC_SM8845)
+#include "GpuInputs.h"
+#include "StockFirmware.h"
+#include "NativeAdrenoFirmware.h"
+#endif
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -27,9 +32,18 @@
 
 namespace {
 constexpr uint64_t MetaPhys=0x987654000ull;      /* a DRAM page of XNU's window, 4 KiB aligned */
+#if defined(XNU_SOC_SM8845)
+constexpr struct {uint64_t phys,bytes;} window=SM8750_GPU_WINDOW_ZAP;
+constexpr uint64_t Region=window.phys,RegionBytes=window.bytes;
+constexpr uint32_t stockSegment=0x3fc;
+constexpr auto &PinnedSha=kFiles[3].digest;
+static_assert(Region==0x9959a000 && RegionBytes==A830ZapRegionBytes);
+#else
+constexpr uint32_t stockSegment=0x3b4;
 constexpr uint64_t Region=0x9B09A000ull,RegionBytes=0x2000;
 constexpr uint8_t PinnedSha[32]={0x1a,0xa7,0xaf,0x12,0x0c,0x4e,0xda,0x02,0xa3,0x72,0xc6,0xb1,0x93,0xf4,0xea,0xe9,
                                  0x27,0x2d,0x92,0xe2,0x49,0x43,0x00,0xa1,0xb9,0xbb,0x0d,0x5a,0xd0,0xd9,0x3c,0x43};
+#endif
 
 enum Event {EvAlloc,EvBarrier,EvInit,EvMemSetup,EvMap,EvAuth,EvUnmap,EvFree,EvRemote,EvOther};
 
@@ -226,6 +240,40 @@ std::vector<uint8_t> readFile(const std::string &path)
     }
     return bytes;
 }
+#if defined(XNU_SOC_SM8845)
+bool slotOrder(const FirmwareFile (&slots)[4])
+{
+    const char *names[]={"gen80900_gmu.bin","gen80900_sqe.fw","gen80900_aqe.fw","gen80900_zap.mbn"};
+    const uint32_t sizes[]={111686,122452,25428,12088};
+    for(unsigned i=0;i<4;++i)
+        if(std::strcmp(names[i],slots[i].name) || sizes[i]!=slots[i].length)return false;
+    return true;
+}
+
+std::vector<uint8_t> alorFirmware()
+{
+    CHECK(slotOrder(kFiles),"expected GMU, SQE, AQE and ZAP slots");
+    const FirmwareFile swapped[]={kFiles[0],kFiles[2],kFiles[1],kFiles[3]};
+    CHECK(!slotOrder(swapped),"swapped sequencers");
+    const char *root=std::getenv("ALOR_FW_DIR");
+    if(!root)return {};
+    std::vector<uint8_t> image;
+    for(auto &pin:kFiles) {
+        image=readFile(std::string(root)+"/"+pin.name);
+        NativeAdrenoFirmwareRules rules={pin.length,{}};
+        std::memcpy(rules.sha256,pin.digest,32);
+        NativeAdrenoFirmwareView v;
+        CHECK(NativeAdrenoFirmware::validate(image.data(),image.size(),&rules,&v)==kIOReturnSuccess &&
+              v.bytes==image.data() && v.length==pin.length,"stock input failed %s",pin.name);
+        CHECK(NativeAdrenoFirmware::validate(image.data(),image.size()-1,&rules,&v)==kIOReturnBadArgument && !v.bytes,
+              "truncated %s",pin.name);
+        rules.sha256[0]^=1;
+        CHECK(NativeAdrenoFirmware::validate(image.data(),image.size(),&rules,&v)==kIOReturnIOError && !v.bytes,
+              "mismatched %s",pin.name);
+    }
+    return image;   /* last verified slot is the ZAP MDT */
+}
+#else
 std::string firmwarePath()
 {
     if(const char *env=std::getenv("A830_ZAP_MBN"))return env;
@@ -234,6 +282,7 @@ std::string firmwarePath()
     if(cut==std::string::npos)return "";
     return here.substr(0,cut)+"/../一加13T原厂备份/GPU固件/gen80000_zap.mbn";
 }
+#endif
 
 /* The successful first load of an image laid out like PKX110's: the full register script. */
 void scriptSuccess(uint32_t span=0x1000)
@@ -249,21 +298,24 @@ int main()
     A830ZapImage image;
     unsigned checks=0;
 
-    /* ---- 1. PKX110's gen80000_zap.mbn, when the device backup is on this machine ---- */
-    const std::string path=firmwarePath();
-    const std::vector<uint8_t> real=readFile(path);
+    /* ---- 1. Optional stock file, mandatory when ALOR_FW_DIR is specified ---- */
+#if defined(XNU_SOC_SM8845)
+    const auto real=alorFirmware();
+#else
+    const auto real=readFile(firmwarePath());
+#endif
     bool haveReal=false;
     if(!real.empty()) {
         uint8_t digest[32];
         NativeAdrenoSha256::hash(real.data(),real.size(),digest);
-        CHECK(real.size()==12088 && std::memcmp(digest,PinnedSha,32)==0,"%s is not the pinned gen80000_zap.mbn",path.c_str());
+        CHECK(real.size()==12088 && std::memcmp(digest,PinnedSha,32)==0,"unexpected stock ZAP");
         haveReal=true;
         CHECK(A830Zap::parseMdt(real.data(),real.size(),&image)==kIOReturnSuccess,"parse: error %u",image.error);
         CHECK(image.entry==0x1000 && image.phnum==3 && image.header_bytes==0x94 && image.hash_index==2 &&
               image.hash_offset==0x2000 && image.hash_bytes==0xF38 && image.loads==1 && image.load.index==1 &&
-              image.load.offset==0x1000 && image.load.paddr==0x1000 && image.load.filesz==0x3B4 && image.load.memsz==0x3B4 &&
+              image.load.offset==0x1000 && image.load.paddr==0x1000 && image.load.filesz==stockSegment && image.load.memsz==stockSegment &&
               image.load.flags==0x08000007 && image.min_paddr==0x1000 && image.max_paddr==0x2000 && image.span==0x1000 &&
-              image.metadata_bytes==0xFCC && image.relocatable && image.error==A830ZapErrorNone,"PKX110 layout");
+              image.metadata_bytes==0xFCC && image.relocatable && image.error==A830ZapErrorNone,"stock layout");
         std::vector<uint8_t> meta(4096,0xee);
         size_t built=0;
         CHECK(A830Zap::buildMetadata(image,meta.data(),meta.size(),&built)==kIOReturnSuccess && built==0xFCC,"metadata");
@@ -272,7 +324,7 @@ int main()
         for(size_t i=0xFCC;i<4096;++i)CHECK(meta[i]==0,"metadata padding");
         /* The whole first load of the real image. */
         fresh();
-        w->checkMeta=w->checkRegion=true;w->expectMeta=want;w->expectRegion=regionOf(real,0,0x1000,0x3B4,0x1000);
+        w->checkMeta=w->checkRegion=true;w->expectMeta=want;w->expectRegion=regionOf(real,0,0x1000,stockSegment,0x1000);
         scriptSuccess();
         A830Zap zap;
         CHECK(zap.init(&scm,&memoryOps)==kIOReturnSuccess,"init");
@@ -590,6 +642,6 @@ int main()
 
     std::printf("PASS: A830Zap MDT parse (%s), metadata 0xFCC, PAS 13 INIT_IMAGE/MEM_SETUP/AUTH_AND_RESET with EBUSY, "
                 "INTERRUPTED and WAITQ, failures keep the metadata page, SET_REMOTE_STATE resume; %u groups\n",
-                haveReal?"gen80000_zap.mbn and synthetic":"synthetic only, gen80000_zap.mbn not found",checks);
+                haveReal?"stock and synthetic":"synthetic only",checks);
     return 0;
 }

@@ -5,11 +5,11 @@
 #include <string.h>
 
 /* The constants of the header are the same facts A830Regs.h records (ARCHITECTURE 4.11). */
-static_assert(uint32_t(A830ZapPasId)==A830_ZAP_PAS_ID && uint64_t(A830ZapRegionPhys)==A830_ZAP_PHYS &&
+static_assert(uint32_t(A830ZapPasId)==A830_ZAP_PAS_ID &&
               uint32_t(A830ZapRegionBytes)==A830_ZAP_BYTES && uint32_t(A830ZapPasId)==uint32_t(Sm8750ScmGpuPasId),
               "ZAP region and PAS id");
 static_assert(A830_ZAP_METADATA_BYTES<=uint32_t(A830ZapMetadataMax) && A830_ZAP_MEM_SETUP_BYTES<=uint32_t(A830ZapRegionBytes),
-              "PKX110's metadata fits one page and its span fits the region");
+              "ZAP metadata fits one page and its span fits the region");
 
 namespace {
 enum : uint32_t {ElfHeaderBytes=52,ProgramHeaderBytes=32,SectionHeaderBytes=40,PtLoad=1};
