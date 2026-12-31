@@ -149,7 +149,7 @@ class PlatformBuild(unittest.TestCase):
             output, inputs, groups, versions = driver_build.call_args.args
             self.assertEqual((output, inputs), (self.root, self.root))
             self.assertEqual(groups, versions)
-            self.assertTrue({'thermal', 'policy', 'storage', 'gpu'} <= set(versions))
+            self.assertTrue({'thermal', 'policy', 'storage', 'gpu', 'display'} <= set(versions))
             self.assertTrue(all(len(digest) == 64 for digest in versions.values()))
 
     def test_read_only_link_uses_providers_before_consumers(self):
@@ -163,7 +163,8 @@ class PlatformBuild(unittest.TestCase):
             main()
             modules = self.build['board_files']()['MODULES']
             for provider, consumer in [('ARMPlatformStandIn', 'Sm8750Gpu'), ('Sm8750Gpu', 'Sm8750Thermal'),
-                                       ('Sm8750Thermal', 'NativeUfs'), ('NativeUfs', 'NativeRamBlock')]:
+                                       ('Sm8750Thermal', 'NativeUfs'), ('NativeUfs', 'NativeRamBlock'),
+                                       ('NativeGopDisplay', 'Sm8750Dpu'), ('Sm8750Dpu', 'Sm8750Policy')]:
                 self.assertLess(modules.index(provider), modules.index(consumer))
             self.assertNotIn('ErhaiBootMailbox', modules)
         link.assert_called_once_with(self.root, self.root, False)

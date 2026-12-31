@@ -4,7 +4,8 @@ drivers = "../../drivers/board/opd2515"
 firmware = "../../firmware/vendor/opd2515"
 pins = "../../pins"
 modules = [
-    "ARMPlatformStandIn", "Sm8750Gpu", "Sm8750Thermal", "NativeUfs", "NativeRamBlock", "Sm8750Policy",
+    "ARMPlatformStandIn", "Sm8750Gpu", "Sm8750Thermal", "NativeUfs", "NativeRamBlock",
+    "NativeGopDisplay", "Sm8750Dpu", "Sm8750Policy",
 ]
 
 [group]
