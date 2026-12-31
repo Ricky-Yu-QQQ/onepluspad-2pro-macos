@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "Adreno830Status.h"
+#include "A830Limits.h"
+static_assert(A830_GPU_CLOCKS<=3*6,"three residency words hold six levels each");
 #include <string.h>
 
 namespace {
@@ -272,7 +274,7 @@ void runPage(const Adreno830Status *s,Rows rows)
     d.str("DCVS ").dec(s->aux[0]&0xffff).put('-').dec((s->aux[0]>>16)&0xffff);
     d.str(" t");
     const unsigned count=unsigned(s->aux[0]>>40)&0xff;
-    for(unsigned i=0;i<count && i<16;++i) {
+    for(unsigned i=0;i<count && i<A830_GPU_CLOCKS;++i) {
         const uint64_t permille=(s->aux[1+i/6]>>((i%6)*10))&0x3ff;
         if(d.room()<(permille>=1000?4u:permille>=100?3u:permille>=10?2u:1u)+(i?1u:0u)+1u) {d.put('+');break;}
         if(i)d.put('/');
@@ -459,7 +461,7 @@ void adreno830_status_dcvs(uint32_t mhz,uint32_t busy_permille,uint32_t gmu_leve
     Adreno830Status *s=&adreno830_status;
     s->mhz=mhz;s->busy_permille=busy_permille;s->gmu_level=gmu_level;s->bus_level=bus_level;
     if(pageOf(s->stage)==pageOf(A830SRunning)) {
-        if(count>16 || !residency_permille)count=residency_permille?16:0;
+        if(count>A830_GPU_CLOCKS || !residency_permille)count=residency_permille?A830_GPU_CLOCKS:0;
         uint64_t words[3]={};
         for(unsigned i=0;i<count;++i)words[i/6]|=uint64_t(clamp(residency_permille[i],1000))<<((i%6)*10);
         s->aux[0]=clamp(min_mhz,0xffff)|clamp(max_mhz,0xffff)<<16|uint64_t(first&0xff)<<32|uint64_t(count)<<40|

@@ -3,6 +3,7 @@
 #define SM8750_SOC_INFO_H
 #include <stddef.h>
 #include <stdint.h>
+#include "../../A830Limits.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -94,7 +95,7 @@ Sm8750SocInfoStatus Sm8750SpeedBinRead(const Sm8750SocInfoIo *qfprom, uint32_t o
 
 /* ---- GPU level tables ---- */
 
-enum { Sm8750GpuMaxLevels = 16, Sm8750GpuMaxSkus = 4 };
+enum { Sm8750GpuMaxLevels = A830_GPU_CLOCKS, Sm8750GpuMaxSkus = 4 };
 
 /* One GPU level; the same layout as Adreno830Level (docs/ARCHITECTURE.md 3.5), so the board can hand the
  * generated tables to the driver as they are. */

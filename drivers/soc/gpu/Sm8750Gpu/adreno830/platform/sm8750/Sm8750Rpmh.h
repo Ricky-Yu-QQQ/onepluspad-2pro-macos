@@ -2,6 +2,7 @@
 #ifndef SM8750_RPMH_H
 #define SM8750_RPMH_H
 #include <stdint.h>
+#include "../../A830Limits.h"
 #include "CmdDb.h"
 #ifdef __cplusplus
 extern "C" {
@@ -47,7 +48,7 @@ enum {
     /* votes, ARCHITECTURE 4.3.2-4.3.3 */
     Sm8750RpmhRetention = 0x10,             /* RPMH_REGULATOR_LEVEL_RETENTION: never an enable level (Linux rpmhpd.c) */
     Sm8750RpmhLowSvs = 0x40,                /* RPMH_REGULATOR_LEVEL_LOW_SVS: cx/mx with pagani-gpu-rails=0 */
-    Sm8750RpmhCn0On = 0x60000001,           /* host CN0 (x 0, y enable_mask); GMU CNOC table level 1 */
+    Sm8750RpmhCn0On = 0x60000001,           /* host CN0, and SM8750 GMU CNOC table level 1 */
     Sm8750RpmhCn0Off = 0x40000000,          /* GMU CNOC table level 0 only: never a host vote */
     Sm8750RpmhSh0BusWidth = 16,             /* Linux a8xx_catalog.c A830 bcms */
     Sm8750RpmhMc0BusWidth = 4,
@@ -56,7 +57,7 @@ enum {
     Sm8750RpmhAcvPerfmodeKbps = 10687500,   /* GMU table: DDR level 7 and above */
     Sm8750RpmhAcvHlosEnable = 1 << 0,       /* host ACV: Linux sm8750.c bcm_acv.enable_mask */
     Sm8750RpmhBcmVoteMask = 0x3fff,
-    Sm8750RpmhDdrDefaultLevel = 11,         /* pagani-gpu-ddr default (author's measured vote); floor = same */
+    Sm8750RpmhDdrDefaultLevel = A830_DDR_BOOT,         /* pagani-gpu-ddr default (author's measured vote); floor = same */
 };
 
 enum {
@@ -126,6 +127,7 @@ int Sm8750RpmhRailRequest(const Sm8750RpmhResources *res, uint32_t mx_hlvl, uint
 /* GMU bandwidth table row (A830Votes, HFI BW_VOTE_TBL; never sent from apps DRV-2), x = y: 0 kBps gives
  * valid 0 for all three; ACV y = BIT(2) from 10687500 kBps, else 0. */
 int Sm8750RpmhGmuBwRequest(const Sm8750RpmhResources *res, uint32_t kbps, Sm8750RpmhRequest *out);
+int Sm8750RpmhGmuCn0Vote(const Sm8750CmdDbBcm *cn0, uint32_t kbps, uint32_t *word);
 /* Host DDR vote (apps DRV-2, HLOS identity): SH0/MC0 are keepalive, so 0 kBps still votes
  * x = y = 1 and never valid 0; ACV y = BIT(0) for any bandwidth, valid 0 only at 0 kBps. */
 int Sm8750RpmhHostDdrRequest(const Sm8750RpmhResources *res, uint32_t average_kbps, uint32_t peak_kbps, Sm8750RpmhRequest *out);

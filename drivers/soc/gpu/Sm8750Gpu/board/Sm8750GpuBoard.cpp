@@ -16,6 +16,9 @@
 #include <string.h>
 #include "BootArg.h"
 #include "Adreno830Board.h"
+#if defined(XNU_SOC_SM8845)
+#include "platform/sm8845/AlorGpuLevels.h"
+#endif
 #include "Sm8750SocInfo.h"
 #include "ErhaiGpuInputs.h"
 #include "VendorFirmware.h"
@@ -24,6 +27,7 @@
 namespace {
 Adreno830Board board;
 
+#if !defined(XNU_SOC_SM8845)
 static_assert(SM8750_GPU_IRQ_SMMU_CB_COUNT == 4 && SM8750_GPU_DDR_KBPS_COUNT <= 255 && SM8750_GPU_CNOC_LEVELS_COUNT == 2 &&
                   SM8750_GPU_GMU_KHZ_COUNT == 2 && SM8750_GPU_GMU_VLVL_COUNT == 2 && SM8750_GPU_BIN_COUNT == Adreno830BinCount,
               "generated table sizes match Adreno830Board");
@@ -38,6 +42,7 @@ const Adreno830Level bin0[] = SM8750_GPU_BIN0_LEVELS, bin1[] = SM8750_GPU_BIN1_L
 const Adreno830Level *const binLevels[Adreno830BinCount] = {bin0, bin1, bin2, bin3, bin4, bin5};
 const uint8_t binCounts[Adreno830BinCount] = {SM8750_GPU_BIN0_COUNT, SM8750_GPU_BIN1_COUNT, SM8750_GPU_BIN2_COUNT,
                                               SM8750_GPU_BIN3_COUNT, SM8750_GPU_BIN4_COUNT, SM8750_GPU_BIN5_COUNT};
+#endif
 const uint32_t socIds[] = SM8750_GPU_SOC_IDS;
 
 void fillBoard(Adreno830Board *b)
@@ -87,6 +92,9 @@ void fillBoard(Adreno830Board *b)
   b->render_reserve_mib = bootArg("sm8750-gpu-mem-ws-reserve-mib", 0);
   b->qfprom_speedbin_offset = SM8750_GPU_QFPROM_SPEEDBIN_OFFSET;
   b->speedbin_bits = SM8750_GPU_SPEEDBIN_BITS;
+#if defined(XNU_SOC_SM8845)
+  AlorGpuLevels(b);
+#else
   const uint32_t speed[] = SM8750_GPU_BIN_SPEED, skuCount[] = SM8750_GPU_BIN_SKU_COUNT, sku[][Adreno830BinSkus] = SM8750_GPU_BIN_SKU,
                  initial[] = SM8750_GPU_BIN_INITIAL;
   for (unsigned i = 0; i < Adreno830BinCount; ++i) {
@@ -106,6 +114,7 @@ void fillBoard(Adreno830Board *b)
     b->gmu_khz[i] = gmuKhz[i];
     b->gmu_vlvl[i] = gmuVlvl[i];
   }
+#endif
   b->ubwc_mode = SM8750_GPU_UBWC_MODE;
   b->min_access_length = SM8750_GPU_MIN_ACCESS_LENGTH;
   b->highest_bank_bit = 16;   // Gen8 constant (the driver's ARCHITECTURE 3.2 D, 4.14.3), not a DT value

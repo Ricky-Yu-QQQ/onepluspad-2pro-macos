@@ -4,15 +4,15 @@
 #include <IOKit/IOTypes.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "A830Limits.h"
 
 /* The only input of the A830 driver: the board fills this structure from its build-time device-tree constants and the
  * boot arguments, then calls adreno830_start(). The driver never reads the ADT or a device repository header; it reads
  * no boot argument itself either (the board passes a getter to Adreno830ParseKnobs below). Every address is physical,
  * every interrupt is a GIC INTID (SPI + 32). */
 enum {Adreno830BoardMagic=0x41383342 /* 'A83B' */,Adreno830BoardVersion=1};
-/* Adreno830LevelMax: the most GPU levels one table holds, the 11 every bin has plus the speed-bin additions of
- * ARCHITECTURE 4.1.4 (KGSL_MAX_PWRLEVELS); GMU levels run 1..count, 0 is off. */
-enum {Adreno830BinCount=6,Adreno830BinSkus=4,Adreno830LevelMax=16};
+/* GMU levels run 1..count, 0 is off. */
+enum {Adreno830BinCount=6,Adreno830BinSkus=4,Adreno830LevelMax=A830_GPU_CLOCKS};
 
 struct Adreno830Window {uint64_t phys,bytes;};
 struct Adreno830Level {             /* one GPU frequency (ascending; GMU level 0 = off is not in the table) */
@@ -63,7 +63,7 @@ struct Adreno830Board {
     uint32_t common_level_count;                     /* 11: the <= 900 MHz levels every bin has */
     const uint32_t *ddr_kbps;uint8_t ddr_levels;     /* 12 levels */
     uint32_t cnoc_levels[2];                         /* {0, 100} */
-    uint32_t gmu_khz[2],gmu_vlvl[2];                 /* {500000, 650000}, {0x40, 0x80} */
+    uint32_t gmu_khz[A830_GMU_CLOCKS],gmu_vlvl[A830_GMU_CLOCKS];
     uint32_t ubwc_mode,highest_bank_bit,min_access_length;
     Adreno830Firmware gmu_fw,sqe_fw,aqe_fw,zap_fw;
     uint32_t flags;                                  /* Adreno830Knob bits: boot arguments given */
@@ -101,13 +101,16 @@ inline constexpr struct {const char *name;Adreno830KnobField field;} Adreno830Kn
     {"pagani-gpu-irq",&Adreno830Board::Adreno830Knobs::irq},
     {"pagani-screenoff",&Adreno830Board::Adreno830Knobs::screenoff}};
 
-/* Defaults of ARCHITECTURE 3.6: the host rail and DDR votes the author's build was measured with (rails 1, DDR level 11,
+/* Defaults of ARCHITECTURE 3.6: the host rail and DDR votes the author's build was measured with (rails 1, DDR level 11 on SM8750,
  * floor = the boot level), the fixed GMU level 2 (222 MHz) of pagani-gpu-dcvs=0. pagani-gpu-irq 0:
  * polled fences (the erhai board passes 1). */
 static inline void Adreno830KnobDefaults(Adreno830Board::Adreno830Knobs *knobs)
 {
     *knobs={};
-    knobs->status=1;knobs->rails=1;knobs->ddr_boot=11;knobs->ddr_floor=11;knobs->actlr=0x303;
+    knobs->status=1;knobs->rails=1;knobs->ddr_boot=A830_DDR_BOOT;knobs->actlr=0x303;
+#if !defined(XNU_SOC_SM8845)
+    knobs->ddr_floor=knobs->ddr_boot;
+#endif
     knobs->dcvs=1;knobs->dcvs_min_mhz=160;knobs->perf=2;
     knobs->hwsched=0;
 }
@@ -125,8 +128,10 @@ static inline void Adreno830ParseKnobs(Adreno830Board *board,bool (*get)(void *c
         uint32_t value=0;
         if(get(cookie,Adreno830KnobTable[i].name,&value)) {board->knobs.*Adreno830KnobTable[i].field=value;board->flags|=1u<<i;}
     }
-    /* pagani-gpu-ddr-floor defaults to the boot level, explicit or not: the host DDR vote is not lowered unless asked. */
+#if !defined(XNU_SOC_SM8845)
+    /* Gen8.9 drops the host boot vote after HFI has taken over, even with an explicit boot level. */
     if(!(board->flags&(1u<<Adreno830KnobDdrFloor)))board->knobs.ddr_floor=board->knobs.ddr_boot;
+#endif
 }
 
 #ifdef __cplusplus

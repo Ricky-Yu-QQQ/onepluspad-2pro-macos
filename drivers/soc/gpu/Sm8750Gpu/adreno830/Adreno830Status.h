@@ -84,7 +84,7 @@ enum : uint8_t {A830CohNotRun,A830CohPass,A830CohFail};
 /* S9 page: generic layout. */
 /* S10 and run page ("DCVS", "MEM", "IRQ"): aux[0] DCVS min MHz | max MHz << 16 | first level shown << 32 | level count
  * << 40 | pagani-gpu-irq at bit 56 (A830StatusKnobs; bits 48-55 zero); aux[1..3]
- * residency per level in permille, 10 bits each, six per word (level i: aux[1 + i / 6] bits (i % 6) * 10; at most 16 levels);
+ * residency per level in permille, 10 bits each, six per word (level i: aux[1 + i / 6] bits (i % 6) * 10; at most 18 slots);
  * aux[4] MiB the GPU holds | the most it may << 32; aux[5] the slumber row (seconds | wakes << 24 | last wake
  * ms << 48). Row 3 uses the run-time counters. The RUN row (row 0) ends with " i<1|0>" when pagani-gpu-irq is set
  * (i1: 332 live, i0: given but polled, irq_off bit 0), when it fits whole, then
@@ -175,7 +175,7 @@ void adreno830_status_knobs(uint32_t irq);
 /* The DCVS thread's last valid GPU temperature (deci-degrees C): carried into the run page by the next adreno830_status_dcvs. */
 void adreno830_status_temperature(int32_t deci);
 /* The run page inputs (DCVS thread, once a second): frequency, busy, levels and the residency of levels
- * first..first+count-1 in permille (count <= 16), and the memory row. They publish only when the text changed. */
+ * first..first+count-1 in permille (count bounded by the board capacity), and the memory row. They publish only when the text changed. */
 void adreno830_status_dcvs(uint32_t mhz,uint32_t busy_permille,uint32_t gmu_level,uint32_t bus_level,uint32_t min_mhz,
                            uint32_t max_mhz,unsigned first,unsigned count,const uint16_t *residency_permille);
 void adreno830_status_memory(uint32_t wired_mib,uint32_t budget_mib);

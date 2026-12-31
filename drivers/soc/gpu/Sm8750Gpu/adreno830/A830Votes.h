@@ -30,11 +30,11 @@
 
 enum : uint32_t {
     A830VotesMaxGx=Adreno830LevelMax+1,     /* GPU levels + off (HFI table format allows 32) */
-    A830VotesMaxCx=4,                       /* MAX_CX_LEVELS */
-    A830VotesCxLevels=3,                    /* off, 500 MHz, 650 MHz */
+    A830VotesCxLevels=A830_GMU_CLOCKS+1,   /* off, then the board's clock table */
+    A830VotesMaxCx=A830VotesCxLevels<4?4:A830VotesCxLevels,
     A830VotesMaxDdr=A830_HFI_BW_MAX_LEVELS, /* 16 */
-    A830VotesMaxAcd=16,                     /* MAX_ACD_NUM_LEVELS (stride 1 uses data[0..15] of data[32]) */
-    A830VotesPerfDwordsMax=3u+2u+3u*A830VotesMaxGx+2u+2u*A830VotesMaxCx,   /* 64: hdr, version, type, two entries */
+    A830VotesMaxAcd=A830_ACD_CAPACITY,
+    A830VotesPerfDwordsMax=3u+2u+3u*A830VotesMaxGx+2u+2u*A830VotesMaxCx,   /* hdr, version, type, two entries */
     A830VotesNoFuse=0xffffffffu,            /* A830VoteInputs::speed_bin when the fuse was not read */
 };
 
@@ -80,7 +80,7 @@ struct A830VoteTables {
     A830GxVote gx[A830VotesMaxGx];
     A830CxVote cx[A830VotesMaxCx];
     uint8_t gx_count;         /* levels + 1 */
-    uint8_t cx_count;         /* 3 */
+    uint8_t cx_count;
     uint8_t ddr_levels;       /* bandwidth levels (12) */
     uint8_t acd_levels;       /* levels with an ACD value (8 for the common table); 0: the ACD table is never sent */
     uint32_t acd_mask;        /* enable_by_level (0x0FF0 for the common table) */
@@ -91,7 +91,7 @@ struct A830VoteTables {
     uint32_t perf[A830VotesPerfDwordsMax];        /* H2F_MSG_TABLE, HFI_TABLE_GPU_PERF: 49 dwords for 11 levels */
     uint8_t perf_dwords;
     uint32_t bw[A830_HFI_BW_TABLE_DWORDS];        /* H2F_MSG_BW_VOTE_TBL, 160 dwords */
-    uint32_t acd[A830_HFI_ACD_TABLE_DWORDS];      /* H2F_MSG_ACD_TBL, 37 dwords */
+    uint32_t acd[A830_HFI_ACD_TABLE_DWORDS];      /* H2F_MSG_ACD_TBL, fixed capacity */
     /* Failure detail (A830VotesStep). */
     uint32_t error_step,error_value,error_resource;
 };
@@ -110,7 +110,7 @@ enum : uint32_t {
     A830AcdTableVersion=A830_HFI_ACD_TABLE_VERSION,A830AcdTableStride=A830_HFI_ACD_TABLE_STRIDE,
 };
 static_assert(A830BwDdrData+A830_HFI_BW_MAX_LEVELS*A830_HFI_BW_MAX_DDR_CMDS==A830_HFI_BW_TABLE_DWORDS,"160-dword BW table");
-static_assert(A830AcdData+2*A830VotesMaxAcd==A830_HFI_ACD_TABLE_DWORDS,"37-dword ACD table");
+static_assert(A830AcdData+2*A830VotesMaxAcd==A830_HFI_ACD_TABLE_DWORDS,"ACD table sizing");
 static_assert(A830VotesPerfDwordsMax<=255,"one HFI message");
 
 class A830Votes {

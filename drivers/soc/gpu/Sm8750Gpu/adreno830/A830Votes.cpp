@@ -35,7 +35,7 @@ IOReturn voteTables(const Sm8750RpmhResources &res,const Adreno830Board &board,A
             return refuse(out,A830VotesStepGx,g,level.vlvl,kIOReturnUnsupported);
         uint32_t dep=A830Votes::dependencyVote(res.mx,level.vlvl,linuxForm);
         // BX is optional; use the rounded GX corner, independently of the MX OPP dependency.
-        if(arcUsable(res.gbx)) {
+        if(A830_HAS_GBX && arcUsable(res.gbx)) {
             const uint32_t cur=vote>>16;
             unsigned bx=0;
             while(bx+1<res.gbx.count && res.gbx.vlvl[bx]<cur)++bx;
@@ -44,15 +44,16 @@ IOReturn voteTables(const Sm8750RpmhResources &res,const Adreno830Board &board,A
         out->gx[g]={vote,dep,level.khz};
     }
     out->gx_count=uint8_t(out->levels+1);
-    /* The GMU's own clock: off, then the two qcom,gmu-freq-table entries (KGSL setup_cx_arc_votes: cx.lvl over mx.lvl). */
-    const uint32_t vlvl[A830VotesCxLevels]={0,board.gmu_vlvl[0],board.gmu_vlvl[1]};
-    const uint32_t khz[A830VotesCxLevels]={0,board.gmu_khz[0],board.gmu_khz[1]};
+    /* The GMU's own clock: vote CX over MX, including off at index zero. */
     for(unsigned i=0;i<A830VotesCxLevels;++i) {
-        if(i && (!vlvl[i] || !khz[i] || khz[i]<=khz[i-1]))return refuse(out,A830VotesStepCx,i,vlvl[i],kIOReturnBadArgument);
+        const uint32_t vlvl=i?board.gmu_vlvl[i-1]:0;
+        const uint32_t khz=i?board.gmu_khz[i-1]:0;
+        if(i && (!vlvl || !khz || khz<=out->cx[i-1].khz))
+            return refuse(out,A830VotesStepCx,i,vlvl,kIOReturnBadArgument);
         uint32_t vote=0;
-        if(A830Votes::arcVote(res.cx,res.mx,vlvl[i],&vote)!=kIOReturnSuccess)
-            return refuse(out,A830VotesStepCx,i,vlvl[i],kIOReturnUnsupported);
-        out->cx[i]={vote,khz[i]};
+        if(A830Votes::arcVote(res.cx,res.mx,vlvl,&vote)!=kIOReturnSuccess)
+            return refuse(out,A830VotesStepCx,i,vlvl,kIOReturnUnsupported);
+        out->cx[i]={vote,khz};
     }
     out->cx_count=A830VotesCxLevels;
     return kIOReturnSuccess;
@@ -78,7 +79,7 @@ void perfMessage(A830VoteTables *out)
 }
 
 /* H2F_MSG_BW_VOTE_TBL (KGSL hfi_bwtable_cmd, adreno_rpmh_build_bw_table_cmd): the DDR rows {SH0, MC0, ACV} from the GMU
- * table encoder, the CNOC rows {CN0 0x40000000, CN0 0x60000001} (4.3.2: valid 0 only at CNOC level 0, only here). */
+ * table encoder and two CNOC rows, one command per row. */
 IOReturn bwMessage(const Sm8750RpmhResources &res,const Adreno830Board &board,A830VoteTables *out)
 {
     if(!board.ddr_kbps || board.ddr_levels<2 || board.ddr_levels>A830VotesMaxDdr)
@@ -106,8 +107,11 @@ IOReturn bwMessage(const Sm8750RpmhResources &res,const Adreno830Board &board,A8
     b[A830BwDdrWait]=out->bw_wait_mask;
     b[A830BwCnocAddrs]=res.cn0.addr;
     if(board.cnoc_levels[0])return refuse(out,A830VotesStepCnoc,0,board.cnoc_levels[0],kIOReturnBadArgument);
-    for(unsigned c=0;c<A830_HFI_BW_MAX_CNOC_LEVELS;++c)
-        b[A830BwCnocData+c*A830_HFI_BW_MAX_CNOC_CMDS]=board.cnoc_levels[c]?uint32_t(Sm8750RpmhCn0On):uint32_t(Sm8750RpmhCn0Off);
+    for(unsigned c=0;c<A830_HFI_BW_MAX_CNOC_LEVELS;++c) {
+        auto *word=&b[A830BwCnocData+c*A830_HFI_BW_MAX_CNOC_CMDS];
+        if(Sm8750RpmhGmuCn0Vote(&res.cn0,board.cnoc_levels[c],word)!=Sm8750RpmhOk)
+            return refuse(out,A830VotesStepCnoc,c,Sm8750RpmhResCn0,kIOReturnBadArgument);
+    }
     b[A830BwDdrAddrs]=res.sh0.addr;
     b[A830BwDdrAddrs+1]=res.mc0.addr;
     b[A830BwDdrAddrs+2]=res.acv.addr;
@@ -296,7 +300,12 @@ IOReturn A830Votes::build(const Sm8750RpmhResources &res,const Adreno830Board &b
     memset(out,0,sizeof *out);
     out->options=options;
     out->bin=-1;
-    if(!arcValid(res.gfx) || !arcValid(res.mx) || !arcValid(res.cx) || !arcValid(res.gmxc) || !arcValid(res.gbx))
+#if defined(XNU_SOC_SM8845)
+    if(options&A830VotesLinuxDependency)
+        return refuse(out,A830VotesStepGx,0,options,kIOReturnUnsupported);
+#endif
+    if(!arcValid(res.gfx) || !arcValid(res.mx) || !arcValid(res.cx) || !arcValid(res.gmxc) ||
+       (A830_HAS_GBX && !arcValid(res.gbx)))
         return refuse(out,A830VotesStepCmdDb,uint32_t(Sm8750CmdDbCorrupt),Sm8750RpmhResGfx,kIOReturnBadArgument);
     if(!arcUsable(res.gfx) || !arcUsable(res.mx) || !arcUsable(res.cx))
         return refuse(out,A830VotesStepCmdDb,Sm8750RpmhArgument,

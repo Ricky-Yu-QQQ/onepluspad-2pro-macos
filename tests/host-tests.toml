@@ -710,7 +710,7 @@ run = '''
 t=$(tools/build-support/turnipmetal.py "$OUT")
 python3 drivers/soc/gpu/Sm8750Gpu/adreno830/tests/run-host-tests.py --turnipmetal "$t" --macos --out "$OUT" \
     test_a830cp test_a830cxgate test_a830gmu test_a830gmufw test_a830hfi test_a830irq test_a830powerstate test_a830smmu \
-    test_a830votes test_hwinit test_pwrup test_sha256
+    test_a830votes test_sm8845_votes test_hwinit test_pwrup test_sha256
 '''
 
 [[test]]

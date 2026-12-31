@@ -11,7 +11,7 @@ int Sm8750RpmhResourcesParse(const uint8_t *db, Sm8750RpmhResources *out)
     *out = (Sm8750RpmhResources){0};
     Sm8750CmdDbArc *arc[] = {&out->gfx, &out->mx, &out->cx, &out->gmxc, &out->gbx};
     Sm8750CmdDbBcm *bcm[] = {&out->sh0, &out->mc0, &out->acv, &out->cn0};
-    for (unsigned i = 0; i < 5; i++) {
+    for (unsigned i = 0; i < 4 + A830_HAS_GBX; i++) {
         int rc = sm8750_cmd_db_arc(db, arcs[i], arc[i]);
         int optional = i >= 3 && (rc == Sm8750CmdDbNotFound || rc == Sm8750CmdDbNoLevel);
         /* One ARC under two names is malformed (the author's PKX110 build refused mx == cx). */
@@ -145,6 +145,23 @@ static int ddr_request(const Sm8750RpmhResources *res, uint64_t average, uint32_
 int Sm8750RpmhGmuBwRequest(const Sm8750RpmhResources *res, uint32_t kbps, Sm8750RpmhRequest *out)
 {
     return ddr_request(res, (uint64_t)kbps * Sm8750RpmhDdrChannels, kbps, GmuTable, out);
+}
+
+int Sm8750RpmhGmuCn0Vote(const Sm8750CmdDbBcm *cn0, uint32_t kbps, uint32_t *word)
+{
+    if (!cn0 || !cn0->addr || !word)
+        return Sm8750RpmhArgument;
+#if defined(XNU_SOC_SM8845)
+    /* Alor enables GMU average bandwidth before constructing both bus tables.
+     * CN0 has a four-byte path and a single BCM, so the row is also a commit. */
+    if (!cn0->unit || !cn0->width)
+        return Sm8750RpmhArgument;
+    uint32_t vote = bcm_vote(cn0, kbps, 4);
+    *word = Sm8750BcmCommand(1, vote != 0, vote, vote);
+#else
+    *word = kbps ? Sm8750RpmhCn0On : Sm8750RpmhCn0Off;
+#endif
+    return Sm8750RpmhOk;
 }
 
 int Sm8750RpmhHostDdrRequest(const Sm8750RpmhResources *res, uint32_t average_kbps, uint32_t peak_kbps, Sm8750RpmhRequest *out)

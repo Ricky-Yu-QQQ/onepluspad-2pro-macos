@@ -48,6 +48,7 @@
 #ifndef A830_REGS_H
 #define A830_REGS_H
 #include <stdint.h>
+#include "A830Limits.h"
 
 #if defined(__cplusplus)
 #define A830_STATIC_ASSERT(expr, why) static_assert((expr), why)
@@ -1054,7 +1055,7 @@
 #define A830_HFI_BW_MAX_CNOC_LEVELS     2u
 #define A830_HFI_BW_MAX_DDR_CMDS        8u
 #define A830_HFI_BW_MAX_LEVELS          16u
-#define A830_HFI_ACD_TABLE_DWORDS       37u             /* {hdr, version=1, enable_by_level, stride=1, num_levels, data[32]} */
+#define A830_HFI_ACD_TABLE_DWORDS       (5u + 2u * A830_ACD_CAPACITY)
 #define A830_HFI_ACD_ENABLE_BY_LEVEL    0x00000FF0u     /* 11 档表：GMU 档 4..11 有 ACD 值 */
 #define A830_HFI_FEATURE_CTRL_DWORDS    4u
 #define A830_HFI_GET_VALUE_DWORDS       3u
@@ -1527,7 +1528,7 @@ A830_STATIC_ASSERT((A830_HFI_HDR(A830_HFI_H2F_FEATURE_CTRL, 0u, A830_HFI_FEATURE
                    (A830_HFI_HDR(A830_HFI_H2F_START, 0u, A830_HFI_START_DWORDS, 0u) == 0x10Au) &&
                    (A830_HFI_HDR(A830_HFI_H2F_GX_BW_PERF_VOTE, 0u, A830_HFI_GX_BW_PERF_VOTE_DWORDS, 0u) == 0x41Eu),
                    "M5/M6/M7/M8/M9 headers");
-A830_STATIC_ASSERT(A830_HFI_ACD_TABLE_DWORDS == 5u + 32u && A830_HFI_ACD_ENABLE_BY_LEVEL == (((1u << 12) - 1u) & ~((1u << 4) - 1u)),
+A830_STATIC_ASSERT(A830_HFI_ACD_TABLE_DWORDS <= 255u && A830_HFI_ACD_ENABLE_BY_LEVEL == (((1u << 12) - 1u) & ~((1u << 4) - 1u)),
                    "ACD table 37 dwords, levels 4..11");
 A830_STATIC_ASSERT(A830_HFI_QTBL_SIZE_BYTES == (A830_HFI_QTBL_HDR_DWORDS + A830_HFI_QUEUE_COUNT * A830_HFI_QHDR_DWORDS) * 4u &&
                    A830_HFI_QUEUE_TYPE(A830_HFI_QUEUE_PRIORITY, A830_HFI_QUEUE_ID_DBG) == 0xA02u &&
