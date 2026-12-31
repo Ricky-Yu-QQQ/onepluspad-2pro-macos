@@ -34,6 +34,33 @@ class PlatformBuild(unittest.TestCase):
         return (self.build['kernel_version'](), self.build['kernel_toolchain_version'](),
                 self.build['audio_tools']()['compiler_inputs']('policy'))
 
+    def test_dsp_regions_and_cache_include_the_enabled_marker(self):
+        values = runpy.run_path(str(ROOT / 'drivers/soc/adsp/compile.py'))['board_values']
+        with patch.dict(os.environ, BOARD_DIR=str(ROOT / 'boards/erhai')):
+            board = self.build['board_files']()['CONFIG']
+        self.assertEqual(values(board)['sdam_ppid'], 0x71)
+        with patch.dict(self.build['adsp_version'].__globals__, board=lambda: board):
+            first = self.build['adsp_version']()
+            board['boot']['stage0']['sdam_ppid'] = 0x72
+            self.assertNotEqual(first, self.build['adsp_version']())
+        for ppid in (0, -1, True, 0x1000):
+            board['boot']['stage0']['sdam_ppid'] = ppid
+            with self.assertRaises(ValueError):
+                values(board)
+        board.pop('boot')
+        with self.assertRaises(ValueError):
+            values(board)
+        for offset in (-1, 0x100, 0.5):
+            board['adsp']['soccp_sdam_offset'] = offset
+            with self.assertRaises(ValueError):
+                values(board)
+        board['adsp'].pop('soccp_sdam_offset')
+        self.assertEqual(values(board)['sdam_ppid'], 0)
+        for key, invalid in (('image_base', board['adsp']['dtb_base']), ('dtb_size', 0),
+                             ('image_size', 1), ('dtb_base', (1 << 64) - 4096)):
+            with patch.dict(board['adsp'], {key: invalid}), self.assertRaises(ValueError):
+                values(board)
+
     def test_gt9966_excludes_the_boot_time_nt36536_driver(self):
         write = runpy.run_path(str(ROOT / 'drivers/board/opd2515/touch/compile.py'))['write_header']
         with patch.dict(os.environ, BOARD_DIR=str(IVY)):
