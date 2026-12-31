@@ -516,9 +516,12 @@ IOReturn A830Gmu::writeCounters()
     if(!wr(A830GmuWindowGmu,select1,value))return access(select1,value);
     const struct {uint32_t offset,value;} writes[]={
         {gmuReg(A8XX_GMUCX_POWER_COUNTER_ENABLE),A830_GMU_POWER_COUNTER_ENABLE_VALUE},
+#if !defined(XNU_SOC_SM8845)
         {gmuReg(A8XX_GMUAO_CGC_MODE_CNTL),A830_GMU_CGC_MODE_VALUE},
         {gmuReg(A8XX_GMUAO_CGC_DELAY_CNTL),A830_GMU_CGC_DELAY_VALUE},
-        {gmuReg(A8XX_GMUAO_CGC_HYST_CNTL),A830_GMU_CGC_HYST_VALUE}};
+        {gmuReg(A8XX_GMUAO_CGC_HYST_CNTL),A830_GMU_CGC_HYST_VALUE},
+#endif
+    };
     for(const auto &entry:writes)if(!wr(A830GmuWindowGmu,entry.offset,entry.value))return access(entry.offset,entry.value);
     barrier();
     return kIOReturnSuccess;

@@ -485,7 +485,12 @@ int main()
         A830Gmu gmu;bindGmu(gmu);boot(gmu);
         CHECK(gmu.writeCounters()==kIOReturnSuccess);
         CHECK(R(CX_BUSY_MASK)==0xFF000000 && R(XOCLK0)==0x13170020 && R(XOCLK1)==0x04 && R(PWRCNT_EN)==1);
+#if defined(XNU_SOC_SM8845)
+        for(const auto &e:m.log)
+            CHECK(e.op!='w' || (e.phys!=CGC_MODE && e.phys!=CGC_DELAY && e.phys!=CGC_HYST));
+#else
         CHECK(R(CGC_MODE)==0x00020000 && R(CGC_DELAY)==0x00010111 && R(CGC_HYST)==0x00005555);
+#endif
         R(BUSY_H)=5;R(BUSY_L)=0x1234;
         uint64_t ticks=0;
         CHECK(gmu.readBusy(&ticks)==kIOReturnSuccess && ticks==0x500001234ull);

@@ -32,6 +32,8 @@ struct Model {
     std::vector<std::pair<uint32_t,uint32_t>> reads;        /* register, pipe */
     std::vector<Event> log;
     uint32_t aperture=0,rptr=0,wptr=0,sqeStatAddr[8]={};
+    unsigned switchFault=0,p2sWait=0;
+    bool switchIssued=false;
     bool sqeRunning=false,consume=true,secure=true,p2s=true,gxAck=true,cxAck=true,meInit=false;
     unsigned locks=0,unlocks=0,depth=0,barriers=0,sleeps=0,delays=0,failWrite=0,failRead=0;
     uint64_t clock=0;
@@ -62,6 +64,11 @@ int write32(void *cookie,uint32_t reg,uint32_t value)
 {
     CHECK(cookie==&m);
     if(m.failWrite && m.writes.size()+1==m.failWrite)return 1;
+    if(reg==A8XX_CP_RB_WPTR && !m.secure && m.sqeRunning) {
+        m.switchIssued=true;
+        if(m.switchFault==1)return 1;
+        if(m.switchFault==2)m.consume=false;
+    }
     m.log.push_back({'w',reg,m.depth==1});
     if(reg==A8XX_CP_APERTURE_CNTL_HOST) {
         CHECK(m.depth==1);   /* the aperture only moves under the device MMIO lock */
@@ -114,7 +121,7 @@ int read32(void *cookie,uint32_t reg,uint32_t *value)
     case A8XX_CP_RB_RPTR:*value=m.rptr;return 0;
     case A8XX_CP_RB_WPTR:*value=m.wptr;return 0;
     case A8XX_CP_SQE_CNTL:*value=0;return 0;               /* unreliable while the SQE runs */
-    case A8XX_RBBM_CGC_P2S_STATUS:*value=m.p2s?1u:0u;return 0;
+    case A8XX_RBBM_CGC_P2S_STATUS:*value=m.p2s && m.delays>m.p2sWait?1u:0u;return 0;
     default:break;
     }
     auto at=m.regs.find(reg);
@@ -306,10 +313,15 @@ int main()
         /* HWCG: CGC_0_PC, the AO table, the global override on, load, P2S, override off */
         std::vector<Write> tail;
         for(auto &w:m.writes)if(w.reg==0x10b || w.reg==0x9a || w.reg==0x9b || w.reg==0x9c || (w.reg>=0x23b09 && w.reg<=0x23b0b))tail.push_back(w);
-        const Expect hwcg[]={{0x10b,0x702,0},{0x23b09,0x20000,0},{0x23b0a,0x10111,0},{0x23b0b,0x5555,0},{0x9a,1,0},{0x9b,1,0},{0x9c,1,0},
-                             {0x9a,0,0}};
-        CHECK(tail.size()==8);
-        for(size_t i=0;i<8;++i)CHECK(tail[i].reg==hwcg[i].reg && tail[i].value==hwcg[i].value);
+        const Expect hwcg[]={
+#if defined(XNU_SOC_SM8845)
+            {0x23b09,0x02220000,0},{0x23b0a,0x00110111,0},{0x23b0b,0x00055555,0},
+#else
+            {0x10b,0x702,0},{0x23b09,0x20000,0},{0x23b0a,0x10111,0},{0x23b0b,0x5555,0},
+#endif
+            {0x9a,1,0},{0x9b,1,0},{0x9c,1,0},{0x9a,0,0}};
+        CHECK(tail.size()==sizeof hwcg/sizeof hwcg[0]);
+        for(size_t i=0;i<tail.size();++i)CHECK(tail[i].reg==hwcg[i].reg && tail[i].value==hwcg[i].value);
         CHECK(cp.record().hwcg_timeouts==0 && cp.record().p2s_status==1 && m.aperture==0 && m.locks==m.unlocks);
         /* The clocks are paired after that, on BR alone: the CP must still be able to leave the ring. */
         volatile uint64_t slot=0;
@@ -368,13 +380,61 @@ int main()
         CHECK(cp.waitIdle(500)==kIOReturnTimeout && cp.failure().reg==A830_GPU_REG_PHYS(0x12));
         ++cases;
     }
+#if defined(XNU_SOC_SM8845)
+    // The GMU already finished counters. The second submission after CP init
+    // is the ring-switch record plus its yield, on initial start and restore.
+    for(bool restore:{false,true})for(unsigned fault=0;fault<3;++fault) {
+        reset();NativeAdrenoRing r;A830Cp cp;
+        CHECK(attachRing(r)==kIOReturnSuccess && cp.attach(&cpio,&r,&smmuCheck)==kIOReturnSuccess);
+        CHECK(cp.hwInit(A830HwInitDefaults())==kIOReturnSuccess && cp.loadMicrocode(0x100000,0x180000)==kIOReturnSuccess);
+        uint32_t fence=0;
+        CHECK(cp.startRing(0x200000,0x8000,0x300000)==kIOReturnSuccess && cp.startCp(0x301000,&fence)==kIOReturnSuccess);
+        static uint8_t page[4096];
+        m.log.clear();m.switchFault=fault;
+        IOReturn rc=cp.finishSecure(restore?nullptr:page,500);
+        CHECK(!m.secure && m.switchIssued);
+        bool switched=false,readPtr=false,readStatus=false,idle=false,gating=false;
+        unsigned count=0;
+        for(const auto &e:m.log) {
+            if(e.kind=='w' && e.reg==0x807) {
+                switched=++count==2;
+                readPtr=readStatus=idle=false;
+            }
+            if(switched && e.kind=='r') {
+                if(e.reg==A8XX_CP_RB_RPTR)readPtr=true;
+                if(e.reg==A8XX_RBBM_STATUS && readPtr)readStatus=true;
+                if(e.reg==A8XX_RBBM_INT_0_STATUS && readStatus)idle=true;
+            }
+            if(e.kind=='w' && (e.reg==0x10b || (e.reg>=0x9a && e.reg<=0x9c) || (e.reg>=0x23b09 && e.reg<=0x23b0b))) {
+                CHECK(idle && !fault);
+                gating=true;
+            }
+        }
+        if(fault) {
+            CHECK(rc!=kIOReturnSuccess && cp.failure().step==A830CpStepSwitching && !gating);
+            if(fault==2)CHECK(rc==kIOReturnTimeout && m.rptr!=m.wptr);
+        } else CHECK(rc==kIOReturnSuccess && count==2 && gating);
+        ++cases;
+    }
+    constexpr unsigned polls=3;
+#else
+    constexpr unsigned polls=10;
+#endif
+    {
+        reset();NativeAdrenoRing r;A830Cp cp;
+        CHECK(attachRing(r)==kIOReturnSuccess && cp.attach(&cpio,&r,&smmuCheck)==kIOReturnSuccess);
+        m.p2sWait=polls-1;
+        CHECK(cp.enableHwcg()==kIOReturnSuccess);
+        CHECK(!cp.record().hwcg_timeouts && !m.regs[0x9a] && m.delays==polls);
+        ++cases;
+    }
     /* Clock gating: a P2S timeout is recorded, never fatal, and leaves the override on (Linux, KGSL). */
     {
         reset();NativeAdrenoRing r;A830Cp cp;
         CHECK(attachRing(r)==kIOReturnSuccess && cp.attach(&cpio,&r,&smmuCheck)==kIOReturnSuccess);
         m.p2s=false;
         CHECK(cp.enableHwcg()==kIOReturnSuccess);
-        CHECK(cp.record().hwcg_timeouts==1 && m.regs[0x9a]==1 && m.delays==10);
+        CHECK(cp.record().hwcg_timeouts==1 && m.regs[0x9a]==1 && m.delays==polls);
         size_t offWrites=0;for(auto &w:m.writes)offWrites+=w.reg==0x9a && w.value==0;
         CHECK(offWrites==0);
         ++cases;

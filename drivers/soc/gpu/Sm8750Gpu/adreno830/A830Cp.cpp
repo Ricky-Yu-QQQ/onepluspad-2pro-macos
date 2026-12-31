@@ -17,7 +17,11 @@ enum : uint32_t {
     ApertureUnknown=0xffffffffu,
     SqeStatCount=16,
     PwrupPage=4096,
+#if defined(XNU_SOC_SM8845)
+    P2sPolls=3,   /* OPPO ffca9066, adreno_gen8.c:1284-1292 */
+#else
     P2sPolls=A830_T_CGC_P2S_US,       /* 10 polls, 1 us apart */
+#endif
     SpinPolls=100,                    /* GBIF halt: 100 x 1 us spins before 100 us sleeps */
     PipeFirst=A8XX_PIPE_BR,PipeLast=A8XX_PIPE_DDE_BV,
 };
@@ -509,15 +513,25 @@ IOReturn A830Cp::patchPwrup(void *page)
     if(!s)pwrup_patched_=true;
     return s;
 }
-/* a8xx_set_hwcg(on) with the KGSL AO values; the P2S transfer is polled 10 x 1 us. A timeout is recorded only (the author's
+/* a8xx_set_hwcg(on) with the KGSL AO values; poll P2S every microsecond. A timeout is recorded only (the author's
  * build treated it as fatal, which it is not); like Linux and KGSL it then leaves RBBM_CLOCK_CNTL_GLOBAL at 1 (clocks forced
  * on, gating not loaded) instead of turning the override off over an incomplete transfer. */
 IOReturn A830Cp::enableHwcg()
 {
     if(!attached_)return kIOReturnNotReady;
+#if defined(XNU_SOC_SM8845)
+    /* adreno-gpulist.h:3311-3315,4011-4015. Gen8.9 shares 8.2's AO table.
+     * The PC hysteresis adjustment is for the 8.0 group only (adreno.h:1434-1444). */
+    constexpr A830HwInitReg ao[]={{A8XX_GMUAO_CGC_MODE_CNTL,0x02220000},
+                                 {A8XX_GMUAO_CGC_DELAY_CNTL,0x00110111},
+                                 {A8XX_GMUAO_CGC_HYST_CNTL,0x00055555}};
+    IOReturn s=kIOReturnSuccess;
+#else
+    const auto &ao=A830HwInitAoHwcg;
     IOReturn s=write(A830CpStepHwcg,A8XX_RBBM_CGC_0_PC,A830_RBBM_CGC_0_PC_VALUE);
-    for(uint32_t i=0;!s && i<A830_HWINIT_AO_HWCG_COUNT;++i)
-        s=write(A830CpStepHwcg,A830HwInitAoHwcg[i].offset,A830HwInitAoHwcg[i].value);
+#endif
+    for(const auto &entry:ao)
+        if(!s)s=write(A830CpStepHwcg,entry.offset,entry.value);
     if(!s)s=write(A830CpStepHwcg,A8XX_RBBM_CLOCK_CNTL_GLOBAL,1);
     if(!s)s=write(A830CpStepHwcg,A8XX_RBBM_CGC_GLOBAL_LOAD_CMD,1);
     if(!s)s=write(A830CpStepHwcg,A8XX_RBBM_CGC_P2S_TRIG_CMD,1);
@@ -541,8 +555,16 @@ IOReturn A830Cp::finishSecure(void *pwrup_page,uint32_t timeout_us)
     IOReturn s=exitSecure(timeout_us);
     if(!s)s=programGmemProtect();
     if(!s && pwrup_page && !pwrup_patched_)s=patchPwrup(pwrup_page);
+#if !defined(XNU_SOC_SM8845)
     if(!s)s=enableHwcg();   /* step 11 */
+#endif
     if(s)return s;
     if((s=ring_->begin()))return fail(A830CpStepSwitching,A830ReasonUnexpectedState,A8XX_CP_RB_WPTR,ring_->writeIndex(),0,s);
-    return idle(timeout_us,A830CpStepSwitching);
+    s=idle(timeout_us,A830CpStepSwitching);
+#if defined(XNU_SOC_SM8845)
+    /* adreno_gen8.c:1947-1999,2105-2107. On 8.2/8.9 first finish the
+     * preemption postamble and its yield. The GMU counter step skips AO. */
+    if(!s)s=enableHwcg();
+#endif
+    return s;
 }
