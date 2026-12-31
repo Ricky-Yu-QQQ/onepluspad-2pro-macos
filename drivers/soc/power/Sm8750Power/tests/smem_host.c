@@ -50,6 +50,17 @@ static void unchanged(uint16_t id, uint32_t n, int expected)
 int main(void)
 {
     init();
+    WORD(Toc + 36) = 0x1004;
+    unchanged(616, 340, QcomSmemBadPartition);
+    WORD(Toc + 36) = UINT32_MAX;
+    unchanged(616, 340, QcomSmemBadPartition);
+    WORD(Toc + 36) = 0x1000;
+    WORD(Toc + 44) = 19;
+    unchanged(616, 340, QcomSmemBadPartition);
+    WORD(Toc + 44) = 19u << 16;
+    WORD(Toc + 32) = B;
+    unchanged(616, 340, QcomSmemBadPartition);
+    init();
     unchanged(7, 4, QcomSmemCorrupt);
     unchanged(616, 0, QcomSmemNoSpace);
     unchanged(616, UINT32_MAX, QcomSmemNoSpace);

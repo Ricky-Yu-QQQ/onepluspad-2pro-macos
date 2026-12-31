@@ -38,10 +38,29 @@ static int table(const QcomSmem *smem, uint32_t *count, uint32_t *limit)
 
 typedef struct { uint32_t up, down; } FreeSpace;
 
-static int bounds(const QcomSmem *s, const QcomSmemPartition *p, FreeSpace *space)
+/* Only one table entry may own a peer or any byte of its private heap. */
+static int isolated(const QcomSmem *s, const QcomSmemPartition *p, uint32_t count)
+{
+    const uint32_t hosts = p->host0 | (uint32_t)p->host1 << 16;
+    unsigned matches = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t e = s->size - 0x1000 + TOC_HEADER + i * TOC_ENTRY;
+        const uint32_t off = rd(s, e), size = rd(s, e + 4), ids = rd(s, e + 12);
+        if (!off || !size) continue;
+        if (ids == hosts && off == p->offset && size == p->size) {
+            const uint32_t line = rd(s, e + 16);
+            if ((line ? line : 8u) != p->cacheline) return 0;
+            ++matches;
+        } else if (ids == hosts || ids == (hosts << 16 | hosts >> 16) ||
+                   (off < (uint64_t)p->offset + p->size && p->offset < (uint64_t)off + size)) return 0;
+    }
+    return matches == 1;
+}
+
+static int bounds(const QcomSmem *s, const QcomSmemPartition *p, FreeSpace *space, uint32_t count)
 {
     const uint32_t off = p->offset, size = p->size;
-    if (!off || !fits(off, size, s->size - 0x1000) || size < PART_HEADER + 2 * ENTRY || (off & 7) || (size & 3) ||
+    if (!isolated(s, p, count) || !off || !fits(off, size, s->size - 0x1000) || size < PART_HEADER + 2 * ENTRY || (off & 7) || (size & 3) ||
         !p->cacheline || p->cacheline > size || (p->cacheline & (p->cacheline - 1))) return QcomSmemBadPartition;
     if (rd(s, off) != PART_MAGIC || rd(s, off + 4) != (p->host0 | (uint32_t)p->host1 << 16) ||
         rd(s, off + 8) != size) return QcomSmemBadPartition;
@@ -65,7 +84,7 @@ int qcom_smem_partition(const QcomSmem *smem, uint16_t host, uint16_t remote, Qc
         if (!((h0 == host && h1 == remote) || (h0 == remote && h1 == host))) continue;
         const QcomSmemPartition candidate = {offset, size, cacheline ? cacheline : 8u, h0, h1};
         FreeSpace space;
-        if (bounds(smem, &candidate, &space)) return QcomSmemBadPartition;
+        if (bounds(smem, &candidate, &space, count)) return QcomSmemBadPartition;
         *out = candidate;
         return QcomSmemOk;
     }
@@ -79,7 +98,7 @@ static int locate(const QcomSmem *s, const QcomSmemPartition *p, uint16_t item, 
     uint32_t count, limit;
     if (table(s, &count, &limit)) return QcomSmemNoTable;
     if (item >= limit) return QcomSmemCorrupt;
-    if (bounds(s, p, space)) return QcomSmemBadPartition;
+    if (bounds(s, p, space, count)) return QcomSmemBadPartition;
     const uint32_t base = p->offset;
     for (uint32_t at = PART_HEADER; at < space->up;) {
         if (!fits(at, ENTRY, space->up) || (at & 3)) return QcomSmemCorrupt;
