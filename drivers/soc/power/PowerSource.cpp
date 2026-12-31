@@ -30,6 +30,7 @@ class AppleSmartBattery : public IOPMPowerSource {
     AppleSmartBatteryPack *pack = nullptr;
     AppleSmartBatteryBank *bank = nullptr;
     OSString *packSerial = nullptr;
+    bool qbg = false;
     erhaipower::PackCycles packCycles;
     erhaipower::Reserve reserveState;
     erhaipower::ReserveView reported = {true, false, false, 65535};
@@ -69,7 +70,10 @@ public:
         OSSafeReleaseNULL(packSerial);
         IOPMPowerSource::free();
     }
-    void initPackSerial() { packSerial = OSString::withCString(erhaipower::kPackSerial); }
+    void initPackSerial(bool useQbg) {
+        qbg = useQbg;
+        packSerial = OSString::withCString(qbg ? "OPD2515-INTERNAL-POWER" : erhaipower::kPackSerial);
+    }
     void registerPack() {
         if (pack) pack->registerService(kIOServiceSynchronous);
         if (bank) bank->registerService(kIOServiceSynchronous);
@@ -151,7 +155,8 @@ public:
         const bool online = p.online;
         const int64_t net = -(int64_t)v[PbmCurrent] * erhaipower::kCell.series;
         const bool charging = p.charging;
-        setBatteryInstalled(v[PbmPresent] != 0);
+        // Ivy's virtual gauge is built in (oplus_virtual_gauge.c:2182-2210).
+        setBatteryInstalled(qbg || v[PbmPresent] != 0);
         const auto r = erhaipower::reserve(reserveState, p, now);
         setExternalConnected(r.external);
         setExternalChargeCapable(online && ((pagani_bm_has(&b, PbmUsbCurrent) && v[PbmUsbCurrent] > 0)
@@ -162,7 +167,7 @@ public:
         setAtWarnLevel(r.warn);
         setAtCriticalLevel(r.critical);
         OSString *device = OSString::withCString("oplus-battmgr");
-        OSString *manufacturer = OSString::withCString("OnePlus");
+        OSString *manufacturer = OSString::withCString(qbg ? "OPPO" : "OnePlus");
         property("DeviceName", device); property("Manufacturer", manufacturer);
         if (packSerial) property("Serial", packSerial);
         OSSafeReleaseNULL(device); OSSafeReleaseNULL(manufacturer);
@@ -187,14 +192,14 @@ public:
             adapterNumber(batteryData, "AvgTimeToEmpty", p.toEmpty);
             telemetryNumber(batteryData, "AverageCurrent", (int64_t)p.amperageMa);
             telemetryNumber(batteryData, "InstantAmperage", (int64_t)p.amperageMa);
-            adapterNumber(batteryData, "FullyCharged", p.full ? 1u : 0u);
+            if (!qbg) adapterNumber(batteryData, "FullyCharged", p.full ? 1u : 0u);
             if (packCycles.known) adapterNumber(batteryData, "CycleCount", packCycles.count);
             if (packSerial) batteryData->setObject("Serial", packSerial);
             property("BatteryData", batteryData);
             if (pack) {
                 pack->setProperty("BatteryData", batteryData);
                 bank->setProperty("BatteryData", batteryData);
-            } else if (packSerial && packCycles.known) {
+            } else if (packSerial && (qbg || packCycles.known)) {
                 AppleSmartBatteryPack *candidate = OSTypeAlloc(AppleSmartBatteryPack);
                 AppleSmartBatteryBank *child = OSTypeAlloc(AppleSmartBatteryBank);
                 bool childAttached = false;
@@ -224,11 +229,11 @@ public:
         number("AvgTimeToFull", p.toFull);
         number("AvgTimeToEmpty", p.toEmpty);
         setTimeRemaining(r.remaining);
-        property("FullyCharged", p.full ? kOSBooleanTrue : kOSBooleanFalse);
+        if (!qbg) property("FullyCharged", p.full ? kOSBooleanTrue : kOSBooleanFalse);
         property("AppleRawExternalConnected", online ? kOSBooleanTrue : kOSBooleanFalse);
         property("built-in", kOSBooleanTrue);
         property("TelemetryValid", kOSBooleanTrue);
-        adapter(p);
+        if (!qbg) adapter(p);
         powerTelemetry(p);
         clock_sec_t sec; clock_usec_t usec;
         clock_get_calendar_microtime(&sec, &usec);
@@ -258,7 +263,7 @@ public:
         reserveState = {};
         property("TelemetryValid", kOSBooleanFalse);
         chargeReason(0);
-        adapter({});
+        if (!qbg) adapter({});
         powerTelemetry({});
         updateStatus();
     }
@@ -275,7 +280,8 @@ void wake() { if (published) published->wake(); }
 bool publish(IOService *owner, const PbmState &b, const Sm8750ChargeContract &c, const ChargeView &view, uint64_t now) {
     const int fields[] = {PbmStatus, PbmPresent, PbmCapacity, PbmVoltage, PbmCurrent, PbmTemperature,
                           PbmChargeCounter, PbmDesign, PbmFull, PbmUsbOnline};
-    for (int field : fields) if (!pagani_bm_has(&b, field)) return false;
+    if (b.layout != PbmLayoutSoccp)
+        for (int field : fields) if (!pagani_bm_has(&b, field)) return false;
     if (!mapPower(b, c, view, now).valid) return false;
     if (published) {
         const bool newPack = published->apply(b, c, view, now);
@@ -285,7 +291,7 @@ bool publish(IOService *owner, const PbmState &b, const Sm8750ChargeContract &c,
     }
     AppleSmartBattery *battery = OSTypeAlloc(AppleSmartBattery);
     if (!battery || !battery->init()) { OSSafeReleaseNULL(battery); return false; }
-    battery->initPackSerial();
+    battery->initPackSerial(b.layout == PbmLayoutSoccp);
     if (!battery->attach(owner)) { battery->release(); return false; }
     const bool newPack = battery->apply(b, c, view, now);
     if (newPack) battery->registerPack();

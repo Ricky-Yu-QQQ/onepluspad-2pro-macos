@@ -33,6 +33,30 @@ static inline int erhai_battery_receive(PbmState *state, const uint8_t *data, ui
     return PbmIgnored;
 }
 
+/* SM8845 QBG: OEM_READ_BUFFER (oplus_hal_adsp.h:41-49,135-145 and .c:447-456,6814-6827).
+ * This gives a cycle count separately from the scalar GETs. Not a PD or charge command. */
+#define IVY_READ_BUFFER 0x10000u
+static inline void ivy_cycle_request(uint8_t out[16])
+{
+    pbat_put32(out, PBM_OWNER);
+    pbat_put32(out + 4, PBM_TYPE_REQUEST);
+    pbat_put32(out + 8, IVY_READ_BUFFER);
+    pbat_put32(out + 12, 512);
+}
+
+static inline int ivy_read_cycles(PbmState *b, const uint8_t *bytes, unsigned len)
+{
+    if (!bytes || len != 528 || pbat_le32(bytes) != PBM_OWNER || pbat_le32(bytes + 4) != PBM_TYPE_REQUEST ||
+        pbat_le32(bytes + 8) != IVY_READ_BUFFER) return 0;
+    const unsigned size = pbat_le32(bytes + 524);
+    if (size < 32 || size > 512 || (size & 3)) return 0;
+    const uint32_t count = pbat_le32(bytes + 12 + 7 * 4);
+    if (count > INT32_MAX) return 0;
+    b->value[PbmCycles] = (int32_t)count;
+    b->valid |= pagani_bm_bit(PbmCycles);
+    return 1;
+}
+
 /* OPLUS READ_PDOS. The first two words are PPS imax/vmax, followed by raw
  * source objects in wire order. The advertised list alone is never a contract. */
 #define ERHAI_READ_PDOS 0x10004u

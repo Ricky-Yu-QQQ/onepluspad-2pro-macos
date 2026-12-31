@@ -91,6 +91,14 @@ reset = 161
 
 # alor-reserved-memory.dtsi and alor.dtsi. SoCCP starts before the OS
 # and is not part of the ADSP image loader on this platform.
+# Project 25928 CN, oplus-chg-ivy-common.dtsi:89-105,421-425 and oplus-chg-ivy-qbg.dtsi.
+# Virtual-gauge capacity, not a battery health estimate. No charger control parameters.
+[battery]
+gauge = "qbg"
+series = 1
+capacity_mah = 8000
+interval_ms = 5000
+
 [adsp]
 image_base = 0x9f100000
 image_size = 0x04b00000

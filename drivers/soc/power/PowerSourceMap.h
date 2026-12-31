@@ -49,9 +49,26 @@ inline const char *adapterDescription(AdapterKind k) {
     }
 }
 
+// The stock SoCCP path has no generic PRESENT, STATUS or FCC read. Only a complete
+// internal-gauge sample is eligible for publication, in particular for reserve decisions.
+inline bool qbgSample(const PbmState &b) {
+    const int fields[] = {PbmCapacity, PbmVoltage, PbmCurrent, PbmTemperature, PbmChargeCounter,
+                          PbmUsbOnline, PbmUsbVoltage, PbmUsbCurrent};
+    for (int field : fields) if (!pagani_bm_has(&b, field)) return false;
+    const auto *v = b.value;
+    // GAUGE_INVALID_TEMP is -400 deci-C after rounding the wire value to the nearest ten.
+    return v[PbmCapacity] >= 0 && v[PbmCapacity] <= 10000 && v[PbmChargeCounter] >= 0 &&
+        v[PbmTemperature] > -3995 && v[PbmTemperature] <= 9000 &&
+        v[PbmVoltage] >= 2500000 && v[PbmVoltage] <= 5000000 && v[PbmCurrent] != INT32_MIN &&
+        (v[PbmUsbOnline] == 0 || v[PbmUsbOnline] == 1) && v[PbmUsbVoltage] >= 0 &&
+        v[PbmUsbCurrent] != INT32_MIN;
+}
+
 inline PowerValues mapPower(const PbmState &b, const Sm8750ChargeContract &c, const ChargeView &view, uint64_t now) {
     const int32_t *v = b.value;
     PowerValues p = {};
+    const bool qbg = b.layout == PbmLayoutSoccp;
+    if (qbg && !qbgSample(b)) return p;
     p.percent = (int64_t(v[PbmCapacity]) + 50) / 100;
     p.voltageMv = v[PbmVoltage] / 1000;
 #ifdef ERHAI_GAUGE_PINS
@@ -60,7 +77,9 @@ inline PowerValues mapPower(const PbmState &b, const Sm8750ChargeContract &c, co
 #else
     // The firmware's charge counter starts at 0 with every start of the ADSP, and its capacities are not the pack's.
     p.fullMah = p.designMah = kCell.capacityMah;
-    p.rawMah = int64_t(v[PbmCapacity]) * p.fullMah / 10000;
+    // GKI uses the virtual gauge's nominal capacity for both design and full. QBG
+    // supplies the measured remaining charge separately in uAh (oplus_hal_adsp.c:6705).
+    p.rawMah = qbg ? v[PbmChargeCounter] / 1000 : int64_t(v[PbmCapacity]) * p.fullMah / 10000;
 #endif
     p.valid = p.percent >= 0 && p.percent <= 100 && p.fullMah >= 4000 && p.fullMah <= 20000 &&
         p.designMah >= 4000 && p.designMah <= 20000 && p.rawMah >= 0 &&
@@ -68,15 +87,15 @@ inline PowerValues mapPower(const PbmState &b, const Sm8750ChargeContract &c, co
     p.online = view.modelKnown ? view.online : v[PbmUsbOnline] != 0;
     // The gauge's voltage is one cell's and its capacity that of all cells, but the current passes through the cells in series.
     p.amperageMa = int(-int64_t(v[PbmCurrent]) * kCell.series / 1000);
-    p.full = p.online && (view.supervised ? view.full : v[PbmStatus] == 4 || p.percent >= 100);
+    p.full = !qbg && p.online && (view.supervised ? view.full : v[PbmStatus] == 4 || p.percent >= 100);
     p.charging = p.online && !p.full && view.enabled && !view.limitHeld && (view.holding ||
-        (-int64_t(v[PbmCurrent]) > 0 && (view.supervised || view.pump || v[PbmStatus] == 1)));
+        (-int64_t(v[PbmCurrent]) > 0 && (qbg || view.supervised || view.pump || v[PbmStatus] == 1)));
     p.toEmpty = p.amperageMa < 0 ? firmwareMinutes(pagani_bm_has(&b, PbmTimeToEmpty), v[PbmTimeToEmpty]) : 65535;
     p.toFull = p.charging ? firmwareMinutes(pagani_bm_has(&b, PbmTimeToFull), v[PbmTimeToFull]) : 65535;
     p.hasCycleCount = pagani_bm_has(&b, PbmCycles) && v[PbmCycles] >= 0;
     p.cycleCount = p.hasCycleCount ? uint32_t(v[PbmCycles]) : 0;
-    p.contractKnown = p.online && sm8750_contract_fresh(&c, now);
-    if (p.online) {
+    p.contractKnown = !qbg && p.online && sm8750_contract_fresh(&c, now);
+    if (p.online && !qbg) {
         p.adapterKind = classifyAdapter(b, c, view, now, p.contractKnown);
         p.description = adapterDescription(p.adapterKind);
     }
@@ -91,7 +110,7 @@ inline PowerValues mapPower(const PbmState &b, const Sm8750ChargeContract &c, co
     } else if (p.online && view.raised) {
         p.mv = view.mv; p.ma = view.ma;
         p.watts = (uint64_t(p.mv) * p.ma + 500000ULL) / 1000000ULL;
-    } else if (p.online) {
+    } else if (p.online && !qbg) {
         p.mv = p.contractKnown && c.mv > 0 ? c.mv : v[PbmUsbVoltage] >= 3500000 ? v[PbmUsbVoltage] / 1000 : 5000;
         p.ma = p.contractKnown && c.ma > 0 ? c.ma : v[PbmUsbCurrentMax] > 0 ? v[PbmUsbCurrentMax] / 1000 :
             v[PbmUsbInputLimit] > 0 ? v[PbmUsbInputLimit] / 1000 : 500;
