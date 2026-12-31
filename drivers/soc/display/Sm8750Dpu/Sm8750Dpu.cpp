@@ -105,6 +105,11 @@ Args gArgs;
 void readArgs()
 {
   gArgs.level = bootArg("sm8750-dpu", 0);
+  if (kSurveyOnly) {
+    // Only an IOVA is known. No writes, SMMU takeover, bandwidth votes or power callbacks.
+    gArgs = {gArgs.level ? 1u : 0u, 0};
+    return;
+  }
   // B1b's levels (sm8750-dpu=2) need the survey's path, which needs the gate open: the AHB vote's rule 1 by default there (2026-11-12:
   // dpu-ahb1 passed with it; it writes nothing while CLK_ENABLE reads set, as on the tablet). Level 1 keeps 0, loads only.
   gArgs.ahbVote = bootArg("sm8750-dpu-ahb-vote", gArgs.level >= 2 ? 1 : 0);
@@ -646,25 +651,28 @@ bool Sm8750Dpu::start(IOService *provider)
          gArgs.level >= 2 ? "; then B1b (sm8750-dpu=2): the flips of sm8750-dpu-flip" : "");
   else note("level 1: loads only, nothing written%s", gArgs.level >= 2 ? "; then B1b (sm8750-dpu=2): the flips of sm8750-dpu-flip" : "");
   setProperty("sm8750-dpu", gArgs.level, 32);
-  setProperty("IOPlatformSleepAction", sleep_scanout::kPlatformActionPriority, 32);
-  setProperty("IOPlatformWakeAction", sleep_scanout::kPlatformActionPriority, 32);
+  if (!kSurveyOnly) {
+    setProperty("IOPlatformSleepAction", sleep_scanout::kPlatformActionPriority, 32);
+    setProperty("IOPlatformWakeAction", sleep_scanout::kPlatformActionPriority, 32);
 #if SM8750_DPU_COMMAND_PANEL
-  setProperty("IOPlatformPanicAction", 90000u, 32);   // the boot framebuffer on a panel that shows only what it is sent
+    setProperty("IOPlatformPanicAction", 90000u, 32);   // the boot framebuffer on a panel that shows only what it is sent
 #endif
-  dpuSlicesReadArgs();   // the survey may consult these options as soon as its thread runs
+    dpuSlicesReadArgs();   // the survey may consult these options as soon as its thread runs
+  }
   thread_t t = nullptr;
   if (kernel_thread_start(&Sm8750Dpu::thread, this, &t) != KERN_SUCCESS) {
     stage(-1, "no thread");
     return true;
   }
   thread_deallocate(t);
-  dpuSlicesStart(this);
+  if (!kSurveyOnly) dpuSlicesStart(this);
   if (gArgs.level >= 2) registerService();   // publish after the slice callouts can accept requests
   return true;
 }
 
 IOReturn Sm8750Dpu::callPlatformFunction(const OSSymbol *name, bool wait, void *p1, void *p2, void *p3, void *p4)
 {
+  if (kSurveyOnly) return IOService::callPlatformFunction(name, wait, p1, p2, p3, p4);
   IOReturn result = kIOReturnUnsupported;
 #if SM8750_DPU_COMMAND_PANEL
   if (name && name->isEqualTo("IOPlatformPanicAction")) {
@@ -728,7 +736,7 @@ void Sm8750Dpu::run()
     reportColdWords(s);
 #endif
     const int m = s.dsiRead[0] ? matchMode(viewDsi(s.dsi[0]), true) : -1;
-    panelBandwidth(m >= 0 ? scanoutKbps(kModes[m]) : gScanoutKbps);
+    if (!kSurveyOnly) panelBandwidth(m >= 0 ? scanoutKbps(kModes[m]) : gScanoutKbps);
   } else {
     stage(2, "MDSS, DPU and DSI skipped: the gate is closed (docs/drivers/dpu.md section 8: the next step)");
   }
@@ -762,5 +770,5 @@ void Sm8750Dpu::run()
   note("done: %llu MMIO loads, %llu stores%s; %u pages mapped, %u map failures", (unsigned long long)gLoads,
        (unsigned long long)gStores, gStores ? " (sm8750-dpu-ahb-vote's, GCC_DISP_AHB_CBCR only)" : "", gPageCount, gMapFailures);
   unmapAll();
-  if (gArgs.level >= 2 && s.clocks.readable) flipRun(this, s, m);   // B1b: DpuFlip.cpp, its own mappings and stores
+  if (!kSurveyOnly && gArgs.level >= 2 && s.clocks.readable) flipRun(this, s, m);   // B1b: DpuFlip.cpp, its own mappings and stores
 }

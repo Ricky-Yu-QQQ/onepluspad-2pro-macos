@@ -71,9 +71,22 @@ def generate(board):
     power = panel['power']
     command = {'video': False, 'command': True}[panel['mode']]
     hidpi = display['hidpi']
-    gop = tomllib.loads(board.with_name('gop.toml').read_text())['arm-io']['gop-display']
-    geometry = gop['u32']
-    memory = gop['u64']
+    survey = display.get('survey')
+    if survey is None:
+        gop = tomllib.loads(board.with_name('gop.toml').read_text())['arm-io']['gop-display']
+        geometry, memory = gop['u32'], gop['u64']
+        width, height, stride = (geometry['framebuffer-' + k] for k in ('width', 'height', 'stride'))
+        base, size = (memory['framebuffer-' + k] for k in ('base', 'size'))
+    else:
+        # A bootloader's scanout IOVA is enough to decode a pipe. No physical address is implied.
+        if (not command or links != 1 or 'external' in display or board.with_name('gop.toml').exists()
+                or 'identity' in panel or 'brightness' in panel or len(panel['modes']) != 1 or 'switch' in panel['modes'][0]):
+            raise ValueError('[display.survey] requires an inherited command link without GOP or panel commands')
+        width, height = panel['active']
+        base, size, stride = survey['iova'], survey['bytes'], survey['stride']
+        if not (width > 0 and height > 0 and stride >= width * 4 and stride % 4 == 0 and size >= height * stride
+                and base > 0 and base % 4096 == 0 and base + size <= 1 << 32):
+            raise ValueError('[display.survey] invalid scanout window or stride')
 
     backing = [(2 * w, 2 * h) for w, h in hidpi['logical_sizes']]
     max_render_w = (max(w for w, _ in backing) + 127) & ~127
@@ -93,13 +106,15 @@ def generate(board):
 
     lines = ['// SPDX-License-Identifier: BSD-2-Clause-Patent', '#pragma once',
              '#include <stdint.h>', f'#define ERHAI_DPU_PANEL_NAME {json.dumps(panel["model"])}',
-             f'#define SM8750_DPU_COMMAND_PANEL {int(command)}', *external(display, links), 'namespace sm8750dpu {']
+             f'#define SM8750_DPU_COMMAND_PANEL {int(command)}',
+             f'#define SM8750_DPU_PANEL_CONTROL {int(command and survey is None)}',
+             *external(display, links), 'namespace sm8750dpu {']
+    lines.append(f'constexpr bool kSurveyOnly = {"true" if survey is not None else "false"};')
     lines.append(f'constexpr unsigned kPanelLinks = {links};')
     lines.append(f'constexpr bool kPanelCommand = {"true" if command else "false"};')
-    for name, field in [('kPanelWidth', 'width'), ('kPanelHeight', 'height'), ('kSplashStride', 'stride')]:
-        lines.append(f'constexpr uint32_t {name} = {geometry["framebuffer-" + field]};')
-    for name, field in [('kSplash', 'base'), ('kSplashBytes', 'size')]:
-        lines.append(f'constexpr uint64_t {name} = {memory["framebuffer-" + field]:#x}ULL;')
+    lines += [f'constexpr uint32_t kPanelWidth = {width};', f'constexpr uint32_t kPanelHeight = {height};',
+              f'constexpr uint32_t kSplashStride = {stride};', f'constexpr uint64_t kSplash = {base:#x}ULL;',
+              f'constexpr uint64_t kSplashBytes = {size:#x}ULL;']
     # IOMFB DisplayAttributes encodes each CIE xy coordinate in unsigned 16.16.
     for name in ('Red', 'Green', 'Blue', 'White'):
         x, y = panel['chromaticity'][name.lower()]
@@ -128,7 +143,9 @@ def generate(board):
         hfp, hsync, hbp = mode['horizontal_per_link']
         row = (mode['hz'], links * hfp, links * hsync, links * hbp, *mode['vertical'])
         lines.append('  {' + ', '.join(map(str, row)) + '},')
-    lines += ['};', *(command_mode(panel) if command else cold_start(panel))]
+    lines.append('};')
+    if survey is None:
+        lines += command_mode(panel) if command else cold_start(panel)
     return '\n'.join([*lines, '} // namespace sm8750dpu', ''])
 
 

@@ -40,7 +40,7 @@
 #include "Sm8750DisplayFollow.h"
 #include "SleepScanout.h"
 #include "DpuCold.h"
-#if SM8750_DPU_COMMAND_PANEL
+#if SM8750_DPU_PANEL_CONTROL
 #include "DpuBacklight.h"
 #include "DpuCommandPanel.h"
 #endif
@@ -203,7 +203,7 @@ struct Shared {
   panel::RequestGate panelGate;
   bool panelBusy = false, panelDone = false;
   IOReturn panelResult = kIOReturnNotReady;
-#if SM8750_DPU_COMMAND_PANEL
+#if SM8750_DPU_PANEL_CONTROL
   uint32_t level = kBrightnessDefault;      // the brightness wanted, and whether the display is to be lit at all
   bool lit = true;
   uint32_t lightAsked = 0, lightDone = 0;   // requests so far, and the last one the panel follows
@@ -303,7 +303,7 @@ void nightShiftUpdate(bool replay, const char *why)
 }
 
 // ------------------------------------------------------------------------------------------------------------- the panel
-#if SM8750_DPU_COMMAND_PANEL
+#if SM8750_DPU_PANEL_CONTROL
 constinit panel::CommandPanel<KernelIo, PanelLink> gPanel(gIo, gLink);
 int64_t gLevelShown = -1;   // the last level the panel took, -1 when it may show another
 
@@ -410,7 +410,7 @@ void serve()
     displayPowerTake();
     // The panel first, then the colour, so that the display comes back with it, then the answer to the waiting copy thread.
     bool panelOk = true;
-#if SM8750_DPU_COMMAND_PANEL
+#if SM8750_DPU_PANEL_CONTROL
     if (want >= 0) panelOk = want ? panelWake() : gAsleep || panelSleep();
     lightUpdate();
 #endif
@@ -427,7 +427,7 @@ void serve()
         publishedCorrections = nightCorrections;
       }
     }
-#if SM8750_DPU_COMMAND_PANEL
+#if SM8750_DPU_PANEL_CONTROL
     if (want >= 0) {
       IOLockLock(gLock);
       const bool undoLateSleep = gS.panelGate.undoLateSleep(want, gAsleep);
@@ -492,7 +492,7 @@ void worker(void *, wait_result_t)
     gService->setProperty("sm8750-dpu-night-shift-correction-calls", uint64_t(0), 32);
     note("night shift: %s (dspps %x, lms %02x)", gPccBroken ? "PCC base unavailable" : "captured base PCC", gPath.dspps, gPath.lms);
   }
-#if SM8750_DPU_COMMAND_PANEL
+#if SM8750_DPU_PANEL_CONTROL
   sm8750_dpu_slices_stage = 5;
   panelStart();
 #endif
@@ -500,7 +500,7 @@ void worker(void *, wait_result_t)
   note("slices: serving (Night Shift %s, panel %s)", gA.nightShift && !gPccBroken ? "on" : "off", kPanelCommand ? "on" : "off");
   publish();
   IOLockLock(gLock);
-  gS.panelGate.ready = kPanelCommand;
+  gS.panelGate.ready = SM8750_DPU_PANEL_CONTROL;
   IOLockUnlock(gLock);
   serve();
 }
@@ -515,7 +515,7 @@ bool dpuSlicesWanted()
   return gA.wanted();
 }
 
-#if SM8750_DPU_COMMAND_PANEL
+#if SM8750_DPU_PANEL_CONTROL
 IOReturn panelLight(bool power, uint32_t value, bool wait)
 {
   IOLockLock(gLock);

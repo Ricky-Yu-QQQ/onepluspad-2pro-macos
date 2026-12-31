@@ -1,10 +1,18 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // Alor hardware facts are checked in physical coordinates, independent of the driver offsets.
 #include "flip_rig.h"
+#include "DpuSliceArgs.h"
 #include "../../dpu/SleepScanout.h"
 #include <cassert>
 
-static_assert(kPanelLinks == 1 && kPanelCommand);
+static_assert(kPanelLinks == 1 && kPanelCommand && kSurveyOnly && !SM8750_DPU_PANEL_CONTROL && !kExternal);
+static_assert(kPanelWidth == 1680 && kPanelHeight == 2520 && kSplashStride == 6720);
+static_assert(kSplash == 0xfc800000 && kSplashBytes == 0x02b00000);
+static_assert(kDscMinor == 2 && kDscBpc == 10 && kDscBpp == 8 && kDscBlockPrediction);
+static_assert(kSliceWidth == 840 && kSliceHeight == 24 && kSlicesPerLink == 2);
+static_assert(sizeof kModes / sizeof kModes[0] == 1 && kModes[0].hz == 120 && modeVtotal(kModes[0]) == 2688);
+static_assert(kModes[0].hfp == 64 && kModes[0].hsync == 32 && kModes[0].hbp == 48);
+static_assert(kPanelSleepInMs == 120 && kPanelSleepOutMs == 120 && kPanelDisplayOffMs == 10);
 static_assert(kMdp + kMdpBytes == 0x099c8800 && kVbif == 0x09b16000 && kRegDma == 0x09b60000);
 static_assert(kCtlCount == 6 && kLmCount == 8 && kDsppCount == 4 && kDscCount == 2 && kIntfCount == 4);
 static_assert(kPipeCount == 10 && kUcsc[0] == 0x1600 && kUcsc[1] == 0x3600);
@@ -102,6 +110,11 @@ static void noThirdDscCore()
 
 int main()
 {
+  const auto args = slices::readStartupArgs([](const char *name, uint32_t *value, size_t) {
+    *value = !strcmp(name, "native-gop-display-night-shift") ? 1 : 2;
+    return true;
+  });
+  assert(!args.wanted());
   gates();
   noThirdDscCore();
   puts("Alor DPU: clock gates, register ranges and external DSC refusal passed");

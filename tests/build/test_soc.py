@@ -34,6 +34,31 @@ class PlatformBuild(unittest.TestCase):
         return (self.build['kernel_version'](), self.build['kernel_toolchain_version'](),
                 self.build['audio_tools']()['compiler_inputs']('policy'))
 
+    def test_display_survey_excludes_unconfirmed_panel_and_gop(self):
+        generate = runpy.run_path(str(ROOT / 'drivers/soc/display/dpu/board-header.py'))['generate']
+        board = self.root / 'board.toml'
+        cfg = (IVY / 'board.toml').read_text()
+        board.write_text(cfg)
+        header = generate(board)
+        for key in ('kPanelIdentity', 'kModeSwitch', 'kLuminance', 'kBrightnessDefault'):
+            self.assertNotIn(key, header)
+        for field in ('identity = [[10,156]]', 'brightness = {}', 'switch = [[0x60, 0]]',
+                      'stride = 6719', 'bytes = 4096', 'iova = 0xfffffffc'):
+            with self.subTest(field=field):
+                key = field.partition(' ')[0]
+                if key in ('identity', 'brightness', 'switch'):
+                    section = '[[display.panel.modes]]' if key == 'switch' else '[display.panel]'
+                    mutation = cfg.replace(section, section + '\n' + field)
+                else:
+                    mutation = '\n'.join(field if line.startswith(key + ' = ') else line for line in cfg.splitlines())
+                board.write_text(mutation)
+                with self.assertRaisesRegex(ValueError, 'display.survey'):
+                    generate(board)
+        board.write_text(cfg)
+        (self.root / 'gop.toml').touch()
+        with self.assertRaisesRegex(ValueError, 'display.survey'):
+            generate(board)
+
     def test_compile_only_cli(self):
         cli = [sys.executable, ROOT / 'tools/build', '--board-dir', IVY, '--output', self.root]
         inputs = ['--inputs', self.root]

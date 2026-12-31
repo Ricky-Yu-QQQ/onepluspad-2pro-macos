@@ -11,7 +11,7 @@ struct SliceArgs {
   bool nightShift = false;
   unsigned ahbVote = 0;   // sm8750-dpu-ahb-vote: 1 = the gate's Linux rule for GCC's display AHB (DpuAhbVote.h)
 
-  bool wanted() const { return kPanelCommand || nightShift; }
+  bool wanted() const { return !kSurveyOnly && (kPanelCommand || nightShift); }
 };
 
 template <class ReadNumber>

@@ -1353,7 +1353,7 @@ name = "display-alor"
 paths = ["drivers/soc/display/", "drivers/common/include/Sm8750DpuOutput.h", "boards/opd2515/"]
 run = '''
 d=drivers/soc/display
-python3 "$d/dpu/board-header.py" "$d/tests/command-panel/board.toml" "$OUT/ErhaiDpuBoard.h"
+python3 "$d/dpu/board-header.py" boards/opd2515/board.toml "$OUT/ErhaiDpuBoard.h"
 c++ -std=c++20 -DXNU_SOC_SM8845=1 -I"$OUT" -Idrivers/common/include -I"$d/Sm8750Dpu" -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all "$d/Sm8750Dpu/tests/alor_host.cpp" -o "$OUT/t"
 "$OUT/t"
 '''

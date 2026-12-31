@@ -28,6 +28,12 @@ class MiniHardware(unittest.TestCase):
         self.assertEqual(self.nodes['chosen'][0]['chip-id'], struct.pack('<I', 0x6050))
         self.assertEqual(self.nodes['psci'][0]['method'], b'smc\0')
 
+    def test_scanout_window_is_not_a_physical_gop(self):
+        self.assertFalse((REPO / 'boards/opd2515/gop.toml').exists())
+        self.assertNotIn(b'framebuffer-base', self.adt)
+        self.assertNotIn(b'framebuffer-size', self.adt)
+        self.assertNotIn(struct.pack('<QQ', 0xfc800000, 0x02b00000), self.adt)
+
     def test_affinity(self):
         cpus = self.nodes['cpus'][1]
         self.assertEqual(len(cpus), 8)
