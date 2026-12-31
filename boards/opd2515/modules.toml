@@ -5,7 +5,7 @@ firmware = "../../firmware/vendor/opd2515"
 pins = "../../pins"
 modules = [
     "ARMPlatformStandIn", "Sm8750Gpu", "Sm8750Thermal", "NativeUfs", "NativeRamBlock",
-    "NativeGopDisplay", "Sm8750Dpu", "ErhaiButtons", "IvyTouchPins", "ErhaiAdsp", "IvyBattery", "Sm8750Policy",
+    "NativeGopDisplay", "Sm8750Dpu", "ErhaiButtons", "IvyTouchPins", "Sm8750Dwc3", "ErhaiAdsp", "IvyBattery", "Sm8750Policy",
 ]
 
 [group.touch]

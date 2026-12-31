@@ -93,6 +93,16 @@ reset = 161
 # and is not part of the ADSP image loader on this platform.
 # Project 25928 CN, oplus-chg-ivy-common.dtsi:89-105,421-425 and oplus-chg-ivy-qbg.dtsi.
 # Virtual-gauge capacity, not a battery health estimate. No charger control parameters.
+# No overrides on pm7550ba_eusb2_repeater (alor-pm7550ba-pmd802x.dtsi:151-160).
+[usb.repeater]
+tuning = []
+
+[usb.gadget]
+# Upstream descriptor build inputs only. Locally administered prefix + ASCII "2515".
+# Only an explicit level-1 probe is available, without USB interfaces or networking.
+name = "ivy"
+mac = "02:32:35:31:35"
+
 [battery]
 gauge = "qbg"
 series = 1

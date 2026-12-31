@@ -3,6 +3,7 @@
 import argparse
 import contextlib
 import io
+import json
 import os
 from pathlib import Path
 import runpy
@@ -236,11 +237,51 @@ class PlatformBuild(unittest.TestCase):
             for provider, consumer in [('ARMPlatformStandIn', 'Sm8750Gpu'), ('Sm8750Gpu', 'Sm8750Thermal'),
                                        ('Sm8750Thermal', 'NativeUfs'), ('NativeUfs', 'NativeRamBlock'),
                                        ('NativeGopDisplay', 'Sm8750Dpu'), ('Sm8750Dpu', 'ErhaiButtons'),
-                                       ('ErhaiButtons', 'IvyTouchPins'), ('NativeUfs', 'ErhaiAdsp'),
+                                       ('ErhaiButtons', 'IvyTouchPins'), ('IvyTouchPins', 'Sm8750Dwc3'),
+                                       ('Sm8750Dwc3', 'ErhaiAdsp'), ('NativeUfs', 'ErhaiAdsp'),
                                        ('ErhaiAdsp', 'IvyBattery'), ('IvyBattery', 'Sm8750Policy')]:
                 self.assertLess(modules.index(provider), modules.index(consumer))
             self.assertNotIn('ErhaiBootMailbox', modules)
         link.assert_called_once_with(self.root, self.root, False)
+
+    def test_usb_manifest_rejects_partial_host_or_alor_host_before_filtering(self):
+        names = ['Sm8750Dwc3', 'Sm8750UsbHost', 'Sm8750UsbHostStackA2', 'Sm8750XhciHost']
+        manifest = self.board / 'modules.toml'
+        original = manifest.read_text()
+        with patch.dict(os.environ, BOARD_DIR=str(self.board)):
+            for mask in range(2, 16):
+                modules = ', '.join(f'"{name}"' for i, name in enumerate(names) if mask & 1 << i)
+                manifest.write_text(original.replace('"Sm8750Dwc3"', modules))
+                with self.subTest(mask=mask), self.assertRaisesRegex(ValueError, 'USB host|DWC3 survey'):
+                    self.build['driver_groups']()
+
+    def test_usb_device_does_not_build_host_or_match_a_keyboard_on_ivy(self):
+        keys = []
+        for board, host in [(IVY, False), (ROOT / 'boards/erhai', True)]:
+            with patch.dict(os.environ, BOARD_DIR=str(board)):
+                self.assertIn('usb', self.build['driver_groups']())
+                keys.append(self.build['usb_version']())
+                artifacts = self.build['_driver_artifacts'](self.root, 'usb')
+                files = {path.name for _, path in artifacts}
+                expected = {'Sm8750Dwc3', 'Sm8750Dwc3.json'}
+                if host:
+                    expected.update({'Sm8750UsbHost', 'Sm8750XhciHost', 'Sm8750UsbHost.json',
+                                     'Sm8750XhciHost.json', 'Sm8750UsbHostStackA2.json'})
+                self.assertEqual(files, expected)
+                usb = runpy.run_path(str(ROOT / 'tools/build-support/drivers.py'))['usb_driver']
+            build = usb.__globals__['compile_driver']
+            stage = self.root / board.name
+            stage.mkdir()
+            host_build = unittest.mock.Mock()
+            with patch.dict(usb.__globals__, INCLUDE=stage, MACOS_SDK=stage / 'absent',
+                            stage_common_headers=unittest.mock.Mock(), _compile_objects=unittest.mock.Mock(),
+                            compile_driver=lambda *a, **kw: build(*a, **kw, destination=stage), usb_host=host_build):
+                usb()
+            self.assertEqual(host_build.call_count, int(host))
+            spec = json.loads((stage / 'Sm8750Dwc3.json').read_text())
+            self.assertIn('Sm8750Dwc3', spec['personalities'])
+            self.assertEqual('Sm8750UsbHIDEventDriver' in spec['personalities'], host)
+        self.assertNotEqual(*keys)
 
     def test_partial_driver_cache_keeps_desktop_abi_for_radio_and_usb(self):
         prepare = self.build['ensure_driver_compile_env']

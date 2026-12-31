@@ -779,6 +779,17 @@ class ScopedKeysAndInputVerificationTest(unittest.TestCase):
             self.assertNotEqual(build_mod['usb_version'](), u0, f'{rel} did not invalidate usb_version()')
             p.write_text(orig)
 
+    def test_collection_tracks_ir0_routing_without_a_usb_host(self):
+        repo = cloned_repo(self.root, ['tools', 'drivers', 'boards'])
+        with patch.dict(os.environ, BOARD_DIR=str(repo / 'boards/opd2515')):
+            build = runpy.run_path(str(repo / 'tools/build'))
+            self.assertFalse(build['board_files']()['USB_HOST'])
+            versions = {'usb': build['usb_version']()}
+            before = build['collection_link_version'](False, '0' * 64, versions)
+            route = repo / 'drivers/soc/usb/host/tooling/k27/xhci-abi.py'
+            route.write_text(route.read_text() + '\n')
+            self.assertNotEqual(before, build['collection_link_version'](False, '0' * 64, versions))
+
     def test_touch_key_tracks_board_header_script(self):
         repo = cloned_repo(self.root, ['tools', 'drivers'])
         build_mod = runpy.run_path(str(repo / 'tools/build'))
