@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ricky-Yu-QQQ <196549440+Ricky-Yu-QQQ@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 02:52:07 +0800
+Subject: [PATCH] arm64: export shared SPMI, PDC and RTC headers for native
+ driver builds
+
+The PMIC interrupt route and address map have to agree on both sides
+of suspend. Expose the existing interfaces through the arm64 private
+build headers used by the kext recipes. Keep the public and framework
+installation lists untouched.
+
+Co-Authored-By: GPT-6 <noreply@openai.com>
+
+diff --git a/osfmk/arm64/Makefile b/osfmk/arm64/Makefile
+index 60f4224..21e742b 100644
+--- a/osfmk/arm64/Makefile
++++ b/osfmk/arm64/Makefile
+@@ -46,6 +46,9 @@ INSTALL_SF_MD_LCL_LIST = \
+ 
+ # Headers used to compile xnu
+ EXPORT_MD_LIST = \
++	qcom_spmi.h \
++	sm8750_pdc.h \
++	sm8750_rtc.h \
+ 	cpc_arm64.h \
+ 	hv_hvc.h \
+ 	lowglobals.h \
