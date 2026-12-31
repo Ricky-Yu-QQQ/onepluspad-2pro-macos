@@ -26,8 +26,31 @@ namespace {
 uint32_t ringMem[8192],memptrs[1024];
 #if defined(XNU_SOC_SM8845)
 constexpr uint32_t expectedGmem=0x02600000, expectedMode=0x80080000;
+static_assert(A830_PREEMPT_RECORD_BYTES==0x39f000);
+
+/* KGSL adreno.c:124-177. The staged SQE omits the leading file word. The
+ * table must fit inside the image, not merely the page-rounded mapping. */
+bool alorRecord(const uint8_t *data,size_t copied)
+{
+    auto word=[data](size_t i) {uint32_t v;std::memcpy(&v,data+4*i,4);return v;};
+    size_t words=copied/4;
+    if(words<7 || (word(5)&0xffffff)!=0xadded)return false;
+    size_t base=word(6)&0xffffff;
+    if(base>words || words-base<4 || word(base)!=2)return false;
+    unsigned count=word(base+1)>>16, stride=word(base+1)&0xffff;
+    if(stride!=3 || count>(words-base-4)/stride)return false;
+    unsigned matches=0;
+    for(unsigned n=0;n<count;++n) {
+        size_t entry=base+4+n*stride;
+        if((word(entry)>>16)!=0x8009)continue;
+        if(word(entry+1)!=1276 || word(entry+2)!=16)return false;
+        ++matches;
+    }
+    return matches==1;
+}
 #else
 constexpr uint32_t expectedGmem=0x0c000000, expectedMode=0x00080000;
+static_assert(A830_PREEMPT_RECORD_BYTES==0xd38000);
 #endif
 struct Write {uint32_t reg,value,pipe;bool locked,secure;};
 struct Event {char kind;uint32_t reg;bool locked;};          /* 'w' write, 'r' read, 'b' barrier, in program order */
@@ -254,6 +277,15 @@ int main()
 {
     unsigned cases=0;
 #if defined(XNU_SOC_SM8845)
+    {
+        uint32_t words[]={0,0,0,0,0,0x10added,0x1000007,2,0x10003,0,0,0x80090000,1276,16};
+        auto *data=reinterpret_cast<const uint8_t *>(words);
+        CHECK(alorRecord(data,sizeof words));
+        for(size_t n=0;n<sizeof words;++n)CHECK(!alorRecord(data,n));
+        ++words[12];CHECK(!alorRecord(data,sizeof words));
+        --words[12];words[6]=0xffffff;CHECK(!alorRecord(data,sizeof words));
+        ++cases;
+    }
     for(unsigned mask:{3u,5u,6u}) {
         reset();NativeAdrenoRing r;A830Cp cp;A830CpIo io=cpio;
         io.first_slice=alorTopology(0x44030a00,mask).firstSlice;
@@ -591,6 +623,9 @@ int main()
             for(auto b:buffer)CHECK(b==0xee);
             CHECK(A830Cp::stageMicrocode(bytes.data(),bytes.size(),buffer.data(),buffer.size(),&copied)==kIOReturnSuccess &&
                   copied==image.image && !std::memcmp(buffer.data(),bytes.data()+4,copied));
+#if defined(XNU_SOC_SM8845)
+            if(dir && &image==images)CHECK(alorRecord(buffer.data(),copied));
+#endif
             for(size_t i=copied;i<buffer.size();++i)CHECK(buffer[i]==0);
         }
         ++cases;

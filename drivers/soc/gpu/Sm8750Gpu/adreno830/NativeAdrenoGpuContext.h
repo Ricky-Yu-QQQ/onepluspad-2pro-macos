@@ -20,7 +20,7 @@
  *   amble    0x305000  0x1000   what the CP runs when it leaves a ring; privileged read-only
  *   probe    0x306000  0x1000   the page of the self-test at each start (Adreno830Start.cpp maps it)
  *   memptrs  0x310000  0x1000   msm_rbmemptrs layout: +0 rptr, +4 fence, +8 bv_rptr, +12 bv_fence; privileged read/write; one per ring
- *   record   0x400000  0xD38000 where the CP keeps a ring while it runs another; privileged read/write; one per ring, every 0xE00000
+ *   record   0x400000  A830_PREEMPT_RECORD_BYTES where the CP keeps a ring while it runs another; privileged read/write; one per ring, every 0xE00000
  * Every buffer is GPU non-cacheable outer shareable and CPU write-combined (ARCHITECTURE 4.14.1). Nothing is torn down. */
 enum : uint64_t {
     GpuSqeIova=0x100000, GpuAqeIova=0x180000, GpuRingIova=0x200000, GpuPwrupIova=0x301000, GpuScratchIova=0x302000,

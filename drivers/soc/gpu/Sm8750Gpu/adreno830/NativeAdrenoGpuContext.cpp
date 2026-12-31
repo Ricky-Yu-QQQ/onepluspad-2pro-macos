@@ -19,6 +19,7 @@ static Layout layoutOf(unsigned buffer)
     if(buffer<GpuBufferRecord)return {GpuMemptrsIova+ring*GpuPageSize,GpuPageSize,ReadWrite};
     return {GpuRecordIova+ring*GpuRecordStride,A830_PREEMPT_RECORD_BYTES,ReadWrite};
 }
+static_assert(A830_PREEMPT_RECORD_BYTES%GpuPageSize==0,"the GPU maps whole pages");
 static_assert(A830_PREEMPT_RECORD_BYTES<=GpuRecordStride && GpuRecordIova+uint64_t(GpuRings::Count)*GpuRecordStride<=GpuGmemIova,"the records end before the GMEM");
 /* The input size a stage-1 context can take, from IDR2.UBS (bits 11:8, {32,36,40,42,44,48}): the bound the kit's encoder checks the
  * context's input bits against (ArmSmmu4KEncodeContext). IDR2.IAS (bits 3:0) is the stage-2 input size and bounds nothing here. 0 for

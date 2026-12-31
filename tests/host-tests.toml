@@ -598,7 +598,7 @@ cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-rec
 # The core's own tests on the machine of adreno830/tests/GpuMachine.h, then what only the Adreno 830's rings do, and the display's scaler.
 [[test]]
 name = "gpu-device"
-paths = ["drivers/soc/gpu/", "drivers/common/include/Sm8750GpuScale.h", "pins/turnipmetal.lock.toml", "tools/build-support/turnipmetal.py"]
+paths = ["drivers/soc/gpu/", "drivers/board/opd2515/gpu/", "drivers/common/include/Sm8750GpuScale.h", "pins/turnipmetal.lock.toml", "tools/build-support/turnipmetal.py"]
 needs = ["TURNIPMETAL"]
 run = '''
 t=$(tools/build-support/turnipmetal.py "$OUT")
@@ -619,8 +619,15 @@ for f in "$t"/tests/kernel/{gpu-device,sparse-memory}.cpp drivers/soc/gpu/tests/
   # leaves the ASan fill intact. Use the model's initial zero fill there.
   ASAN_OPTIONS=detect_leaks=0${darwin_fill:-} "$OUT/t"
 done
-c++ -std=c++23 $flags -DXNU_SOC_SM8845=1 drivers/soc/gpu/tests/a830-scale.cpp "$OUT/obj/"*.o -pthread -o "$OUT/scale-alor"
-ASAN_OPTIONS=detect_leaks=0${darwin_fill:-} "$OUT/scale-alor"
+# Compile the machine and its rings for the same record size on Alor.
+flags="$flags -DXNU_SOC_SM8845=1 -Idrivers/board/opd2515/gpu"
+for f in "$a"/{A830Rings,NativeAdrenoRing,NativeAdrenoSmmuContext}.cpp; do
+  c++ -std=c++23 $flags -c "$f" -o "$OUT/obj/$(basename "$f" .cpp).o"
+done
+for f in "$t/tests/kernel/gpu-device.cpp" drivers/soc/gpu/tests/{a830-rings,a830-scale}.cpp; do
+  c++ -std=c++23 $flags "$f" "$OUT/obj/"*.o -pthread -o "$OUT/t"
+  ASAN_OPTIONS=detect_leaks=0${darwin_fill:-} "$OUT/t"
+done
 '''
 
 [[test]]

@@ -269,7 +269,13 @@ static inline uint32_t a830FaultReadSlice(uint32_t reg,uint32_t first)
 #define A8XX_CP_CONTEXT_SWITCH_CNTL_SKIP_SAVE_RESTORE (1u << 9)
 /* 级别 1、存 GMEM、跳过静态寄存器 [LNX a6xx_preempt_init][KGSL gen8_preemption_trigger] */
 #define A830_CP_CONTEXT_SWITCH_CNTL_VALUE 0x00000341u
+#if defined(XNU_SOC_SM8845)
+/* KGSL adreno-gpulist.h:4026 and adreno.c:159-172. SQE v0.2 supplies 1276 KiB plus
+ * the full 2432 KiB GMEM. Keep this maximum even on ring 0 and reduced-slice parts. */
+#define A830_PREEMPT_RECORD_BYTES       (3708u * 1024u)
+#else
 #define A830_PREEMPT_RECORD_BYTES       (13536u * 1024u)   /* [LNX a8xx_catalog.c A830 preempt_record_size][KGSL GEN8_CP_CTXRECORD_SIZE_IN_BYTES] */
+#endif
 #define A830_PREEMPT_RECORD_MAGIC       0xAE399D6Eu    /* [LNX A6XX_PREEMPT_RECORD_MAGIC][KGSL GEN8_CP_CTXRECORD_MAGIC_REF] */
 #define A830_PREEMPT_SMMU_INFO_MAGIC    0x241350D5u    /* [LNX GEN7_CP_SMMU_INFO_MAGIC][KGSL GEN8_CP_SMMU_INFO_MAGIC_REF] */
 #define A830_PREEMPT_SMMU_INFO_ASID     0xDECAFBADu    /* CP 不看这一项 [LNX preempt_init_ring][KGSL gen8_preemption_start] */
