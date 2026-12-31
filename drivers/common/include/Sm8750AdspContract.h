@@ -25,7 +25,8 @@ extern "C" {
 
 /* ---- GLINK channels (UniXNU-sheng's ShengAdsp client interface, renamed) ----
  * A client registers a channel by name at any time (before or after the DSP is up) and gets its state and messages through callbacks.
- * Six channels in all: Sm8750Power's IPCRTR and PMIC_RTR_ADSP_APPS, then four for clients (audio's adsp_apps, the sensors'
+ * Six channels in all: IPCRTR and the platform PMIC channel (SM8750 PMIC_RTR_ADSP_APPS, SM8845 PMIC_RTR_SOCCP_APPS),
+ * then four for clients (audio's adsp_apps, the sensors'
  * fastrpcglink-apps-dsp, two spare). A name already registered is refused. */
 #define SM8750_ADSP_MAX_MESSAGE 1056u   /* one message, either way: 1024 bytes of QRTR data and its 32-byte header */
 #define SM8750_ADSP_CHANNELS 6u
@@ -40,7 +41,8 @@ typedef struct {
  * (otherwise we answer the DSP's open). Returns null when the name is taken, the slots are full or memory is short. */
 Sm8750AdspChannel *sm8750_adsp_channel(const char *name, uint32_t intent_size, uint32_t intent_count, int initiator,
                                      const Sm8750AdspClient *client, void *context);
-/* Queues one message (at most SM8750_ADSP_MAX_MESSAGE bytes): 0 queued, -1 queue full or too big, -2 bad arguments. */
+/* Queues one message (at most SM8750_ADSP_MAX_MESSAGE bytes): 0 queued, -1 unavailable/full/too big, -2 bad arguments.
+ * SM8845 power sends are accepted only while their independent SoCCP channel is up. DOWN cancels queued requests. */
 int sm8750_adsp_send(Sm8750AdspChannel *channel, const void *data, uint32_t length);
 
 /* ---- QRTR client ports on Sm8750Power's IPC router (the IPCRTR channel) ----

@@ -5,7 +5,7 @@
 #include "AlorSoccp.h"
 
 struct PeerFixture {
-    static constexpr unsigned base = 0x1000, toc = 0x11000;
+    static constexpr unsigned base = 0x1000, toc = 0x21000;
     uint32_t ram[(toc + 0x1000) / 4] = {};
     QcomSmem mem = {reinterpret_cast<uint8_t *>(ram), sizeof ram};
     QcomSmemPartition part = {};

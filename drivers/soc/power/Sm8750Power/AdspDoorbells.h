@@ -18,6 +18,7 @@ constexpr uint32_t kClientSoccp = 13;
 constexpr Doorbell kDoorbells[] = {
 #if defined(XNU_SOC_SM8845)
     {ipccId(kClientSoccp, kSignalSmp2p), kEvSmp2p},
+    {ipccId(kClientSoccp, kSignalGlinkQmp), kEvGlink},
 #endif
     {ipccId(kClientLpass, kSignalSmp2p), kEvSmp2p},
     {ipccId(kClientLpass, kSignalGlinkQmp), kEvGlink},

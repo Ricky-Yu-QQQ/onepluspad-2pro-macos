@@ -64,7 +64,7 @@ kern_return_t sm8750_rpmh_proxy_arc(uint32_t voter, uint32_t addr, uint32_t leve
 }
 
 #include "AdspDoorbells.h"
-#include "SmemGlink.h"
+#include "AdspEdges.h"
 #if defined(XNU_SOC_SM8845)
 #include "AlorSoccp.h"
 #endif
@@ -83,7 +83,7 @@ constexpr uint64_t kAdspBase = ERHAI_ADSP_IMAGE_BASE, kAdspSize = ERHAI_ADSP_IMA
 constexpr uint64_t kDtbBase = ERHAI_ADSP_DTB_BASE, kDtbSize = ERHAI_ADSP_DTB_SIZE;
 constexpr uint32_t kPasAdsp = 1, kPasDtb = 36, kRemotePid = 2, kItemIn = 443, kItemOut = 429, kItemCrash = 423, kItemGaugeAuth = 418;
 constexpr uint32_t kFatal = 1u << 0, kReady = 1u << 1, kHandover = 1u << 2;
-// Six channels: Sm8750Power's IPCRTR and PMIC_RTR_ADSP_APPS, then the clients' (Sm8750AdspContract.h); a queue of 16 messages each.
+// Six channels: IPCRTR and the board's power channel, then the clients' (Sm8750AdspContract.h).
 constexpr unsigned kClients = SM8750_ADSP_CHANNELS, kQueue = 16;
 static_assert(kClients <= QCOM_GLINK_MAX_CHANNELS, "a GLINK channel per client slot");
 constexpr uint32_t kSlowCallbackMs = 20;
@@ -138,7 +138,7 @@ QcomSmem gSmem;
 QcomSmemPartition gPart;
 QcomSmp2p gP2p;
 QcomQmp gQmp;
-SmemGlink gDsp;
+AdspEdges gEdges;
 volatile uint32_t gPending;
 bool gDoorbellsOn;
 volatile uint64_t gIrqCount, gIrqWakeups, gIrqFallbackTimeouts;
@@ -155,7 +155,7 @@ struct Sm8750AdspChannel {
     uint8_t *storage;
     QcomGlinkChannel *glink;
     Message *queue;  // kQueue slots
-    uint32_t head, count;
+    AdspQueue tx;
 };
 
 namespace {
@@ -178,8 +178,6 @@ IOLock *clientLock() {
     IOLockFree(fresh);
     return expected;
 }
-// Sm8750Power's own channels: the router (Sm8750Qrtr.c) and the charger (ErhaiPower).
-bool ownChannel(const char *name) {return !strcmp(name, "IPCRTR") || !strcmp(name, "PMIC_RTR_ADSP_APPS");}
 uint64_t nowMs() {
     uint64_t ns = 0;
     absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
@@ -297,7 +295,6 @@ void ipccPrimaryIrq(void *) {
     if (bits) wake(bits);
 }
 
-bool glinkRxPending() { return gDsp.pending(); }
 
 // Fallback hardware check used only when a bounded deadline expires without an interrupt.
 uint32_t pollHardware() {
@@ -309,7 +306,7 @@ uint32_t pollHardware() {
             wr(gIpcc, kIpccRecvClear, id);
             bits |= ipccEvent(id);
         }
-        if (glinkRxPending()) bits |= kEvGlink;
+        if (gEdges.pending()) bits |= kEvGlink;
     }
     return bits;
 }
@@ -322,7 +319,7 @@ uint32_t waitEvents(uint32_t ms) {
     if (replyLeft != UINT32_MAX && (!waitMs || replyLeft < waitMs)) waitMs = replyLeft;
 
     uint32_t bits = __atomic_exchange_n(&gPending, 0, __ATOMIC_ACQ_REL);
-    if (glinkRxPending()) bits |= kEvGlink;
+    if (gEdges.pending()) bits |= kEvGlink;
     if (bits) return bits;
 
     if (waitMs) {
@@ -333,14 +330,14 @@ uint32_t waitEvents(uint32_t ms) {
         assert_wait((event_t)(uintptr_t)&gPending, THREAD_UNINT);
     }
     bits = __atomic_exchange_n(&gPending, 0, __ATOMIC_ACQ_REL);
-    if (glinkRxPending()) bits |= kEvGlink;
+    if (gEdges.pending()) bits |= kEvGlink;
     if (bits) {
         clear_wait(current_thread(), THREAD_AWAKENED);
         return bits;
     }
     const wait_result_t r = thread_block(THREAD_CONTINUE_NULL);
     bits = __atomic_exchange_n(&gPending, 0, __ATOMIC_ACQ_REL);
-    if (glinkRxPending()) bits |= kEvGlink;
+    if (gEdges.pending()) bits |= kEvGlink;
     if (r == THREAD_AWAKENED || bits) {
         __atomic_fetch_add(&gIrqWakeups, 1u, __ATOMIC_RELAXED);
         return bits;
@@ -684,12 +681,12 @@ void logReplyExpiredDiag(uint32_t opcode, uint32_t token, uint32_t port) {
     serviceSmp2p();
     char crash[80];
     readCrashReason(crash, sizeof crash);
-    const uint32_t txH = gDsp.bus.tx.head ? *gDsp.bus.tx.head : 0xffffffffu;
-    const uint32_t txT = gDsp.bus.tx.tail ? *gDsp.bus.tx.tail : 0xffffffffu;
-    const uint32_t rxH = gDsp.bus.rx.head ? *gDsp.bus.rx.head : 0xffffffffu;
-    const uint32_t rxT = gDsp.bus.rx.tail ? *gDsp.bus.rx.tail : 0xffffffffu;
+    const uint32_t txH = gEdges.dsp.bus.tx.head ? *gEdges.dsp.bus.tx.head : 0xffffffffu;
+    const uint32_t txT = gEdges.dsp.bus.tx.tail ? *gEdges.dsp.bus.tx.tail : 0xffffffffu;
+    const uint32_t rxH = gEdges.dsp.bus.rx.head ? *gEdges.dsp.bus.rx.head : 0xffffffffu;
+    const uint32_t rxT = gEdges.dsp.bus.rx.tail ? *gEdges.dsp.bus.rx.tail : 0xffffffffu;
     say("ADSP reply timeout #%u: op=%#x tok=%u port=%#x slave=%#x tx=%u/%u rx=%u/%u broken=%u crash=\"%s\"",
-        logged, opcode, token, port, gSlave, txH, txT, rxH, rxT, gDsp.bus.broken, crash);
+        logged, opcode, token, port, gSlave, txH, txT, rxH, rxT, gEdges.dsp.bus.broken, crash);
 }
 
 void applyClients();
@@ -697,38 +694,36 @@ void pumpSends();
 uint32_t gUnknownSeen, gReturnsSeen, gReturnRetrySeen, gReturnLogs;
 bool gReturnsLogged, gReturnRecoveryLogged;
 void serviceGlink() {
-    if (!gDsp.started) return;
-    const bool agreed = gDsp.bus.version_agreed;
-    gDsp.poll(gSmem);
-    if ((gDsp.bus.broken != 0) != (gLinkTrack.broken != 0)) {
-        adsp_link_broken(&gLinkTrack, gDsp.bus.broken != 0);
+    const bool agreed = gEdges.dsp.bus.version_agreed;
+    gEdges.poll(gSmem);
+    pumpSends();
+    if (!gEdges.dsp.started) return;
+    if ((gEdges.dsp.bus.broken != 0) != (gLinkTrack.broken != 0)) {
+        adsp_link_broken(&gLinkTrack, gEdges.dsp.bus.broken != 0);
         linkChanged();
-        if (gDsp.bus.broken) {
+        if (gEdges.dsp.bus.broken) {
             erhai_adsp_charger_transport_lost();
             say("GLINK: the transport is broken (link generation %u)", gLinkTrack.generation);
         }
     }
-    pumpSends();
-    const uint32_t retired = gDsp.bus.done_retried + gDsp.bus.reply_retried;
-    const uint32_t returns = gDsp.bus.done_deferred + gDsp.bus.reply_deferred + retired;
-    const bool changed = returns != gReturnsSeen || gDsp.bus.retry_pending != gReturnRetrySeen;
+    const uint32_t retired = gEdges.dsp.bus.done_retried + gEdges.dsp.bus.reply_retried;
+    const uint32_t returns = gEdges.dsp.bus.done_deferred + gEdges.dsp.bus.reply_deferred + retired;
+    const bool changed = returns != gReturnsSeen || gEdges.dsp.bus.retry_pending != gReturnRetrySeen;
     if (!gReturnsLogged || (changed && (gReturnLogs < 8 || !(returns & 63u))) || (!gReturnRecoveryLogged && retired)) {
         say("GLINK returns: done %u deferred/%u retired, replies %u/%u, tx-full %u, retry %u [sens-ab2:rx-return-debt]",
-            gDsp.bus.done_deferred, gDsp.bus.done_retried, gDsp.bus.reply_deferred, gDsp.bus.reply_retried, gDsp.bus.tx_blocked,
-            gDsp.bus.retry_pending);
-        gReturnsLogged = true; gReturnsSeen = returns; gReturnRetrySeen = gDsp.bus.retry_pending;
+            gEdges.dsp.bus.done_deferred, gEdges.dsp.bus.done_retried, gEdges.dsp.bus.reply_deferred, gEdges.dsp.bus.reply_retried, gEdges.dsp.bus.tx_blocked,
+            gEdges.dsp.bus.retry_pending);
+        gReturnsLogged = true; gReturnsSeen = returns; gReturnRetrySeen = gEdges.dsp.bus.retry_pending;
         if (retired) gReturnRecoveryLogged = true;
         ++gReturnLogs;
     }
-    if (!agreed && gDsp.bus.version_agreed) say("GLINK: version agreed (features %#x)", gDsp.bus.features);
-    if (gDsp.bus.unknown_opens != gUnknownSeen) {
-        gUnknownSeen = gDsp.bus.unknown_opens;
-        if (strncmp(gText, "crash: ", 7)) note("open: ", gDsp.bus.unknown_names);
+    if (!agreed && gEdges.dsp.bus.version_agreed) say("GLINK: version agreed (features %#x)", gEdges.dsp.bus.features);
+    if (gEdges.dsp.bus.unknown_opens != gUnknownSeen) {
+        gUnknownSeen = gEdges.dsp.bus.unknown_opens;
+        if (strncmp(gText, "crash: ", 7)) note("open: ", gEdges.dsp.bus.unknown_names);
     }
-    if (gDsp.bus.version_agreed && gStage >= Sm8750AdspReady && gStage < Sm8750AdspGlink) stage(Sm8750AdspGlink);
-    uint32_t up = 0;
-    for (unsigned i = 0; i < gClientCount; ++i) if (gClients[i].glink && gClients[i].glink->up) up |= 1u << i;
-    if (up && gStage >= Sm8750AdspGlink && gStage < Sm8750AdspChannelUp) stage(Sm8750AdspChannelUp);
+    if (gEdges.dsp.bus.version_agreed && gStage >= Sm8750AdspReady && gStage < Sm8750AdspGlink) stage(Sm8750AdspGlink);
+    if (gEdges.dspChannelUp() && gStage >= Sm8750AdspGlink && gStage < Sm8750AdspChannelUp) stage(Sm8750AdspChannelUp);
 }
 void service(uint32_t bits) {
     if ((bits & kEvAop) && gQmp.ram) qcom_qmp_step(&gQmp);
@@ -761,10 +756,16 @@ void timed(uint64_t since, const char *name) {
 }
 void clientState(void *context, QcomGlinkChannel *, int up) {
     Sm8750AdspChannel *c = static_cast<Sm8750AdspChannel *>(context);
-    if (!up) for (auto &r : gReplyWait) if (r.channel == c) r.channel = nullptr;
-    adsp_link_channel(&gLinkTrack, (unsigned)(c - gClients), up);
-    linkChanged();
-    say("channel %s %s%s", c->name, up ? "up" : "down", up ? "" : " (link generation moves)");
+    if (c->tx.dsp(gEdges)) {
+        if (!up) for (auto &r : gReplyWait) if (r.channel == c) r.channel = nullptr;
+        adsp_link_channel(&gLinkTrack, (unsigned)(c - gClients), up);
+        linkChanged();
+    } else {
+        IOLockLock(gClientLock);
+        c->tx.powerState(up != 0);
+        IOLockUnlock(gClientLock);
+    }
+    say("channel %s %s", c->name, up ? "up" : "down");
     if (c->client.state) {
         const uint64_t t = nowMs();
         c->client.state(c->context, up);
@@ -773,7 +774,8 @@ void clientState(void *context, QcomGlinkChannel *, int up) {
 }
 void clientReceive(void *context, QcomGlinkChannel *, const uint8_t *data, uint32_t length) {
     Sm8750AdspChannel *c = static_cast<Sm8750AdspChannel *>(context);
-    replyReceived(c, data, length);
+    if (c->tx.dsp(gEdges)) replyReceived(c, data, length);
+    else if (!c->tx.connected) return;
     if (c->client.receive) {
         const uint64_t t = nowMs();
         c->client.receive(c->context, data, length);
@@ -781,12 +783,12 @@ void clientReceive(void *context, QcomGlinkChannel *, const uint8_t *data, uint3
     }
 }
 void applyClients() {
-    if (!gDsp.started) return;
     const QcomGlinkClient glue = {clientState, clientReceive};
     IOLockLock(gClientLock);
     for (unsigned i = 0; i < gClientCount; ++i) {
         Sm8750AdspChannel &c = gClients[i];
-        if (!c.glink) c.glink = qcom_glink_channel(&gDsp.bus, c.name, c.intent_size, c.intent_count, c.storage, &glue, &c, c.initiator);
+        if (c.tx.edge->active() && !c.glink)
+            c.glink = qcom_glink_channel(&c.tx.edge->bus, c.name, c.intent_size, c.intent_count, c.storage, &glue, &c, c.initiator);
     }
     IOLockUnlock(gClientLock);
 }
@@ -795,15 +797,16 @@ void pumpSends() {
     uint32_t blocked = 0;
     for (bool progress = true; progress;) {
         progress = false;
-        for (unsigned i = 0; i < gClientCount; ++i) {
+        const unsigned registered = __atomic_load_n(&gClientCount, __ATOMIC_ACQUIRE);
+        for (unsigned i = 0; i < registered; ++i) {
             Sm8750AdspChannel &c = gClients[i];
-            if ((blocked >> i) & 1 || !c.glink || !c.glink->up) continue;
+            if ((blocked >> i) & 1 || !c.tx.edge->active() || !c.glink || !c.glink->up) continue;
             IOLockLock(gClientLock);
-            Message *m = c.count ? &c.queue[c.head] : nullptr;
+            Message *m = c.tx.count ? &c.queue[c.tx.head] : nullptr;
             IOLockUnlock(gClientLock);
             if (!m) continue;
             // Only this thread takes messages off the queue, so m stays valid while the lock is dropped for the send.
-            const int rc = qcom_glink_send(&gDsp.bus, c.glink, m->data, m->length);
+            const int rc = qcom_glink_send(&c.tx.edge->bus, c.glink, m->data, m->length);
             if (!firstSpfPublished && isSpfQuery(&c, m->data, m->length)) {
                 unsigned valid = 0, fit = 0;
                 for (const auto &intent : c.glink->remote) {
@@ -821,10 +824,10 @@ void pumpSends() {
                 firstSpfPublished = rc == QcomGlinkOk;
             }
             if (rc != QcomGlinkOk) {blocked |= 1u << i; continue;}
-            replySent(&c, m->data, m->length);
+            if (c.tx.dsp(gEdges)) replySent(&c, m->data, m->length);
             IOLockLock(gClientLock);
-            c.head = (c.head + 1) % kQueue;
-            c.count--;
+            c.tx.head = (c.tx.head + 1) % kQueue;
+            c.tx.count--;
             IOLockUnlock(gClientLock);
             progress = true;
         }
@@ -975,11 +978,11 @@ bool start() {
 }
 
 bool startGlink() {
-    const int rc = gDsp.open(gSmem, gPart, allocItemIn, false, kickGlink);
+    const int rc = gEdges.dsp.open(gSmem, gPart, allocItemIn, false, kickGlink);
     if (rc) {fail(Sm8750AdspGlink, rc); return false;}
-    gDsp.bus.intent_alloc = allocIntent;
-    gDsp.bus.intent_free = freeIntent;
-    gDsp.bus.intent_event = intentEvent;
+    gEdges.dsp.bus.intent_alloc = allocIntent;
+    gEdges.dsp.bus.intent_free = freeIntent;
+    gEdges.dsp.bus.intent_event = intentEvent;
     say("GLINK: our FIFO %u bytes", SmemGlink::txBytes);
     applyClients();
     serviceGlink();
@@ -992,7 +995,10 @@ void kickSoccp() { ring(kClientSoccp, kSignalSmp2p); }
 void watchSoccp() {
     const bool up = gSoccp.state == AlorSoccp::Attached;
     gSoccp.step(nowMs, kickSoccp);
-    if (up && gSoccp.state != AlorSoccp::Attached) say("soccp: early peer lost");
+    if (up && gSoccp.state != AlorSoccp::Attached) {
+        if (gEdges.soccp.active()) qcom_glink_disconnect(&gEdges.soccp.bus);
+        say("soccp: early peer lost");
+    }
 }
 void attachSoccp() {
     if (!lockSmem()) {say("soccp: SMEM busy"); return;}
@@ -1011,6 +1017,16 @@ void attachSoccp() {
     });
     say("soccp: early peer %s", gSoccp.state == AlorSoccp::Attached ? "attached" :
                                gSoccp.state == AlorSoccp::Timeout ? "timed out" : "unavailable");
+    if (gSoccp.state != AlorSoccp::Attached) return;
+    auto &edge = gEdges.soccp;
+    const int rc = edge.open(gSmem, gSoccp.part, allocItemIn, true, [](void *) { ring(kClientSoccp, kSignalGlinkQmp); });
+    if (rc) {say("soccp: GLINK unavailable (%d)", rc); return;}
+    watchSoccp();  // the peer might have restarted while we acquired the two SMEM items
+    if (!edge.active()) return;
+    edge.bus.intent_alloc = allocIntent;
+    edge.bus.intent_free = freeIntent;
+    applyClients();
+    serviceGlink();
 }
 #else
 // ---- SM8750 single-image SoCCP ----
@@ -1189,8 +1205,11 @@ void adspThread(void *, wait_result_t) {
     // Interrupt-driven loop: wait without a periodic poll timer unless a TX retry or tracked
     // control reply carries a bounded deadline.
     for (;;) {
-        bool pending = gDsp.started && gDsp.bus.retry_pending;
-        for (unsigned i = 0; i < gClientCount; ++i) pending |= gClients[i].count != 0;
+        bool pending = gEdges.retry();
+        IOLockLock(gClientLock);
+        for (unsigned i = 0; i < gClientCount; ++i)
+            pending |= gClients[i].tx.edge->active() && gClients[i].tx.count != 0;
+        IOLockUnlock(gClientLock);
         service(waitEvents(pending ? 1000 : 0) | (pending ? kEvSend : 0));
     }
 }
@@ -1240,21 +1259,23 @@ extern "C" Sm8750AdspChannel *sm8750_adsp_channel(const char *name, uint32_t int
     if (!lock || !name || !name[0] || strlen(name) >= QCOM_GLINK_NAME || !client || !intent_size || intent_size > 0x10000 ||
         !intent_count || intent_count > QCOM_GLINK_MAX_LOCAL_INTENTS)
         return nullptr;
+    SmemGlink *edge = gEdges.route(name);
+    if (!edge) return nullptr;
     uint8_t *storage = static_cast<uint8_t *>(IOMallocData((vm_size_t)intent_size * intent_count));
     Message *queue = static_cast<Message *>(IOMallocData(sizeof(Message) * kQueue));
     IOLockLock(lock);
-    // One owner per channel name (a second registration of IPCRTR or PMIC_RTR_ADSP_APPS is refused), and two of the six slots stay
-    // Sm8750Power's own whatever registers first: a client kext may start before Sm8750Power's level 2.
+    // Keep two slots for the router and power service regardless of registration order.
     bool taken = false;
     unsigned others = 0;
     for (unsigned i = 0; i < gClientCount; ++i) {
         taken |= !strncmp(gClients[i].name, name, sizeof gClients[i].name);
-        others += !ownChannel(gClients[i].name);
+        others += !AdspEdges::reserved(gClients[i].name);
     }
-    const bool room = adsp_channel_room(gClientCount, others, ownChannel(name), kClients);
+    const bool room = adsp_channel_room(gClientCount, others, AdspEdges::reserved(name), kClients);
     Sm8750AdspChannel *c = !taken && room && storage && queue ? &gClients[gClientCount] : nullptr;
     if (c) {
         bzero(c, sizeof *c);
+        c->tx.edge = edge;
         strlcpy(c->name, name, sizeof c->name);
         c->intent_size = intent_size; c->intent_count = intent_count; c->initiator = initiator;
         c->client = *client; c->context = context; c->storage = storage; c->queue = queue;
@@ -1277,14 +1298,14 @@ extern "C" int sm8750_adsp_send_keep(Sm8750AdspChannel *c, const void *data, uin
     IOLock *lock = clientLock();
     if (!lock) return -1;
     IOLockLock(lock);
-    if (c->count + keep_free >= kQueue) {IOLockUnlock(lock); return -1;}
-    Message &m = c->queue[(c->head + c->count) % kQueue];
+    if (!c->tx.room(gEdges, kQueue, keep_free)) {IOLockUnlock(lock); return -1;}
+    Message &m = c->queue[(c->tx.head + c->tx.count) % kQueue];
     memcpy(m.data, data, length);
     m.length = length;
-    c->count++;
+    c->tx.count++;
     const bool firstSpf = !firstSpfQueued && isSpfQuery(c, m.data, m.length);
     if (firstSpf) firstSpfQueued = true;
-    const unsigned depth = c->count;
+    const unsigned depth = c->tx.count;
     IOLockUnlock(lock);
     if (firstSpf) say("first SPF query accepted by ADSP queue, depth %u", depth);
     wake(kEvSend);
@@ -1318,7 +1339,7 @@ extern "C" void sm8750_adsp_health(Sm8750AdspHealth *out) {
     out->fatal = (slave & kFatal) ? 1 : 0;
     out->fatal_reports = gRestarts;
     out->link_generation = __atomic_load_n(&gLinkGeneration, __ATOMIC_ACQUIRE);
-    out->dsp_up = adsp_health_dsp_up(gStage, slave, gDsp.started && gDsp.bus.version_agreed && !gDsp.bus.broken, sm8750_qrtr_link_up());
+    out->dsp_up = adsp_health_dsp_up(gStage, slave, gEdges.dsp.started && gEdges.dsp.bus.version_agreed && !gEdges.dsp.bus.broken, sm8750_qrtr_link_up());
     out->charger_pd = sm8750_qrtr_charger_pd(&out->charger_generation);
     if (IOLock *lock = clientLock()) {
         IOLockLock(lock);
