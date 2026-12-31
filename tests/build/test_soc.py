@@ -34,6 +34,24 @@ class PlatformBuild(unittest.TestCase):
         return (self.build['kernel_version'](), self.build['kernel_toolchain_version'](),
                 self.build['audio_tools']()['compiler_inputs']('policy'))
 
+    def test_ivy_observer_has_no_charge_controller(self):
+        write = runpy.run_path(str(ROOT / 'drivers/board/opd2515/battery/compile.py'))['write_header']
+        with patch.dict(os.environ, BOARD_DIR=str(IVY)):
+            board = self.build['board_files']()
+            self.assertIn('battery', self.build['driver_groups']())
+            self.assertTrue(self.build['board_driver_version']('battery'))
+        self.assertNotIn('ErhaiPower', board['MODULES'])
+        self.assertNotIn('power', board['CONFIG'])
+        source, header = self.root / 'board.toml', self.root / 'ErhaiPowerBoard.h'
+        cfg = board['TOML'].read_text()
+        for mutation in (cfg + '\n[power]\n', cfg.replace('"qbg"', '"external"'),
+                         cfg.replace('series = 1', 'series = 2'), cfg.replace('interval_ms = 5000', 'interval_ms = 0')):
+            source.write_text(mutation)
+            with self.assertRaises(ValueError):
+                write(source, header)
+        write(board['TOML'], header)
+        self.assertIn('8000', header.read_text())
+
     def test_ivy_uses_the_alor_dsp_without_a_soccp_image(self):
         values = runpy.run_path(str(ROOT / 'drivers/soc/adsp/compile.py'))['board_values']
         with patch.dict(os.environ, BOARD_DIR=str(IVY)):
@@ -219,7 +237,7 @@ class PlatformBuild(unittest.TestCase):
                                        ('Sm8750Thermal', 'NativeUfs'), ('NativeUfs', 'NativeRamBlock'),
                                        ('NativeGopDisplay', 'Sm8750Dpu'), ('Sm8750Dpu', 'ErhaiButtons'),
                                        ('ErhaiButtons', 'IvyTouchPins'), ('NativeUfs', 'ErhaiAdsp'),
-                                       ('ErhaiAdsp', 'Sm8750Policy')]:
+                                       ('ErhaiAdsp', 'IvyBattery'), ('IvyBattery', 'Sm8750Policy')]:
                 self.assertLess(modules.index(provider), modules.index(consumer))
             self.assertNotIn('ErhaiBootMailbox', modules)
         link.assert_called_once_with(self.root, self.root, False)
