@@ -92,9 +92,14 @@ constexpr uint32_t kPdcSpiCfgBytes = 0x64;
 #endif
 
 namespace tlmm {
-// pinctrl@f100000 (sm8750-tlmm, 216 GPIOs, 0x1000 per GPIO): CTL, IO, INTR_CFG, INTR_STATUS.
+// TLMM pin registers: CTL, IO, INTR_CFG, INTR_STATUS.
 constexpr uint64_t kBase = 0x0f100000;
+#if defined(XNU_SOC_SM8845)
+// pinctrl-alor.c counts 206 GPIOs. Index 205 is UFS_RESET, not a TLMM interrupt page.
+constexpr uint32_t kStride = 0x1000, kGpios = 205, kBytes = kGpios * kStride;
+#else
 constexpr uint32_t kBytes = 0x102000, kStride = 0x1000, kGpios = 216;
+#endif
 constexpr uint32_t kCtl = 0x0, kIo = 0x4, kIntrCfg = 0x8, kIntrStatus = 0xc;
 // INTR_CFG: bit 0 enable (to the target's line), 1 polarity, 3:2 detection (0 level, 1 rising, 2 falling, 3 both; every edge
 // mode with the polarity bit set), 4 raw status (latch into INTR_STATUS even while not enabled), 6 wakeup present (read only),
@@ -121,8 +126,18 @@ constexpr uint32_t intrCfg(uint32_t found, Trigger t, bool enable)
          kCfgRawStatus | kTargetKpss << kCfgTargetShift;
 }
 constexpr bool targetsKpss(uint32_t cfg) { return ((cfg & kCfgTargetMask) >> kCfgTargetShift) == kTargetKpss; }
+#if defined(XNU_SOC_SM8845)
+// alor.dtsi qcom,gpios-reserved. Includes no pins on Ivy's SE4 bus.
+constexpr bool reserved(unsigned gpio)
+{
+  return (gpio >= 36 && gpio <= 39) || gpio == 46 || gpio == 56 || gpio == 58 || gpio == 59 ||
+         gpio == 74 || gpio == 75 || gpio == 148 || gpio == 149 ||
+         (gpio >= 188 && gpio <= 191) || gpio == 196 || gpio == 197;
+}
+#else
 // The DT's gpio-reserved-ranges <36 4>, <48 4>, <74 1>: not the HLOS's, never touched (not even read).
 constexpr bool reserved(unsigned gpio) { return (gpio >= 36 && gpio < 40) || (gpio >= 48 && gpio < 52) || gpio == 74; }
+#endif
 // A GPIO whose interrupt, if enabled to the apps processor, would hold the summary line up for a driver that does not own it.
 constexpr bool foreignEnabled(uint32_t cfg) { return (cfg & kCfgEnable) && targetsKpss(cfg); }
 // Resolve a slot's wake-word index: a valid wakeSlot shares another slot's gen[] word; out-of-range defaults to slot.
@@ -538,18 +553,18 @@ struct Pin {
     mask();
     clear();
   }
-  // false: no interrupt (why says it); the pin is then still latched-not-enabled, for polling.
+  // If a valid pin cannot get an interrupt, it remains latched for polling. Rejected pins are never accessed.
   bool open(const char *who, unsigned gpioValue, uintptr_t pageVa, Trigger t, char *why, size_t whySize,
             unsigned sharedWakeSlot = kSlots)
   {
     ok = false;
     gpio = gpioValue;
     if (whySize) why[0] = 0;
-    latchOnly(pageVa, t);
     if (gpio >= kGpios || reserved(gpio)) {
       snprintf(why, whySize, "gpio%u is not the HLOS's", gpio);
       return false;
     }
+    latchOnly(pageVa, t);
     s = shared(who, why, whySize);
     if (!s) return false;
     if (s->state != kStateUp) {

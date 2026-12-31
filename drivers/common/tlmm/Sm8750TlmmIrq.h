@@ -52,6 +52,23 @@ struct ReservedRanges {
         return {{{36, 4}, {74, 1}, {}, {}, {}, {}, {}, {}}, 2};
     }
 
+    static constexpr ReservedRanges boardDefault()
+    {
+#if defined(XNU_SOC_SM8845)
+        return {};  // Alor exclusions are always applied by reserved().
+#else
+        return erhaiDefault();
+#endif
+    }
+
+    constexpr bool excludes(unsigned gpio) const
+    {
+#if defined(XNU_SOC_SM8845)
+        if (sm8750irq::tlmm::reserved(gpio)) return true;
+#endif
+        return contains(gpio);
+    }
+
     static uint32_t readBe32(const uint8_t *p)
     {
         return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | uint32_t(p[3]);
@@ -101,7 +118,7 @@ inline ReservedRanges loadDtReservedRanges()
         entry->release();
         if (ok) return parsed;
     }
-    return ReservedRanges::erhaiDefault();
+    return ReservedRanges::boardDefault();
 }
 
 inline const ReservedRanges &activeReservedRanges()
@@ -123,9 +140,9 @@ inline const ReservedRanges &activeReservedRanges()
 inline bool isReservedGpio(unsigned gpio)
 {
 #ifdef KERNEL
-    return activeReservedRanges().contains(gpio);
+    return activeReservedRanges().excludes(gpio);
 #else
-    return ReservedRanges::erhaiDefault().contains(gpio);
+    return ReservedRanges::boardDefault().excludes(gpio);
 #endif
 }
 
