@@ -18,7 +18,6 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parents[1]
 BOARD = runpy.run_path(str(ROOT / "tools/board.py"))
 ADT = ROOT / "boot/adt"
-FIRMWARE = BOARD["CONFIG"]["boot"]["firmware"]
 # The build carries no tablet's identity. XNU derives the hardware UUID (and the Bluetooth address) from
 # /chosen/unique-chip-id: the loader replaces this placeholder, and board.toml's mac-address-wifi0, with the values the
 # installer wrote to EFI/DARWIN/IDENTITY.BIN on the ESP. A boot without that file keeps both placeholders.
@@ -49,8 +48,8 @@ def board_dts():
 
 
 def board_dtb(work, output):
-    """Compile the board DTS, with the SM8750 resources it includes, into the DTB the ADT generator reads."""
-    dts = work / "erhai.dts"
+    """Compile the board DTS and SoC resources into the DTB the ADT generator reads."""
+    dts = work / BOARD["DTS"].name
     dts.write_text(board_dts())
     subprocess.run(["dtc", "-q", "-I", "dts", "-O", "dtb", "-i", str(ADT / "dts"), "-o", str(output), str(dts)], check=True)
     return output
@@ -58,10 +57,11 @@ def board_dtb(work, output):
 
 def loader_shim(work, fd_size, appended_bytes):
     """The loader that starts the FD; it encodes the FD's size and that of a payload appended to it."""
+    firmware = BOARD["CONFIG"]["boot"]["firmware"]
     tools = runpy.run_path(str(ROOT / "tools/boot-build-diagnostics.py"))
-    watchdog = SimpleNamespace(ramoops_base=FIRMWARE["ramoops_base"], bark=30000, bite=32000,
+    watchdog = SimpleNamespace(ramoops_base=firmware["ramoops_base"], bark=30000, bite=32000,
                                sequence="bark,bite,control,ping")
-    return tools["shim"](work, fd_size, FIRMWARE, watchdog, main=ROOT / "boot/darwin/shim.c", appended_bytes=appended_bytes)
+    return tools["shim"](work, fd_size, firmware, watchdog, main=ROOT / "boot/darwin/shim.c", appended_bytes=appended_bytes)
 
 
 def compile_esp_parts(fd, directory):

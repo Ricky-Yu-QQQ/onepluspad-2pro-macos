@@ -6,12 +6,14 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import sys
 import tempfile
 import tomllib
 import unittest
+from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[2]
 ERHAI = REPO / 'boards/erhai'
@@ -74,6 +76,14 @@ class BoardDirectory(unittest.TestCase):
         result = subprocess.run([sys.executable, '-c', PROBE, REPO], env=dict(os.environ, BOARD_DIR=str(self.board)),
                                 stdout=subprocess.PIPE, text=True, check=True)
         return json.loads(result.stdout.splitlines()[-1])
+
+    def test_only_the_loader_needs_the_firmware_layout(self):
+        (self.board / 'board.toml').write_text('[boot]\n')
+        with patch.dict(os.environ, BOARD_DIR=str(self.board)):
+            kc = runpy.run_path(str(REPO / 'tools/boot-build-kc.py'))
+            self.assertIn('memory@80000000', kc['board_dts']())
+            with self.assertRaisesRegex(KeyError, 'firmware'):
+                kc['loader_shim'](self.root, 0, 0)
 
     def test_only_what_the_board_has(self):
         found = self.probe()
