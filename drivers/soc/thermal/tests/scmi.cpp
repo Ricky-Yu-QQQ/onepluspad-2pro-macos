@@ -115,8 +115,118 @@ static void test_timeouts()
   assert(send(ch) == kErrTimeout && m.now == ch.replyWaitUs && m.calls == 1);
 }
 
+struct Levels : Mailbox {
+  enum Fault { None, Dup, NoProgress, ShortPage, BadCount, Change, Denied, Zero, Overflow } fault = None;
+  uint32_t version = 0x40000, total = 8, sustained = 1000, perf = 3, selected = UINT32_MAX;
+  bool indexed = true;
+
+  void respond()
+  {
+    const auto message = decodeHeader(word(kHeader)).message;
+    auto result = ram + kPayload / 4;
+    assert(result[0] == 1);
+    const auto start = result[1];
+    result[0] = 0;
+    word(kLength) = 8;
+    if (message == kDomainAttributes) {
+      result[1] = kDomSetLevel | (indexed ? kDomLevelIndexing : 0u);
+      result[2] = 0;
+      result[3] = sustained;
+      result[4] = perf;
+      word(kLength) += 16;
+    } else if (message == kLevelGet) {
+      result[1] = selected;
+      word(kLength) += 4;
+    } else if (message == kLevelSet) {
+      selected = start;
+    } else {
+      assert(message == kDescribeLevels && start == (calls - 2) * 4 && start < total);
+      const unsigned nr = total - start > 4 ? 4 : total - start;
+      result[1] = nr | ((total - start - nr) << 16);
+      word(kLength) += 4;
+      for (unsigned i = 0; i < nr; ++i) {
+        const uint32_t id = start + i;
+        const uint32_t stride = version >= 0x40000 ? 5 : 3;
+        auto e = result + 2 + stride * i;
+        e[0] = total - id;
+        e[1] = 0;
+        e[2] = 0xcccc0007;
+        if (stride == 5) {
+          e[3] = (total - id) * 100;
+          e[4] = id * 2;
+        }
+        word(kLength) += stride * 4;
+      }
+      if (!start) return;
+      switch (fault) {
+        case None: break;
+        case Dup: result[2] = total; result[11] = 4; break;
+        case NoProgress: result[1] = (total - start) << 16; break;
+        case ShortPage: word(kLength) -= 4; break;
+        case BadCount: result[1] |= 0x1000; break;
+        case Change: result[1] += 1u << 16; break;
+        case Denied: result[0] = uint32_t(-3); word(kLength) = 8; break;
+        case Zero: result[indexed ? 5 : 2] = 0; break;
+        case Overflow: result[2] = UINT32_MAX; break;
+      }
+    }
+  }
+  int describe(Domain &d)
+  {
+    calls = 0;
+    reply = [](Mailbox &m) { static_cast<Levels &>(m).respond(); };
+    Channel ch = connect();
+    return describeDomain(ch, version, 1, d);
+  }
+};
+
+static void test_levels()
+{
+  Domain d{};
+  Levels m;
+  m.total = 32;
+  assert(m.describe(d) == 0 && m.calls == 9 && d.count == 32 && d.sustained == 9);
+  auto ch = m.connect();
+  for (unsigned i = 0; i < d.count; ++i) {
+    const auto &l = d.levels[i];
+    assert(l.khz == (i + 1) * 100 && l.key == (31 - i) * 2 && l.latencyUs == 7);
+    int index;
+    assert(levelSet(ch, d, 1, i) == 0 && m.selected == l.key);
+    assert(levelGet(ch, d, 1, index) == 0 && index == int(i));
+  }
+  m.total = 33;
+  assert(m.describe(d) == kErrShort && !d.count);
+  m.total = 11;
+  m.fault = Levels::Dup;
+  assert(m.describe(d) == 0 && m.calls == 4 && d.count == 7);
+  assert(indexOfKey(d, 8) < 0 && indexOfKey(d, 16) < 0);
+  for (auto f : {Levels::NoProgress, Levels::ShortPage, Levels::BadCount, Levels::Change, Levels::Zero,
+                 Levels::Denied}) {
+    m.fault = f;
+    assert(m.describe(d) == (f == Levels::Denied ? -3 : kErrShort) && !d.count);
+  }
+  m.indexed = false;
+  for (auto f : {Levels::Zero, Levels::Overflow}) {
+    m.fault = f;
+    assert(m.describe(d) == kErrShort && !d.count);
+  }
+  m.fault = Levels::None;
+  assert(m.describe(d) == 0 && d.count == 11 && !d.indexing);
+  assert(d.levels[2].khz == 999 && d.levels[2].key == 3);
+  m.perf = 0;
+  assert(m.describe(d) == 0 && d.levels[10].khz == 11);
+  m.perf = 3;
+  m.version = 0x30000;
+  m.indexed = true;
+  assert(m.describe(d) == 0 && !d.indexing && d.levels[2].khz == 1000);
+  m.indexed = false;
+  m.sustained = UINT32_MAX;
+  assert(m.describe(d) == kErrShort && !d.count);
+}
+
 int main()
 {
+  test_levels();
   test_transport();
   test_timeouts();
 }

@@ -186,7 +186,7 @@ constexpr unsigned kMaxLevels = 32;
 struct Level {
   uint32_t key;        // what LEVEL_SET takes and LEVEL_GET returns (the index in indexing mode, else the value)
   uint32_t value;      // performance level value
-  uint32_t khz;        // indicative frequency (v4), else value scaled by sustained kHz / sustained level, else value
+  uint32_t khz;        // indicative frequency for indexed domains, otherwise scaled performance level
   uint32_t latencyUs;  // attributes [15:0]
 };
 
@@ -230,34 +230,58 @@ inline void addLevel(Domain &d, const Level &l)
   d.levels[j] = l;
 }
 
-// The levels of one DESCRIBE_LEVELS answer (out[0] = number of levels: returned [11:0], remaining [31:16]; then the entries).
-// Returns the number of entries taken, or -1 when the answer is malformed. remaining is set from the answer.
-inline int parseLevels(Domain &d, uint32_t version, const uint32_t *out, unsigned words, uint32_t &remaining)
+// PERF_DESCRIBE_LEVELS has two 16-bit counts. The next offset counts wire records,
+// including duplicate performance levels and indices skipped by arm_scmi/perf.c.
+inline int32_t describeLevels(Channel &ch, uint32_t version, uint32_t domain, Domain &d)
 {
-  remaining = 0;
-  if (words < 1) return -1;
-  const unsigned entry = version >= 0x40000 ? 5 : 3;
-  const unsigned returned = out[0] & 0xfff;
-  remaining = out[0] >> 16;
-  if (1 + returned * entry > words) return -1;
-  for (unsigned i = 0; i < returned; ++i) {
-    const uint32_t *e = out + 1 + i * entry;
-    Level l{};
-    l.value = e[0];
-    l.latencyUs = e[2] & 0xffff;
-    if (entry == 5 && e[3]) l.khz = e[3];
-    else if (d.sustainedLevel && d.sustainedKhz) l.khz = uint32_t(uint64_t(e[0]) * d.sustainedKhz / d.sustainedLevel);
-    else l.khz = e[0];
-    l.key = (entry == 5 && d.indexing) ? e[4] : e[0];
-    addLevel(d, l);
+  const unsigned stride = version >= 0x40000 ? 5 : 3;
+  uint32_t out[kPayloadWords - 1];
+  const bool scale = d.sustainedLevel && d.sustainedKhz;
+  const uint64_t hzPerUnit = scale ? uint64_t(d.sustainedKhz) * 1000 / d.sustainedLevel : 1000;
+  unsigned total = 0;
+  for (unsigned offset = 0;;) {
+    const uint32_t in[2] = {domain, offset};
+    unsigned n = kPayloadWords - 1;
+    const int32_t r = ch.call(kDescribeLevels, in, 2, out, &n);
+    if (r) return r;
+    if (!n) return kErrShort;
+    const unsigned returned = out[0] & 0xffff, remaining = out[0] >> 16;
+    if (!offset) total = returned + remaining;
+    if (!returned || total > kMaxLevels || offset + returned + remaining != total ||
+        n < 1 + returned * stride) return kErrShort;
+    for (unsigned i = 0; i < returned; ++i) {
+      const uint32_t *e = out + 1 + i * stride;
+      Level l{};
+      l.value = e[0];
+      l.key = d.indexing ? e[4] : l.value;
+      l.latencyUs = e[2] & 0xffff;
+      bool duplicate = false;
+      for (unsigned j = 0; j < d.count; ++j)
+        if (d.levels[j].value == l.value || d.levels[j].key == l.key) duplicate = true;
+      if (duplicate) continue;
+      uint64_t khz;
+      if (d.indexing) {
+        khz = e[3];
+      } else if (stride == 5) {
+        // v4 non-indexed domains use the integer Hz multiplier, not indicative_freq.
+        if (!l.value || hzPerUnit > (uint64_t(UINT32_MAX) * 1000 + 999) / l.value) return kErrShort;
+        khz = l.value * hzPerUnit / 1000;
+      } else {
+        khz = scale ? uint64_t(l.value) * d.sustainedKhz / d.sustainedLevel : l.value;
+      }
+      if (!khz || khz > UINT32_MAX) return kErrShort;
+      l.khz = uint32_t(khz);
+      addLevel(d, l);
+    }
+    offset += returned;
+    if (!remaining) return 0;
   }
-  return int(returned);
 }
 
 inline int32_t describeDomain(Channel &ch, uint32_t version, uint32_t domain, Domain &d)
 {
   d = {};
-  uint32_t out[kPayloadWords];
+  uint32_t out[8];
   unsigned n = 8;
   int32_t r = ch.call(kDomainAttributes, &domain, 1, out, &n);
   if (r) return r;
@@ -271,18 +295,11 @@ inline int32_t describeDomain(Channel &ch, uint32_t version, uint32_t domain, Do
   if (n >= 8)
     for (unsigned i = 0; i < 16; ++i) d.name[i] = char((out[4 + i / 4] >> (8 * (i % 4))) & 0xff);
   d.name[16] = 0;
-  for (uint32_t index = 0; d.count < kMaxLevels;) {
-    const uint32_t in[2] = {domain, index};
-    n = kPayloadWords - 1;
-    r = ch.call(kDescribeLevels, in, 2, out, &n);
-    if (r) return r;
-    uint32_t remaining = 0;
-    const int got = parseLevels(d, version, out, n, remaining);
-    if (got <= 0) break;
-    index += uint32_t(got);
-    if (!remaining) break;
+  r = describeLevels(ch, version, domain, d);
+  if (r) {
+    d.count = 0;  // Never expose a partial table to the governor.
+    return r;
   }
-  if (!d.count) return kErrShort;
   d.sustained = uint8_t(d.count - 1);
   if (d.sustainedKhz) {
     d.sustained = 0;

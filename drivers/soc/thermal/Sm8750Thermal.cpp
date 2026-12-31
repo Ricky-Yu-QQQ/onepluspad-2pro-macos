@@ -261,7 +261,6 @@ void Sm8750Thermal::initScmi() {
     bool anyDomain = false, allFast = true;
     for (unsigned d = 0; d < 2 && d < protocol.domains; ++d) {
         r = scmi::describeDomain(channel, protocol.version, d, domains[d]);
-        if (r) domains[d].count = 0;
         if (domains[d].count) {
             anyDomain = true;
             scmi::DomainFastChannels fcDesc{};
