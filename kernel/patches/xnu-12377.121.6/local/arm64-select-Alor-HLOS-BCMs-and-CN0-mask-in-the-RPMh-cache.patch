@@ -1,0 +1,69 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ricky-Yu-QQQ <196549440+Ricky-Yu-QQQ@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 06:18:21 +0800
+Subject: [PATCH] arm64: select Alor HLOS BCMs and CN0 mask in the RPMh cache
+
+Use alor.c VOTER_IDX_HLOS and bcm-voter.c. QUP0..3 do not
+carry a keepalive, UBW0 is absent, and the CN0 mask votes
+only in Y. Keep Erhai's wake words and boot import logic.
+
+Co-Authored-By: GPT-6 <noreply@openai.com>
+
+diff --git a/osfmk/arm64/sm8750_rpmh.h b/osfmk/arm64/sm8750_rpmh.h
+index d31bba5..94b7250 100644
+--- a/osfmk/arm64/sm8750_rpmh.h
++++ b/osfmk/arm64/sm8750_rpmh.h
+@@ -256,9 +256,12 @@ sm8750_rpmh_name_eq8(const uint8_t a[8], const char *s)
+ static inline bool
+ sm8750_rpmh_is_keepalive_bcm_name(const uint8_t id[8])
+ {
+-	/* Linux drivers/interconnect/qcom/sm8750.c (.keepalive = true, SN2 excluded). */
++	/* Linux drivers/interconnect/qcom/{sm8750,alor}.c: HLOS .keepalive = true. */
+ 	static const char *const keepalives[] = {
+-		"CN0", "MC0", "QUP0", "QUP1", "QUP2", "SH0", "SN0",
++		"CN0", "MC0", "SH0", "SN0",
++#if !defined(XNU_SOC_SM8845)
++		"QUP0", "QUP1", "QUP2",
++#endif
+ 	};
+ 	for (uint32_t i = 0; i < (uint32_t)(sizeof(keepalives) / sizeof(keepalives[0])); i++) {
+ 		if (sm8750_rpmh_name_eq8(id, keepalives[i])) {
+@@ -269,7 +272,7 @@ sm8750_rpmh_is_keepalive_bcm_name(const uint8_t id[8])
+ }
+ 
+ /*
+- * The BCMs the HLOS DRV votes on SM8750 (Linux drivers/interconnect/qcom/sm8750.c, every qcom_icc_bcm).
++ * HLOS BCMs from Linux drivers/interconnect/qcom/sm8750.c and alor.c (VOTER_IDX_HLOS).
+  * Linux's icc_sync_state leaves each at what its consumers ask, 0 without one, and its SLEEP bucket at 0
+  * unless a path is tagged ALWAYS; so none of them keeps a vote the boot chain left once the CPUs are down.
+  */
+@@ -278,7 +281,12 @@ sm8750_rpmh_is_hlos_bcm_name(const uint8_t id[8])
+ {
+ 	static const char *const bcms[] = {
+ 		"ACV", "CE0", "CN0", "CN1", "CO0", "LP0", "MC0", "MM0", "MM1", "QUP0",
+-		"QUP1", "QUP2", "SH0", "SH1", "SN0", "SN2", "SN3", "SN4", "UBW0",
++		"QUP1", "QUP2", "SH0", "SH1", "SN0", "SN2", "SN3", "SN4",
++#if defined(XNU_SOC_SM8845)
++		"QUP3",
++#else
++		"UBW0",
++#endif
+ 	};
+ 	for (uint32_t i = 0; i < (uint32_t)(sizeof(bcms) / sizeof(bcms[0])); i++) {
+ 		if (sm8750_rpmh_name_eq8(id, bcms[i])) {
+@@ -1021,7 +1029,14 @@ sm8750_rpmh_seed_from_cmddb(struct sm8750_rpmh_cache *c, const void *blob, size_
+ 					struct sm8750_rpmh_cache_entry *e =
+ 					    sm8750_rpmh_cache_get_or_add(c, ent_addr, SM8750_CMD_DB_SLV_BCM);
+ 					if (e != NULL) {
+-						e->wake_val = SM8750_BCM_TCS_CMD(0u, 1u, 1u, 1u);
++						uint32_t x = 1u;
++#if defined(XNU_SOC_SM8845)
++						/* alor.c bcm_cn0: bcm_aggregate_mask sets only Y (enable bit 0). */
++						if (sm8750_rpmh_name_eq8(ent_id, "CN0")) {
++							x = 0u;
++						}
++#endif
++						e->wake_val = SM8750_BCM_TCS_CMD(0u, 1u, x, 1u);
+ 						e->sleep_val = SM8750_BCM_TCS_CMD(0u, 0u, 0u, 0u);
+ 						c->dirty = true;
+ 					}

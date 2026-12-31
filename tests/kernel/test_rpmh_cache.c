@@ -1051,6 +1051,56 @@ test_soccp_path_vote_and_gate(void)
 	assert(sm8750_rpmh_proxy_slot(&arcs, 99u, mx) == NULL);
 }
 
+static void
+test_board_bcm_votes(void)
+{
+#if defined(XNU_SOC_SM8845)
+	const bool alor = true;
+#else
+	const bool alor = false;
+#endif
+	struct synthetic_cmddb db;
+	memset(&db, 0, sizeof(db));
+	db.hdr.version = 1u;
+	db.hdr.magic[0] = 0xdbu;
+	db.hdr.magic[1] = 0x30u;
+	db.hdr.magic[2] = 0x03u;
+	db.hdr.magic[3] = 0x0cu;
+	db.hdr.header[0].slv_id = SM8750_CMD_DB_SLV_BCM;
+	db.hdr.header[0].header_offset = (uint16_t)(offsetof(struct synthetic_cmddb, bcms) - sizeof(struct sm8750_cmddb_header));
+	db.hdr.header[0].data_offset = (uint16_t)(offsetof(struct synthetic_cmddb, aux) - sizeof(struct sm8750_cmddb_header));
+	const char *names[] = { "CN0", "QUP0", "QUP1", "QUP2", "QUP3", "UBW0", "IP0" };
+	db.hdr.header[0].cnt = 7u;
+	for (uint32_t i = 0; i < 7; ++i) {
+		set_bcm(&db, i, names[i], 0x50000u + 4 * i, 1000, 4, 0);
+		const bool hlos = i < 4 || (i == 4 && alor) || (i == 5 && !alor);
+		assert(sm8750_rpmh_is_hlos_bcm_name(db.bcms[i].id) == hlos);
+		assert(sm8750_rpmh_is_keepalive_bcm_name(db.bcms[i].id) == (i == 0 || (i < 4 && !alor)));
+	}
+	struct sm8750_rpmh_cache c = { 0 };
+	struct sm8750_rpmh_flush_plan p;
+	assert(sm8750_rpmh_seed_from_cmddb(&c, &db, sizeof(db)));
+	assert(sm8750_rpmh_plan_flush(&c, 16u, &p) == KERN_SUCCESS);
+	assert(sleep_word(&p, 0x50000u) == 0u);
+	assert(wake_word(&p, 0x50000u) == (alor ? 0x20000001u : 0x20004001u));
+	assert(sleep_word(&p, 0x50010u) == (alor ? 0u : UINT32_MAX));
+	assert(sleep_word(&p, 0x50014u) == (alor ? UINT32_MAX : 0u));
+	assert(sleep_word(&p, 0x50018u) == UINT32_MAX);
+	for (uint32_t i = 1; i <= (alor ? 4u : 3u); ++i) {
+		uint32_t a = 0x50000u + 4 * i;
+		assert(sleep_word(&p, a) == 0u);
+		assert(wake_word(&p, a) == (alor ? UINT32_MAX : 0x20004001u));
+	}
+	assert(sm8750_rpmh_cache_update(&c, SM8750_RPMH_STATE_ACTIVE, 0x50004u, 0x60000008u));
+	assert(sm8750_rpmh_plan_flush(&c, 16u, &p) == KERN_SUCCESS);
+	assert(sleep_word(&p, 0x50004u) == 0u && wake_word(&p, 0x50004u) == 0x20000008u);
+	/* ABL words previously hidden by an Erhai keepalive must now be imported. */
+	assert(sm8750_rpmh_seed_boot_word(&c, 0x50008u, 0x60000009u) == alor);
+	assert(sm8750_rpmh_plan_flush(&c, 16u, &p) == KERN_SUCCESS);
+	assert(sleep_word(&p, 0x50008u) == (alor ? UINT32_MAX : 0u));
+	assert(wake_word(&p, 0x50008u) == (alor ? UINT32_MAX : 0x20004001u));
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1058,6 +1108,7 @@ main(int argc, char **argv)
 	uint32_t cfg = (16u << 27) | (3u << 20);
 	assert(((cfg >> SM8750_RSC_NCPT_SHIFT) & SM8750_RSC_NCPT_MASK) == 16u);
 	const bool emit_stdout = (argc > 1 && strcmp(argv[1], "--emit-snap") == 0);
+	test_board_bcm_votes();
 	test_cmddb_arc_keepalive_and_handover();
 	test_vcd_no_split_across_tcs();
 	test_amc_ignores_stale_cmd_status_and_orders_cleanup();
