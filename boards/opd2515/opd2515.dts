@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+// Ivy, project 25928. See oplus/ivy-25928-alor-overlay.dtso:3-16, qcom/alor-mtp-overlay.dtso:9-15
+// and qcom/alor-mtp.dtsi:105-153 at the OPPO revision in sm8845.dtsi.
+/dts-v1/;
+/include/ "sm8845.dtsi"
+
+/ {
+	model = "OPPO Pad Mini";
+	compatible = "oppo,opd2515", "qcom,alor";
+
+	memory@0 {
+		device_type = "memory";
+		/* XNU_RAM_REG */
+	};
+};
+
+&ufs_mem_hc { status = "okay"; };
+&ufs_mem_phy { status = "okay"; compatible = "qcom,ufs-phy-qmp-v4-canoe"; };

@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+# OS identity follows the same Mac17,11 payload as boards/erhai. Hardware is in opd2515.dts.
+[project]
+name = "onepluspad-2pro-macos"
+product_zh = "OPPO Pad Mini"
+
+[payload.adt]
+chip_id = "6050"
+unique_chip_id = "required"
+packed_data_ramdisk = true
+
+[adt.root.string]
+model = "Mac17,11"
+compatible = "K114cAP"
+
+[adt.chosen.string]
+osenvironment = "main"
+crypto-hash-method = "sha2-384"
+
+[adt.product.string]
+product-name = "OPPO Pad Mini"
+product-soc-name = "SM8845"
+fdr-product-type = "Mac17,11"
+sub-product-type = "Mac17,11"

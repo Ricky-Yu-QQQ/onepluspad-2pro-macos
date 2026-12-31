@@ -1963,10 +1963,15 @@ name = "adt-cpu-topology"
 paths = [
   "boot/adt/unixnu/devicetree.py",
   "boot/adt/dts/sm8750.dtsi",
+  "boot/adt/dts/sm8845.dtsi",
   "boards/erhai/erhai.dts",
+  "boards/opd2515/",
+  "tools/board.py",
+  "tools/boot-build-kc.py",
   "tests/adt/test_cpu_topology.py",
+  "tests/adt/test_opd2515.py",
 ]
-run = "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests/adt/test_cpu_topology.py"
+run = "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests/adt/test_cpu_topology.py tests/adt/test_opd2515.py"
 
 [[test]]
 name = "hid-sensor-service"

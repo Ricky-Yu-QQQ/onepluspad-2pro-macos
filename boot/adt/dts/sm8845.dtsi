@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+// Resource facts from oppo-source/android_kernel_modules_and_devicetree_oppo_sm8845
+// ffca906674b2711c412b1c54cbfead5ec88e2081, kernel_platform/qcom/opensource/devicetree/qcom/.
+// alorp.dtsi:6-11 includes the same alor.dtsi. The CPU clock domains and cache IDs
+// below follow the two performance domains and L2 links. Their rates and capacities
+// are not specified there (alor.dtsi:103-271). Timer source is arch_timer:615-621.
+
+/ {
+	#address-cells = <2>;
+	#size-cells = <2>;
+	interrupt-parent = <&intc>;
+
+	cpus {
+		#address-cells = <2>;
+		#size-cells = <0>;
+		timebase-frequency = <19200000>;
+
+		cpu@0 {
+			device_type = "cpu";
+			compatible = "arm,armv8";
+			reg = <0 0x0>;
+			enable-method = "psci";
+			unixnu,cluster-type = "E";
+			unixnu,die-cluster-id = <0>;
+			unixnu,cluster-core-id = <0>;
+			unixnu,l2-cache-id = <0>;
+		};
+
+		cpu@100 {
+			device_type = "cpu";
+			compatible = "arm,armv8";
+			reg = <0 0x100>;
+			enable-method = "psci";
+			unixnu,cluster-type = "E";
+			unixnu,die-cluster-id = <0>;
+			unixnu,cluster-core-id = <1>;
+			unixnu,l2-cache-id = <0>;
+		};
+
+		cpu@200 {
+			device_type = "cpu";
+			compatible = "arm,armv8";
+			reg = <0 0x200>;
+			enable-method = "psci";
+			unixnu,cluster-type = "E";
+			unixnu,die-cluster-id = <0>;
+			unixnu,cluster-core-id = <2>;
+			unixnu,l2-cache-id = <0>;
+		};
+
+		cpu@300 {
+			device_type = "cpu";
+			compatible = "arm,armv8";
+			reg = <0 0x300>;
+			enable-method = "psci";
+			unixnu,cluster-type = "E";
+			unixnu,die-cluster-id = <0>;
+			unixnu,cluster-core-id = <3>;
+			unixnu,l2-cache-id = <0>;
+		};
+
+		cpu@400 {
+			device_type = "cpu";
+			compatible = "arm,armv8";
+			reg = <0 0x400>;
+			enable-method = "psci";
+			unixnu,cluster-type = "E";
+			unixnu,die-cluster-id = <0>;
+			unixnu,cluster-core-id = <4>;
+			unixnu,l2-cache-id = <0>;
+		};
+
+		cpu@500 {
+			device_type = "cpu";
+			compatible = "arm,armv8";
+			reg = <0 0x500>;
+			enable-method = "psci";
+			unixnu,cluster-type = "E";
+			unixnu,die-cluster-id = <0>;
+			unixnu,cluster-core-id = <5>;
+			unixnu,l2-cache-id = <0>;
+		};
+
+		cpu@10000 {
+			device_type = "cpu";
+			compatible = "arm,armv8";
+			reg = <0 0x10000>;
+			enable-method = "psci";
+			unixnu,cluster-type = "P";
+			unixnu,die-cluster-id = <1>;
+			unixnu,cluster-core-id = <0>;
+			unixnu,l2-cache-id = <1>;
+		};
+
+		cpu@10100 {
+			device_type = "cpu";
+			compatible = "arm,armv8";
+			reg = <0 0x10100>;
+			enable-method = "psci";
+			unixnu,cluster-type = "P";
+			unixnu,die-cluster-id = <1>;
+			unixnu,cluster-core-id = <1>;
+			unixnu,l2-cache-id = <1>;
+		};
+	};
+
+	// alor.dtsi:1012-1015 and 518-530.
+	psci {
+		compatible = "arm,psci-1.0";
+		method = "smc";
+	};
+
+	intc: interrupt-controller@17000000 {
+		compatible = "arm,gic-v3";
+		reg = <0 0x17000000 0 0x10000>, <0 0x17080000 0 0x200000>;
+		#address-cells = <1>;
+		#interrupt-cells = <3>;
+		interrupt-controller;
+		redistributor-stride = <0 0x40000>;
+		unixnu,adt-name = "intc";
+	};
+
+	// alor.dtsi:2717-2738, 2849-2859, 2906-2915. The board selects the PHY.
+	ufs_mem_hc: ufshc@1d84000 {
+		compatible = "qcom,ufshc";
+		reg = <0 0x1d84000 0 0x3000>, <0 0x1d88000 0 0x18000>,
+		      <0 0x1da5000 0 0x2000>, <0 0x1da4000 0 0x10>;
+		reg-names = "ufs_mem", "ice", "mcq_sqd", "mcq_vs";
+		interrupts = <0 265 4>;
+		dma-coherent;
+		unixnu,adt-name = "ufshc";
+		status = "disabled";
+	};
+
+	ufs_mem_phy: phy@1d80000 {
+		reg = <0 0x1d80000 0 0x2000>;
+		unixnu,adt-name = "ufsphy";
+		status = "disabled";
+	};
+};

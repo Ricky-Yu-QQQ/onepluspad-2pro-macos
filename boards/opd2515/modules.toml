@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+# Only list drivers with an Ivy hardware contract. No Erhai firmware or board groups.
+drivers = "../../drivers/board/opd2515"
+firmware = "../../firmware/vendor/opd2515"
+pins = "../../pins"
+modules = []
+
+[group]
