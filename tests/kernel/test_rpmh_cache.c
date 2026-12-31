@@ -9,6 +9,19 @@
 
 #include "sm8750_rpmh.h"
 
+#if defined(XNU_SOC_SM8845)
+_Static_assert(SM8750_RPMH_DRV2_PA == 0x18920000ULL, "alor apps_rsc");
+#ifdef SM8750_SOCCP_DSTATE_PA
+#error "alor.dtsi does not describe the SM8750 D-state register"
+#endif
+#else
+_Static_assert(SM8750_RPMH_DRV2_PA == 0x16520000ULL, "sm8750 apps_rsc");
+_Static_assert(SM8750_SOCCP_DSTATE_PA == 0x01fda000ULL, "sm8750 TCSR");
+#endif
+_Static_assert(SM8750_RPMH_TCS_OFFSET == 0xd00 && SM8750_RSC_TCS_STRIDE == 0x2a0, "TCS layout");
+_Static_assert(SM8750_RPMH_TOTAL_TCS == 7 && SM8750_RPMH_WAKE_TCS_BASE + SM8750_RPMH_WAKE_TCS_CNT == 7,
+    "leave fast path to its owner");
+
 struct synthetic_cmddb {
 	struct sm8750_cmddb_header hdr;
 	struct sm8750_cmddb_entry  arcs[8];

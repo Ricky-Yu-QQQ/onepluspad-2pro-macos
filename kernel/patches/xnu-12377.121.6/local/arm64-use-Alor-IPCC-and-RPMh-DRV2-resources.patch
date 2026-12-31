@@ -1,0 +1,93 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ricky-Yu-QQQ <196549440+Ricky-Yu-QQQ@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 00:36:41 +0800
+Subject: [PATCH] arm64: use Alor IPCC and RPMh DRV2 resources
+
+Select the IPCC interrupt and MMIO windows in alor.dtsi. Keep the
+fast path TCS out of the seven slots owned by this transport. Leave
+the D-state unknown when the SoC does not describe SM8750's TCSR.
+
+Co-Authored-By: GPT-6 <noreply@openai.com>
+
+diff --git a/osfmk/arm64/sm8750_ipcc.h b/osfmk/arm64/sm8750_ipcc.h
+index abaace9..7c06fd0 100644
+--- a/osfmk/arm64/sm8750_ipcc.h
++++ b/osfmk/arm64/sm8750_ipcc.h
+@@ -1,19 +1,22 @@
+ /*
+  * SPDX-License-Identifier: BSD-2-Clause-Patent
+  *
+- * SM8750 IPCC doorbell draining for s2idle (SPI 229 / GIC INTID 261).
+- * Hardware spec: Linux arch/arm64/boot/dts/qcom/sm8750.dtsi (ipcc: mailbox@406000,
+- * interrupts = <GIC_SPI 229 IRQ_TYPE_LEVEL_HIGH>) and drivers/mailbox/qcom-ipcc.c.
++ * IPCC doorbell draining for s2idle. See Linux sm8750.dtsi, alor.dtsi
++ * and drivers/mailbox/qcom-ipcc.c.
+  */
+ #ifndef _ARM64_SM8750_IPCC_H_
+ #define _ARM64_SM8750_IPCC_H_
+ 
+ #include <stdint.h>
+ 
+-/* Linux arch/arm64/boot/dts/qcom/sm8750.dtsi (ipcc: mailbox@406000) */
++#if defined(XNU_SOC_SM8845)
++#define SM8750_IPCC_PHYS                 0x01106000ULL
++#define SM8750_IPCC_INTID                (32u + 246u)
++#else
+ #define SM8750_IPCC_PHYS                 0x00406000ULL
+-#define SM8750_IPCC_SIZE                 0x1000u
+ #define SM8750_IPCC_INTID                (32u + 229u)    /* GIC_SPI 229 */
++#endif
++#define SM8750_IPCC_SIZE                 0x1000u
+ 
+ /* Linux drivers/mailbox/qcom-ipcc.c */
+ #define SM8750_IPCC_RECV_ID              0x10u
+diff --git a/osfmk/arm64/sm8750_pm.c b/osfmk/arm64/sm8750_pm.c
+index cecfbce..cd0537a 100644
+--- a/osfmk/arm64/sm8750_pm.c
++++ b/osfmk/arm64/sm8750_pm.c
+@@ -183,7 +183,6 @@ static int64_t sm8750_psci_version = -1, sm8750_psci_suspend_features = -1, sm87
+  */
+ #define SM8750_RPMH_STATS        0x0C3F0000ULL
+ #define SM8750_RPMH_RECORDS      0x48
+-#define SM8750_APPS_RSC_DRV2     0x16520000ULL
+ 
+ static volatile uint32_t *sm8750_rpmh_stats;
+ static const volatile uint32_t *sm8750_smem;
+@@ -280,7 +279,9 @@ sm8750_rpmh_ensure_init(void)
+ 			sm8750_rpmh_ncpt = ncpt;
+ 		}
+ 	}
++#ifdef SM8750_SOCCP_DSTATE_PA
+ 	sm8750_soccp_dstate_reg = (volatile uint32_t *)ml_io_map(SM8750_SOCCP_DSTATE_PA, 0x1000);
++#endif
+ 	/* Linux drivers/soc/qcom/cmd-db.c: MEMREMAP_WC on aop-cmd-db@81c60000; map RO unmappable once, then release. */
+ 	const void *cmddb = (const void *)io_map(SM8750_CMD_DB_PA, SM8750_CMD_DB_SIZE, VM_WIMG_WCOMB, VM_PROT_READ, true);
+ 	if (cmddb != NULL) {
+diff --git a/osfmk/arm64/sm8750_rpmh.h b/osfmk/arm64/sm8750_rpmh.h
+index eeb3e23..d31bba5 100644
+--- a/osfmk/arm64/sm8750_rpmh.h
++++ b/osfmk/arm64/sm8750_rpmh.h
+@@ -65,8 +65,12 @@ uint32_t sm8750_soccp_dstate(void);
+ kern_return_t sm8750_rpmh_proxy_arc(uint32_t voter, uint32_t addr, uint32_t level);
+ #endif
+ 
+-/* sm8750.dtsi apps_rsc@16500000 reg "drv-2", aop_cmd_db_mem@81c60000 */
++/* apps_rsc "drv-2". Alor's extra FAST_PATH_TCS follows the seven managed TCSs. */
++#if defined(XNU_SOC_SM8845)
++#define SM8750_RPMH_DRV2_PA          0x18920000ULL /* alor.dtsi */
++#else
+ #define SM8750_RPMH_DRV2_PA          0x16520000ULL
++#endif
+ #define SM8750_RPMH_DRV2_SIZE        0x10000u
+ #define SM8750_RPMH_TCS_OFFSET       0xD00u /* sm8750.dtsi: qcom,tcs-offset = <0xd00> */
+ #define SM8750_CMD_DB_PA             0x81C60000ULL
+@@ -292,7 +296,9 @@ sm8750_rpmh_is_hlos_bcm_name(const uint8_t id[8])
+  * 1200 kB/s average and peak). The D-state register is qcom,soccp-dstate = <&tcsr 0x1a000>, TCSR at 0x1fc0000:
+  * 2 D0, 4 D1, 8 D3.
+  */
++#if !defined(XNU_SOC_SM8845)
+ #define SM8750_SOCCP_DSTATE_PA     0x01FDA000ULL
++#endif
+ #define SM8750_SOCCP_DSTATE_D3     (1u << 3)
+ #define SM8750_SOCCP_PATH_KBPS     1200u
+ 

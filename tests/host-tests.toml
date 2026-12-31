@@ -1381,9 +1381,11 @@ run = '''
 python3 tests/kernel/series_file.py "$OUT/xnu" osfmk/arm64/sm8750_rpmh.h osfmk/arm64/sm8750_pm.c
 grep -q 'VM_WIMG_WCOMB' "$OUT/xnu/osfmk/arm64/sm8750_pm.c"
 ! grep -q '__builtin_memcpy' "$OUT/xnu/osfmk/arm64/sm8750_rpmh.h" || exit 1
-cc -std=c11 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
-  -I"$OUT/xnu/osfmk/arm64" tests/kernel/test_rpmh_cache.c -o "$OUT/t"
-"$OUT/t"
+for soc in SM8750 SM8845; do
+  cc -std=c11 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+    -D"XNU_SOC_$soc=1" -I"$OUT/xnu/osfmk/arm64" tests/kernel/test_rpmh_cache.c -o "$OUT/t"
+  "$OUT/t"
+done
 '''
 
 [[test]]
@@ -1394,9 +1396,11 @@ python3 tests/kernel/series_file.py "$OUT/xnu" osfmk/arm64/sm8750_ipcc.h
 grep -q 'IOPlatformWakeAction' drivers/soc/adsp/ErhaiAdsp.cpp
 grep -q 'sm8750_adsp_wake_drain' drivers/soc/adsp/ErhaiAdsp.cpp
 grep -q 'sm8750_adsp_wake_drain' drivers/soc/power/Sm8750Power/Sm8750Adsp.cpp
-cc -std=c11 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
-  -I"$OUT/xnu/osfmk/arm64" tests/kernel/test_ipcc_s2idle.c -o "$OUT/t"
-"$OUT/t"
+for soc in SM8750 SM8845; do
+  cc -std=c11 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+    -D"XNU_SOC_$soc=1" -I"$OUT/xnu/osfmk/arm64" tests/kernel/test_ipcc_s2idle.c -o "$OUT/t"
+  "$OUT/t"
+done
 '''
 
 [[test]]

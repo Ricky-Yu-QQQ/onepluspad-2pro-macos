@@ -62,10 +62,15 @@ mock_wr(void *ctx, uint32_t off, uint32_t val)
 int
 main(void)
 {
-	/* Verify SM8750 IPCC constants against Linux sm8750.dtsi and drivers/mailbox/qcom-ipcc.c. */
+	/* Verify IPCC resources against the SoC DT and drivers/mailbox/qcom-ipcc.c. */
+#if defined(XNU_SOC_SM8845)
+	assert(SM8750_IPCC_PHYS == 0x01106000ULL);
+	assert(SM8750_IPCC_INTID == 278u);
+#else
 	assert(SM8750_IPCC_PHYS == 0x00406000ULL);
-	assert(SM8750_IPCC_SIZE == 0x1000u);
 	assert(SM8750_IPCC_INTID == 261u);
+#endif
+	assert(SM8750_IPCC_SIZE == 0x1000u);
 	assert(SM8750_IPCC_RECV_ID == 0x10u);
 	assert(SM8750_IPCC_RECV_SIGNAL_CLEAR == 0x1cu);
 	assert(SM8750_IPCC_NO_PENDING_IRQ == 0xffffffffu);

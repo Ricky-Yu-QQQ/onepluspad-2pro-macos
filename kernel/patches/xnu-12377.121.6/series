@@ -120,3 +120,4 @@ local/console-go-on-from-the-boot-loader-s-progress-bar.patch
 local/vm-link-the-kernel-at-the-bottom-of-its-address-space.patch
 local/arm64-use-Alor-LLCC-v6-resources-for-the-native-sleep-prereq.patch
 local/arm64-select-the-Alor-APSS_OFF-request-in-the-native-idle-ta.patch
+local/arm64-use-Alor-IPCC-and-RPMh-DRV2-resources.patch
