@@ -25,11 +25,12 @@ struct A830GmuIo {
     void (*barrier)(void *cookie);
 };
 
-/* gen80000_gmu.bin (ARCHITECTURE 4.7.1, KGSL gen8_gmu_parse_fw / gen8_gmu_load_fw): consecutive blocks, each a 16-byte
- * little-endian header {u32 addr, u32 size, u32 type, u32 value} followed by `size` bytes. size 0 marks a metadata block;
- * all of them precede the data blocks. Metadata type 1 (PREALLOC_REQ) and 7 (PREALLOC_PERSIST_REQ) ask for `value` bytes
- * of backing store at GMU address `addr`; other metadata types are counted and ignored. The type/value of a data block are
- * filler (0xEFBEADDE) and ignored. The PKX110 image (88896 bytes, sha256 1ad8175e...) has 11 metadata blocks and 4 data
+/* KGSL gen8_gmu_parse_fw / gen8_gmu_load_fw. Each block has a little-endian
+ * {u32 addr, u32 size, u32 type, u32 value} header followed by size bytes.
+ * Metadata precedes payloads. Zero-size types 1 and 7 reserve memory. On
+ * Gen8.9 nonempty types 2/3 are capability bytes. Common bit 0 selects
+ * zero-size version records 2/4/6 in place of DTCM version reads.
+ * The PKX110 image (88896 bytes, sha256 1ad8175e...) has 11 metadata blocks and 4 data
  * blocks: ITCM 0x0 (0x1EC bytes, boot stub), CACHE 0x4000 (0x15824 bytes, main code), DTCM 0x10007F98 (0x28 bytes of 0),
  * DTCM 0x10007FDC (0x18 bytes, version words), ending at 0x15B40. */
 enum : uint32_t {
@@ -45,7 +46,7 @@ enum : uint32_t {
 enum : unsigned {A830GmuLoadTcm=1u<<0,A830GmuLoadDdr=1u<<1,A830GmuLoadAll=A830GmuLoadTcm|A830GmuLoadDdr};
 /* Where a block goes (ARCHITECTURE 4.7.1): ITCM [0,0x4000) and DTCM [0x10004000,0x10008000) through registers, anything
  * else into the region of NativeAdrenoGmuMemory holding it. */
-enum A830GmuTarget : uint32_t {A830GmuTargetItcm,A830GmuTargetDtcm,A830GmuTargetDdr};
+enum A830GmuTarget : uint32_t {A830GmuTargetItcm,A830GmuTargetDtcm,A830GmuTargetDdr,A830GmuTargetCaps};
 struct A830GmuBlock {
     uint32_t addr,size,type,value;
     uint32_t offset;           /* byte offset of the block's data in the image */
@@ -60,7 +61,9 @@ struct A830GmuBlocks {
     NativeAdrenoGmuRequest request[A830GmuMaxRequests];   /* PREALLOC requests, in image order */
     uint32_t requests;
     uint32_t itcm[4];          /* first 4 ITCM words of the image (B4 check): 0x10007F80 0x105 0x145 0x159 on PKX110 */
-    uint32_t versions;         /* bit0 core, bit1 pwr, bit2 hfi: present in a DTCM data block */
+    uint32_t common_caps,platform_caps;  /* first payload offsets in image, zero if absent */
+    bool headerVersions() const {return common_caps && (image[common_caps]&1u);}   /* FCC_VERSION_INFO */
+    uint32_t versions;         /* bits 0..2 are core, power and HFI, from metadata or the DTCM image */
     uint32_t core,pwr,hfi;     /* version words the image writes: 0x50010019, 0x50000112, 0x20070001 on PKX110 */
     uint32_t end;              /* offset after the last block (= bytes) */
 };

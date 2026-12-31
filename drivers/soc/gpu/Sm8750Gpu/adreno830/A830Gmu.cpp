@@ -327,12 +327,18 @@ IOReturn A830Gmu::coldBoot(uint32_t *init_result)
         if(A830GmuFirmware::checkItcm(*firmware_,io_,report_.itcm)!=kIOReturnSuccess)warn(A830GmuWarnItcm);
     }
 
-    /* B5: version words (record only). */
-    (void)rd(A830GmuWindowGmu,gmuReg(A8XX_GMU_DTCM_CORE_FW_VERSION),&report_.core);
-    (void)rd(A830GmuWindowGmu,gmuReg(A8XX_GMU_DTCM_PWR_FW_VERSION),&report_.pwr);
-    (void)rd(A830GmuWindowGmu,gmuReg(A8XX_GMU_DTCM_HFI_VERSION),&report_.hfi);
-    if(((firmware_->versions&1) && report_.core!=firmware_->core) || ((firmware_->versions&2) && report_.pwr!=firmware_->pwr) ||
-        ((firmware_->versions&4) && report_.hfi!=firmware_->hfi))warn(A830GmuWarnVersion);
+    /* KGSL gen8_gmu_version_info: FCC_VERSION_INFO makes the firmware header authoritative. */
+    if(firmware_->headerVersions()) {
+        report_.core=firmware_->core;
+        report_.pwr=firmware_->pwr;
+        report_.hfi=firmware_->hfi;
+    } else {
+        (void)rd(A830GmuWindowGmu,gmuReg(A8XX_GMU_DTCM_CORE_FW_VERSION),&report_.core);
+        (void)rd(A830GmuWindowGmu,gmuReg(A8XX_GMU_DTCM_PWR_FW_VERSION),&report_.pwr);
+        (void)rd(A830GmuWindowGmu,gmuReg(A8XX_GMU_DTCM_HFI_VERSION),&report_.hfi);
+        if(((firmware_->versions&1) && report_.core!=firmware_->core) || ((firmware_->versions&2) && report_.pwr!=firmware_->pwr) ||
+            ((firmware_->versions&4) && report_.hfi!=firmware_->hfi))warn(A830GmuWarnVersion);
+    }
 
     /* The HFI queues are reset while CM3 is still held in reset (ARCHITECTURE 4.7.5). */
     if(hooks_.reset_queues && hooks_.reset_queues(hooks_.cookie))

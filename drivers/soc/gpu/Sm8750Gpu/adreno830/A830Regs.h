@@ -986,8 +986,12 @@ static inline uint32_t a830FaultReadSlice(uint32_t reg,uint32_t first)
 #define A830_MEMPTRS_BV_RPTR            0x08u
 #define A830_MEMPTRS_BV_FENCE           0x0Cu
 #define A830_MEMPTRS_STATS              0x10u
-/* 本机钉选固件的尺寸（只供校验与测试；哈希在 DEV/scripts/data/sm8750-gpu-inputs.json） */
+/* Board stock image sizes for offline validation and tests. */
+#if defined(XNU_SOC_SM8845)
+#define A830_GMU_FW_FILE_BYTES          111686u                /* gen80900_gmu.bin */
+#else
 #define A830_GMU_FW_FILE_BYTES          88896u                 /* gen80000_gmu.bin */
+#endif
 #define A830_ZAP_FW_FILE_BYTES          12088u                 /* gen80000_zap.mbn = 0x2F38 */
 #define A830_ZAP_PAS_ID                 13u
 #define A830_ZAP_MEM_SETUP_BYTES        0x00001000u            /* PAS_MEM_SETUP(13, 0x9B09A000, 0x1000) */
@@ -1013,8 +1017,13 @@ static inline uint32_t a830FaultReadSlice(uint32_t reg,uint32_t first)
 #define A830_GMU_FW_PAD_VALUE           0xEFBEADDEu            /* 数据块的 type/value 填充值，忽略 */
 #define A830_GMU_ITCM_BOOT_WORD0        0x10007F80u            /* 引导桩初始 SP；ITCM 前 4 字 0x10007F80 0x105 0x145 0x159 */
 #define A830_GMU_ITCM_BOOT_WORD1        0x00000105u            /* 复位向量 */
+#if defined(XNU_SOC_SM8845)
+#define A830_GMU_CORE_FW_VERSION        0x50030019u
+#define A830_GMU_PWR_FW_VERSION         0x50000024u
+#else
 #define A830_GMU_CORE_FW_VERSION        0x50010019u            /* 5.1.25 */
 #define A830_GMU_PWR_FW_VERSION         0x50000112u
+#endif
 #define A830_GMU_HFI_VERSION            0x20070001u            /* HFI 2.7.1 */
 #define A830_GMU_VER_MAJOR(v)           (((uint32_t)(v) >> 28) & 0xFu)
 #define A830_GMU_VER_MINOR(v)           (((uint32_t)(v) >> 16) & 0xFFFu)
@@ -1532,8 +1541,13 @@ A830_STATIC_ASSERT(A8XX_GMUCX_GFX_PWR_CLK_STATUS_GX_OFF == (A8XX_GMUCX_GFX_PWR_C
                    A8XX_GMUCX_GFX_PWR_CLK_STATUS_GX_CLK_OFF), "GX on = [1:0] == 0");
 A830_STATIC_ASSERT((A830_GMU_FW_INIT_READY & ~A830_GMU_FW_INIT_MASK) == 0u && (A830_GMU_FW_INIT_NMI_MASK & A830_GMU_FW_INIT_MASK) == 0u &&
                    (A830_GMU_CM3_CFG_VALUE & A830_GMU_CM3_CFG_NMI) == 0u, "init result fields; CM3_CFG NMI bit clear");
+#if defined(XNU_SOC_SM8845)
+A830_STATIC_ASSERT(A830_GMU_VER_MINOR(A830_GMU_CORE_FW_VERSION) == 3u, "Gen8.9 GMU core");
+#else
+A830_STATIC_ASSERT(A830_GMU_VER_MINOR(A830_GMU_CORE_FW_VERSION) == 1u, "Gen8.0 GMU core");
+#endif
 A830_STATIC_ASSERT(A830_GMU_VER_MAJOR(A830_GMU_HFI_VERSION) == 2u && A830_GMU_VER_MINOR(A830_GMU_HFI_VERSION) == 7u &&
-                   A830_GMU_VER_STEP(A830_GMU_HFI_VERSION) == 1u && A830_GMU_VER_MINOR(A830_GMU_CORE_FW_VERSION) == 1u &&
+                   A830_GMU_VER_STEP(A830_GMU_HFI_VERSION) == 1u && A830_GMU_VER_MAJOR(A830_GMU_CORE_FW_VERSION) == 5u &&
                    A830_GMU_VER_STEP(A830_GMU_CORE_FW_VERSION) == 25u &&
                    A830_GMU_HFI_VERSION >= A830_GMU_HFI_TABLE_FORMAT_MIN &&
                    A830_GMU_VER_MINOR(A830_GMU_HFI_VERSION) > A830_GMU_HFI_V5_MINOR_ABOVE, "firmware versions (ARCH 4.7.3 B5)");

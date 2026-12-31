@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <string>
 #include <vector>
 #define CHECK(x) do {if(!(x)){std::fprintf(stderr,"line %d: %s\n",__LINE__,#x);std::exit(1);}}while(0)
 
@@ -230,21 +231,40 @@ static void block(std::vector<uint8_t> &out,uint32_t addr,uint32_t size,uint32_t
     put32(out,addr);put32(out,size);put32(out,type);put32(out,value);
     for(uint32_t i=0;i<size;++i)out.push_back(data?data[i]:uint8_t(i*7+addr));
 }
+#if defined(XNU_SOC_SM8845)
+constexpr uint32_t expectedCore=0x50030019, expectedPower=0x50000024, bootBytes=0x1fc, codeBytes=0x1b098;
+constexpr size_t codeIndex=20;
+#else
+constexpr uint32_t expectedCore=0x50010019, expectedPower=0x50000112, bootBytes=0x1ec, codeBytes=0x15824;
+constexpr size_t codeIndex=12;
+#endif
+static_assert(A830_GMU_CORE_FW_VERSION==expectedCore && A830_GMU_PWR_FW_VERSION==expectedPower);
 static std::vector<uint8_t> synthetic(uint32_t core)
 {
     std::vector<uint8_t> out;
+#if defined(XNU_SOC_SM8845)
+    const uint32_t header[]={expectedCore,0xffffffff,expectedPower,0,0x20070001};
+    for(unsigned i=0;i<5;++i)block(out,0,0,i+2,header[i]);
+    const uint8_t common=7,platform=255;
+    block(out,0,1,2,0,&common);
+    block(out,0,1,3,0,&platform);
+    const uint32_t meta[][3]={{0,bootBytes,1},{0x4000,codeBytes,1},{0x200,0x3a5c,1},{0x100000,0x21af4,1},
+        {0x200000,0x1eaa0,1},{0x300000,0x297d0,1},{0x10004000,0x2c2c,1},{0x10007000,0xf84,1},{0x10007fdc,0x18,1},
+        {0x60000000,0x1000,7},{0x60001000,0x2000,7},{0x60003000,0x1000,7}};
+#else
     const uint32_t meta[][3]={{0x0,0x1ec,1},{0x4000,0x15824,1},{0x200,0x37a8,1},{0x100000,0x1b878,1},{0x200000,0x1eaa0,1},
         {0x300000,0x24548,1},{0x10004000,0x2de8,1},{0x10007000,0xf84,1},{0x10007fdc,0x18,1},{0x60000000,0x1000,7},{0x60001000,0x1000,7}};
+#endif
     for(const auto &meta_block:meta)block(out,meta_block[0],0,meta_block[2],meta_block[1]);
-    uint8_t itcm[0x1ec];
+    uint8_t itcm[bootBytes];
     for(uint32_t i=0;i<sizeof itcm;++i)itcm[i]=uint8_t(i*13+1);
     const uint32_t boot[4]={0x10007F80,0x105,0x145,0x159};
     std::memcpy(itcm,boot,sizeof boot);
-    block(out,0x0,0x1ec,0xEFBEADDE,0xEFBEADDE,itcm);
-    block(out,0x4000,0x15824,0xEFBEADDE,0xEFBEADDE);
+    block(out,0x0,bootBytes,0xEFBEADDE,0xEFBEADDE,itcm);
+    block(out,0x4000,codeBytes,0xEFBEADDE,0xEFBEADDE);
     const uint8_t zeros[0x28]={};
     block(out,0x10007f98,0x28,0xEFBEADDE,0xEFBEADDE,zeros);
-    const uint32_t versions[6]={0xffffffff,core,0xffffffff,0x50000112,0,0x20070001};
+    const uint32_t versions[6]={0xffffffff,core,0xffffffff,expectedPower,0,0x20070001};
     block(out,0x10007fdc,0x18,0xEFBEADDE,0xEFBEADDE,reinterpret_cast<const uint8_t *>(versions));
     return out;
 }
@@ -274,6 +294,68 @@ static unsigned tcmReads(size_t from=0)
     return n;
 }
 
+#if defined(XNU_SOC_SM8845)
+static void checkCapabilities(const NativeAdrenoGmuPlan &plan)
+{
+    CHECK(blocks.bytes==111686 && blocks.end==blocks.bytes && blocks.count==23);
+    CHECK(blocks.metadata==19 && blocks.data==4 && blocks.requests==12 && blocks.headerVersions());
+    CHECK(blocks.common_caps==96 && blocks.platform_caps==113 && image[96]==7 && image[113]==255);
+    CHECK(blocks.versions==7 && blocks.core==expectedCore && blocks.pwr==expectedPower && blocks.hfi==0x20070001);
+    CHECK(plan.count==7 && plan.tcm_requests==5 && plan.cache_bytes==0x87000 && plan.persist_requests==3);
+    const uint32_t iova[]={0x4000,0x100000,0x200000,0x300000,0x60000000,0x60004000,0x60008000};
+    const uint32_t size[]={0x1c000,0x22000,0x1f000,0x2a000,0x4000,0x4000,0x4000};
+    for(unsigned i=0;i<7;++i)CHECK(plan.region[i].iova==iova[i] && plan.region[i].bytes==size[i]);
+
+    auto different=synthetic(0x50010019);  /* DTCM deliberately differs from the header */
+    auto parse=[](const std::vector<uint8_t> &b) {return A830GmuFirmware::parse(b.data(),b.size(),&blocks);};
+    auto invalid=[&](const std::vector<uint8_t> &b) {
+        CHECK(parse(b)==kIOReturnBadArgument && blocks.image==nullptr && !blocks.count && !blocks.headerVersions());
+    };
+    CHECK(parse(different)==kIOReturnSuccess && blocks.headerVersions() && blocks.core==expectedCore);
+    initial();
+    A830Gmu header;bindGmu(header);boot(header);
+    CHECK(R(CORE_VER)==0x50010019 && header.report().core==expectedCore && tcmReads()==4);
+    different[96]=6;   /* FCC_VERSION_INFO clear: read and compare the DTCM versions */
+    CHECK(parse(different)==kIOReturnSuccess && !blocks.headerVersions() && blocks.core==0x50010019);
+    initial();
+    A830Gmu dtcm;bindGmu(dtcm);boot(dtcm);
+    CHECK(dtcm.report().core==0x50010019 && tcmReads()==7);
+    different[96]=7;
+
+    std::vector<uint8_t> reordered;
+    const uint8_t flags[]={1,2,3,4,5};
+    block(reordered,0,4,3,0,flags);
+    block(reordered,0,5,2,0,flags);
+    reordered.insert(reordered.end(),different.begin(),different.end());
+    CHECK(parse(reordered)==kIOReturnSuccess && blocks.platform_caps==16 && blocks.common_caps==36);
+    CHECK(blocks.metadata==21 && blocks.data==4 && blocks.itcm[0]==0x10007f80 && blocks.headerVersions());
+    initial();
+    A830Gmu multi;bindGmu(multi);boot(multi);
+    CHECK(R(ITCM)==0x10007f80 && countOf('w',ITCM)==1 && multi.report().core==expectedCore);
+    for(unsigned size=36;size<41;++size) {
+        auto truncated=reordered;
+        truncated.resize(size);
+        invalid(truncated);  /* truncated second bit string */
+    }
+    auto bad=different;
+    for(unsigned offset:{0u,32u,64u}) {
+        bad=different;
+        bad.erase(bad.begin()+offset,bad.begin()+offset+16);
+        invalid(bad);
+    }
+    bad=different;
+    std::memset(&bad[76],0,4);   /* zero HFI would request a DTCM read */
+    invalid(bad);
+    bad=different;
+    block(bad,0,1,2,0,flags);
+    invalid(bad);
+    bad=different;
+    bad.pop_back();
+    invalid(bad);
+    CHECK(parse(image)==kIOReturnSuccess);
+}
+#endif
+
 int main()
 {
 #if defined(XNU_SOC_SM8845)
@@ -282,14 +364,25 @@ int main()
     constexpr uint32_t expectedGmuRev=0x08000100;
 #endif
     unsigned checks=0;
+#if defined(XNU_SOC_SM8845)
+    const char *dir=std::getenv("ALOR_FW_DIR");
+    const bool have_real=dir!=nullptr;
+    if(dir)CHECK(readFile((std::string(dir)+"/gen80900_gmu.bin").c_str(),&image));
+    else image=synthetic(expectedCore);
+#else
     const char *path=std::getenv("A830_GMU_FW");
     if(!path)path="";   /* A830_GMU_FW names the GMU firmware (gen80000_gmu.bin); without it the synthetic image */
     const bool have_real=readFile(path,&image);
     if(!have_real)image=synthetic(0x50010019);
+#endif
+    CHECK(image.size()==A830_GMU_FW_FILE_BYTES);
     CHECK(A830GmuFirmware::parse(image.data(),image.size(),&blocks)==kIOReturnSuccess);
     NativeAdrenoGmuPlan plan{};
     CHECK(A830GmuFirmware::plan(blocks,0,&plan)==kIOReturnSuccess && memory.allocate(plan,36)==kIOReturnSuccess);
 
+#if defined(XNU_SOC_SM8845)
+    checkCapabilities(plan);
+#endif
     /* bind */
     {
         initial();
@@ -327,9 +420,9 @@ int main()
         CHECK(indexOf('w',MASK,0)>b2 && indexOf('w',AO_MASK,0)>indexOf('w',AO_CLR,0));
         /* B4: TCMs hold the image's words, the main code is in DDR, the ITCM check matched. */
         CHECK(R(ITCM)==0x10007F80 && R(ITCM+4)==0x105 && R(ITCM+8)==0x145 && R(ITCM+12)==0x159);
-        CHECK(R(CORE_VER)==0x50010019 && R(PWR_VER)==0x50000112 && R(HFI_VER)==0x20070001);
-        CHECK(std::memcmp(memory.cpu(0x4000,0x15824),&image[blocks.block[12].offset],0x15824)==0);
-        CHECK(r.itcm[0]==0x10007F80 && r.core==0x50010019 && r.pwr==0x50000112 && r.hfi==0x20070001);
+        CHECK(R(CORE_VER)==expectedCore && R(PWR_VER)==expectedPower && R(HFI_VER)==0x20070001);
+        CHECK(std::memcmp(memory.cpu(0x4000,codeBytes),&image[blocks.block[codeIndex].offset],codeBytes)==0);
+        CHECK(r.itcm[0]==0x10007F80 && r.core==expectedCore && r.pwr==expectedPower && r.hfi==0x20070001);
         CHECK(!(r.warnings&(A830GmuWarnItcm|A830GmuWarnVersion)));
         /* The queues reset while CM3 is in reset, before B6. */
         const long hook=indexOf('H',1);
@@ -351,8 +444,14 @@ int main()
         CHECK(r.init_result==0x100 && r.init_us>=3000 && r.init_us<3200 && R(HFI_INIT)==1 && r.hfi_status==1);
         CHECK(r.boots==1 && r.boot_attempts==1 && m.gx_accesses==0 && !gmu.rsccAsleep());
         CHECK(countOf('w',RSCC_REQ)==0);   /* B3 only after an RSCC sleep */
+#if defined(XNU_SOC_SM8845)
+        CHECK(countOf('w',ITCM)==1 && countOf('w',ITCM+bootBytes)==0 && countOf('w',DTCM+0x3ff4)==0);
+        CHECK(static_cast<uint8_t *>(memory.cpu(0x4000+codeBytes,1))[0]==0);
+        CHECK(tcmReads()==4);   /* no DTCM version reads with FCC_VERSION_INFO */
+#else
         /* No TCM read-back beyond the 4 ITCM words and B5's 3 version words. */
         CHECK(tcmReads()==4+3);
+#endif
         checks+=17;
     }
 
@@ -392,7 +491,11 @@ int main()
         initial();m.cfg_ignore=CORE_VER;
         A830Gmu reread;bindGmu(reread);
         boot(reread);
+#if defined(XNU_SOC_SM8845)
+        CHECK(reread.report().core==expectedCore && !(reread.report().warnings&A830GmuWarnVersion) && tcmReads()==4);
+#else
         CHECK(reread.report().core==0 && (reread.report().warnings&A830GmuWarnVersion));
+#endif
         checks+=1;
     }
     /* B8 timeout; hook and access failures; missing firmware. */
@@ -411,7 +514,7 @@ int main()
               hook_fails.failure().reason==A830ReasonArgument && countOf('w',SYSRESET,0)==0);
         initial();
         A830Gmu io_fails;bindGmu(io_fails);
-        m.fail_write=1+4+(0x1ec+0x28+0x18)/4+6;   /* B1, 4 x B2, the TCM words, then the 6th B6 write */
+        m.fail_write=1+4+(bootBytes+0x28+0x18)/4+6;   /* B1, 4 x B2, the TCM words, then the 6th B6 write */
         CHECK(io_fails.coldBoot(nullptr)==kIOReturnIOError && io_fails.failure().step==6 &&
               io_fails.failure().reason==A830ReasonReadback && io_fails.failure().reg==QTBL_ADDR);
         initial();
@@ -834,7 +937,7 @@ int main()
         CHECK(A830GmuGxVote(&voter,1)==Sm8750RpmhArgument && A830GmuGxVote(nullptr,1)==Sm8750RpmhArgument);
         checks+=6;
     }
-    std::printf("PASS: A830 GMU over a register model with %s gen80000_gmu.bin: B1-B8 and its fatal/recorded conditions, OOB and "
+    std::printf("PASS: A830 GMU over a register model with %s GMU image: B1-B8 and its fatal/recorded conditions, OOB and "
                 "GX confirmation, force-off in KGSL order, RSCC/GENERAL_9, slumber S2-S9, CX timer seed, 336/337 "
                 "top/bottom halves and storm guard, DRV-2 GX vote (%u groups of checks)\n",have_real?"the given":"a synthetic",checks);
 }

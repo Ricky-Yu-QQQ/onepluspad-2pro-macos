@@ -25,7 +25,7 @@ bool imageWord(const A830GmuBlocks &b,uint32_t addr,uint32_t *value)
 {
     for(uint32_t i=0;i<b.count;++i) {
         const A830GmuBlock &blk=b.block[i];
-        if(!blk.size || blk.target==A830GmuTargetDdr)continue;
+        if(!blk.size || blk.target==A830GmuTargetDdr || blk.target==A830GmuTargetCaps)continue;
         if(addr>=blk.addr && uint64_t(addr)+4<=uint64_t(blk.addr)+blk.size) {
             *value=le32(b.image+blk.offset+(addr-blk.addr));
             return true;
@@ -78,7 +78,24 @@ IOReturn A830GmuFirmware::parse(const uint8_t *image,size_t bytes,A830GmuBlocks 
                 if(!blk.value || uint64_t(blk.addr)+blk.value>0x100000000ull || parsed.requests==A830GmuMaxRequests)
                     return refuse();
                 parsed.request[parsed.requests++]={blk.addr,blk.value,blk.type};
-            } else ++parsed.ignored_metadata;
+            }
+#if defined(XNU_SOC_SM8845)
+            else if(blk.type==2) {parsed.core=blk.value;parsed.versions|=1;}
+            else if(blk.type==4) {parsed.pwr=blk.value;parsed.versions|=2;}
+            else if(blk.type==6) {parsed.hfi=blk.value;parsed.versions|=4;}
+#endif
+            else ++parsed.ignored_metadata;
+#if defined(XNU_SOC_SM8845)
+        } else if(blk.type==2 || blk.type==3) {
+            /* Nonempty common/platform bit strings. KGSL uses the first of each;
+             * their length need not be a multiple of a register word. */
+            if(parsed.data)return refuse();
+            uint32_t &first=blk.type==2?parsed.common_caps:parsed.platform_caps;
+            if(!first)first=blk.offset;
+            blk.target=A830GmuTargetCaps;
+            ++parsed.metadata;
+            offset+=blk.size;
+#endif
         } else {
             const uint64_t start=blk.addr,end=start+blk.size;
             if(!target(start,end,&blk.target))return refuse();
@@ -91,6 +108,12 @@ IOReturn A830GmuFirmware::parse(const uint8_t *image,size_t bytes,A830GmuBlocks 
     if(!parsed.data)return refuse();
     parsed.end=uint32_t(offset);
     for(uint32_t i=0;i<4;++i)(void)imageWord(parsed,NativeAdrenoGmuItcmIova+4*i,&parsed.itcm[i]);
+    if(parsed.headerVersions()) {
+        /* A zero HFI version would make the HFI path fall back to DTCM. */
+        if(parsed.versions!=7 || !parsed.hfi)return refuse();
+        return kIOReturnSuccess;
+    }
+    parsed.versions=parsed.core=parsed.pwr=parsed.hfi=0;
     if(imageWord(parsed,A830GmuCoreVersionIova,&parsed.core))parsed.versions|=1u<<0;
     if(imageWord(parsed,A830GmuPwrVersionIova,&parsed.pwr))parsed.versions|=1u<<1;
     if(imageWord(parsed,A830GmuHfiVersionIova,&parsed.hfi))parsed.versions|=1u<<2;
@@ -119,7 +142,7 @@ IOReturn A830GmuFirmware::load(const A830GmuBlocks &blocks,A830GmuIo &io,NativeA
     bool tcm=false;
     for(uint32_t i=0;i<blocks.count;++i) {
         const A830GmuBlock &blk=blocks.block[i];
-        if(!blk.size)continue;
+        if(!blk.size || blk.target==A830GmuTargetCaps)continue;
         const uint8_t *source=blocks.image+blk.offset;
         if(blk.target==A830GmuTargetDdr) {
             if(!(what&A830GmuLoadDdr))continue;
