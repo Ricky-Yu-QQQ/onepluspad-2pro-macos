@@ -74,6 +74,9 @@ using sm8750smmu::planSmmuStream;
 #include "SmmuIdentity.h"
 #include "UsbHandoff.h"       // the controller hand-off to Sm8750UsbHost (sm8750-usb-handoff=1)
 #include "UsbCold.h"          // the cold start
+#if defined(XNU_SOC_SM8845)
+#include "AlorUsbSurvey.h"
+#endif
 #include "LogCursor.h"        // the console's reader of the kernel log ring
 #include <Sm8750RpmhVote.h>
 #include "CmdDbCopy.h"
@@ -120,6 +123,10 @@ constexpr uint32_t kHidHoldMs = 3000;     // keys and buttons still down this lo
 
 void readArgs()
 {
+#if defined(XNU_SOC_SM8845)
+  gArgs = {};
+  if (alor::requested(PE_boot_args())) gArgs.level = 1;
+#else
   gArgs.level = bootArg("sm8750-usb", 0);
   gArgs.smmu = bootArg("sm8750-usb-smmu", 1);
   gArgs.shell = bootArg("sm8750-usb-shell", 0);
@@ -127,6 +134,7 @@ void readArgs()
   gArgs.net = bootArg("sm8750-usb-net", 0);
   gArgs.netTxFlow = bootArg("sm8750-usb-net-txflow", 0);
   gArgs.handoff = bootArg("sm8750-usb-handoff", 0);
+#endif
 }
 
 // -------------------------------------------------------------------------------------------------------------------- MMIO
@@ -155,6 +163,47 @@ bool mapRegion(Region &r, uint64_t pa, uint64_t bytes, IOOptionBits cache = kIOM
   r.va = r.map ? uintptr_t(r.map->getVirtualAddress()) + uintptr_t(pa - base) : 0;
   return r.va != 0;
 }
+
+#if defined(XNU_SOC_SM8845)
+bool surveyAlor(IOService *service)
+{
+  // Only keep the current register page mapped, including on early returns.
+  Region window = {};
+  uint64_t page = 0;
+  auto read = [&](uint64_t addr, uint32_t &value) {
+    const uint64_t base = addr & ~0xfffull;
+    if (page != base) {
+      if (window.map) window.map->release();
+      window = {};
+      if (!mapRegion(window, base, 0x1000)) return false;
+      page = base;
+    }
+    value = rd32(window.va + (addr - base));
+    return true;
+  };
+  alor::Survey s = {};
+  const auto status = s.sample(read);
+  if (window.map) window.map->release();
+  if (status == alor::Survey::NoMap) return false;
+  service->setProperty("USB30Reset", s.bcr, 32);
+  service->setProperty("USB30Domain", s.gdsc, 32);
+  service->setProperty("USB30DomainConfig", s.cfg, 32);
+  service->setProperty("USB30Master", s.master, 32);
+  service->setProperty("USB30Interface", s.iface, 32);
+  service->setProperty("USB30Bus", s.bus, 32);
+  service->setProperty("USB30MockUTMI", s.utmi, 32);
+  service->setProperty("USB30Sleep", s.sleep, 32);
+  service->setProperty("USB2ClockRef", s.ref2, 32);
+  service->setProperty("USB3ClockRef", s.ref3, 32);
+  if (status != alor::Survey::Gated) service->setProperty("GSNPSID", s.id, 32);
+  if (status == alor::Survey::Configured) {
+    service->setProperty("GCTL", s.gctl, 32);
+    service->setProperty("ConfiguredPortRole", dwc3::roleOf(s.gctl), 32);
+  }
+  service->registerService();
+  return true;
+}
+#endif
 
 void note(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void note(const char *fmt, ...)
@@ -2559,6 +2608,10 @@ bool usbcPublished(void *, void *, IOService *, IONotifier *)
 bool Sm8750Dwc3::start(IOService *provider)
 {
   if (!IOService::start(provider)) return false;
+#if defined(XNU_SOC_SM8845)
+  // Even manually starting a nub must not activate the unported cold/PHY and SPMI paths.
+  return gArgs.level == 1 && surveyAlor(this);
+#endif
   note("start: sm8750-usb=%u smmu=%u shell=%u hid=%u net=%u (DWC3 %#llx, SMMU stream %#x)", gArgs.level, gArgs.smmu, gArgs.shell,
        gArgs.hid, gArgs.net, sm8750hw::kDwc3, sm8750hw::kUsbStream);
   note("start: controller recovery (USB-WEDGE.md): EP0 left with SET STALL; a command that does not complete -> RUN_STOP off, DCTL.CSFTRST, "

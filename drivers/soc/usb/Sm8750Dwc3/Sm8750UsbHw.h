@@ -28,13 +28,26 @@ constexpr uint16_t kUsbStream = 0x40;
 // GCC (DT clock-controller@100000; GCC offsets)
 constexpr uint64_t kGcc = 0x00100000;
 constexpr uint32_t kGccUsb30Bcr = 0x39000, kGccUsb30Gdsc = 0x39004, kGccUsb30Master = 0x39018, kGccUsb30Sleep = 0x39028,
-                   kGccUsb30MockUtmi = 0x3902c, kGccUsb30MasterRcg = 0x39030, kGccUsb30MockUtmiRcg = 0x39048,
+                   kGccUsb30MockUtmi = 0x3902c,
+#if defined(XNU_SOC_SM8845)
+                   // gcc-alor.c:1641-1671,1814-1822,1909-1917,3368-3460 (OPPO bff9b447).
+                   kGccUsb30MasterRcg = 0x39034, kGccUsb30MockUtmiRcg = 0x3904c,
+                   kGccUsb3PhyAux = 0x39068, kGccUsb3PhyComAux = 0x3906c, kGccUsb3PhyPipe = 0x39070,
+                   kGccCfgNocUsb3Axi = 0x39090, kGccAggreUsb3Axi = 0x39094,
+#else
+                   kGccUsb30MasterRcg = 0x39030, kGccUsb30MockUtmiRcg = 0x39048,
                    kGccUsb3PhyAux = 0x39064, kGccUsb3PhyComAux = 0x39068, kGccUsb3PhyPipe = 0x3906c,
                    kGccCfgNocUsb3Axi = 0x3908c, kGccAggreUsb3Axi = 0x39090,   // BRANCH_HALT_VOTED, enable bit in the same word
+#endif
                    kGccQusb2PhyBcr = 0x12000, kGccUsb3PhyGdsc = 0x50018;
 constexpr uint32_t kGdscPwrOn = 1u << 31, kGdscSwCollapse = 1u << 0, kCbcrClkOff = 1u << 31, kCbcrClkEnable = 1u << 0;
+#if defined(XNU_SOC_SM8845)
+// alor.dtsi:1848-1854 (OPPO ffca9066), tcsrcc-canoe.c:53-75.
+constexpr uint64_t kTcsrUsb2ClkRef = 0x01fd5044 + 0x18, kTcsrUsb3ClkRef = 0x01fd5044 + 8;
+#else
 // TCSR clock references (DT clock-controller@f204008; TCSR offsets are from that base): eUSB2 PHY "ref" = USB2, QMP = USB3
 constexpr uint64_t kTcsrUsb2ClkRef = 0x0f204008 + 0x2000, kTcsrUsb3ClkRef = 0x0f204008 + 0x3000;
+#endif
 
 // M31 eUSB2 PHY (DT phy@88e3000, qcom,sm8750-m31-eusb2-phy, reg 0x29c; resets = GCC_QUSB2PHY_PRIM_BCR). Registers are byte-wide,
 // replicated across a 32-bit read (SUN). Offsets and the init writes are SUN's Sm8750UsbPhyStart (from Qualcomm's UsbConfigDxe).
