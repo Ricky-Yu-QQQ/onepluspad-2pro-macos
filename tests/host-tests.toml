@@ -891,8 +891,10 @@ c++ -std=c++17 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanit
 name = "thermal-envelope-governor"
 paths = ["drivers/soc/thermal/", "drivers/common/include/Sm8750Bandwidth.h"]
 run = '''
-c++ -std=c++17 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Idrivers/soc/thermal -Idrivers/common/include drivers/soc/thermal/tests/envelope_governor.cpp -o "$OUT/t_env"
-"$OUT/t_env"
+for soc in SM8750 SM8845; do
+  c++ -std=c++17 -D"XNU_SOC_$soc=1" -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Idrivers/soc/thermal -Idrivers/common/include drivers/soc/thermal/tests/envelope_governor.cpp -o "$OUT/t_env"
+  "$OUT/t_env"
+done
 c++ -std=c++17 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Idrivers/soc/thermal drivers/soc/thermal/governor-model.cpp -o "$OUT/t_gov"
 "$OUT/t_gov" >/dev/null
 '''

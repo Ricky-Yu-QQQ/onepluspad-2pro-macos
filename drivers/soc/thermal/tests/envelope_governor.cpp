@@ -624,11 +624,31 @@ void testIdleReleaseAndPeriodicDaemonWakeDropsToMinOpp()
 // The DRAM steps with a frequency, never falls as it rises, and has an answer past the table.
 void testMemorySteps()
 {
+#if defined(XNU_SOC_SM8845)
+    // First kHz of each band after integer MHz conversion, including the clamped top.
+    struct Band { uint32_t first, mhz; };
+    const Band gold[] = {{0, 547}, {807000, 1353}, {1037000, 1555}, {1229000, 2092},
+                         {1556000, 3187}, {2612000, 3686}};
+    const Band prime[] = {{0, 547}, {807000, 1353}, {922000, 2092}, {1383000, 3187}, {2113000, 3686},
+                          {2842000, 4224}, {3073000, 4780}};
+    auto check = [](unsigned domain, const auto &bands) {
+        uint32_t previous = 0;
+        for (const auto &band : bands) {
+            if (band.first) CHECK(governor::memoryKbps(domain, band.first - 1) == previous);
+            previous = band.mhz * 4000;
+            CHECK(governor::memoryKbps(domain, band.first) == previous);
+        }
+        CHECK(governor::memoryKbps(domain, UINT32_MAX) == previous);
+    };
+    check(0, gold);
+    check(1, prime);
+#else
     CHECK(governor::memoryKbps(0, 0) == 547 * 4000 && governor::memoryKbps(0, 748800) == 547 * 4000 &&
           governor::memoryKbps(0, 748801) == 1353 * 4000 && governor::memoryKbps(0, 3072000) == 3686 * 4000 &&
           governor::memoryKbps(0, 3532800) == 4761 * 4000);
     CHECK(governor::memoryKbps(1, 614400) == 547 * 4000 && governor::memoryKbps(1, 3513600) == 4224 * 4000 &&
           governor::memoryKbps(1, 4473600) == 4761 * 4000);
+#endif
     for (unsigned d = 0; d < 2; ++d)
         for (uint32_t khz = 300000; khz < 4500000; khz += 19200)
             CHECK(governor::memoryKbps(d, khz) <= governor::memoryKbps(d, khz + 19200));

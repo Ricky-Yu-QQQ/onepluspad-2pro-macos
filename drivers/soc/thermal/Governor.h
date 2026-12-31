@@ -387,20 +387,34 @@ inline unsigned loadLevel(const scmi::Domain &dom, unsigned current, unsigned pe
 
 enum class FastRequest { Demand, RiseOnly, SetUnknown, Clamp };
 
-// The DRAM's rate that a cluster needs at a frequency, up to each entry's: sun-v2.dtsi qcom_memlat, ddr, gold and prime. There gold ends
-// at 3686 MHz and the bandwidth monitor (bwmon) raises a DRAM found busy. Nothing measures it here, so gold's last step is the most.
+// DDR demand at each CPU frequency ceiling in kHz. Last rate also covers faster OPPs.
 struct MemoryStep {
   uint32_t khz, mhz;
 };
+#if defined(XNU_SOC_SM8845)
+// alor.dtsi qcom_memlat/ddr. Gold tops out at 3321600 kHz, prime at 3430000.
+constexpr MemoryStep kGoldSteps[] = {
+  {806400, 547}, {1036800, 1353}, {1228800, 1555}, {1555200, 2092}, {2611200, 3187}, {UINT32_MAX, 3686}};
+constexpr MemoryStep kPrimeSteps[] = {
+  {806400, 547}, {921600, 1353}, {1382400, 2092}, {2112000, 3187}, {2841600, 3686}, {3072000, 4224}, {UINT32_MAX, 4780}};
+#else
+// sun-v2.dtsi qcom_memlat. Gold uses the top rate past its last step in the absence of bwmon.
 constexpr MemoryStep kMemorySteps[2][7] = {
   {{748800, 547}, {960000, 1353}, {1363200, 1555}, {1785600, 2092}, {2572800, 3187}, {3072000, 3686}, {UINT32_MAX, 4761}},
   {{614400, 547}, {1017600, 1353}, {1689600, 2092}, {2246400, 3187}, {2841600, 3686}, {3513600, 4224}, {UINT32_MAX, 4761}},
 };
+#endif
 // kB/s of each channel, which is 4 bytes wide.
 constexpr uint32_t memoryKbps(unsigned domain, uint32_t khz)
 {
+#if defined(XNU_SOC_SM8845)
+  const MemoryStep *step = domain ? kPrimeSteps : kGoldSteps;
+  // memlat.c compares the sample and ceilings in truncated MHz.
+  while (step->khz / 1000 < khz / 1000) ++step;
+#else
   const MemoryStep *step = kMemorySteps[domain];
   while (step->khz < khz) ++step;
+#endif
   return step->mhz * 4000;
 }
 
