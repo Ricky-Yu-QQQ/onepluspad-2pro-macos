@@ -10,7 +10,7 @@ namespace sm8750dpu {
 namespace extended {
 
 constexpr uint32_t kBlack = 384, kCodes = 510, kTop = 1023;
-constexpr uint32_t kCsc = 0x1a00, kCscOn = 1, kCscYuv = 2;
+constexpr uint32_t kCsc = kVigCsc, kCscOn = 1, kCscYuv = 2;
 // S4.9, rounded up: white is white whether the block rounds or truncates.
 constexpr uint32_t kGain = (kTop * 512 + kCodes - 1) / kCodes, kBias = (0u - kBlack) & 0xffffu;
 // From +4: the matrix by rows, two in a word; the limits before and after it, the lower one in the upper half; the biases.

@@ -97,7 +97,8 @@ void connect(Hw &hw, const Layout &l, const cursor::PipeDefaults &defs)
   for (unsigned i = 0; i < l.mixers; ++i) {
     const uint64_t pipe = kMdp + kPipes[kPipe[i]].base;
     cursor::startPipe(hw, pipe, defs, kFormat | kSolidFill);
-    for (uint32_t ext : cursor::kPixExt) hw.wr(pipe + ext + 8, size);
+    if (!kSeparateRecords)
+      for (uint32_t ext : cursor::kPixExt) hw.wr(pipe + ext + 8, size);
     hw.wr(pipe + kSrcSize, size);
     hw.wr(pipe + kSrcXy, i * l.part());
     hw.wr(pipe + kOutSize, size);

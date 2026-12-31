@@ -2,6 +2,7 @@
 // Alor hardware facts are checked in physical coordinates, independent of the driver offsets.
 #include "flip_rig.h"
 #include "DpuSliceArgs.h"
+#include "DpuCold.h"
 #include "../../dpu/SleepScanout.h"
 #include <cassert>
 
@@ -141,6 +142,60 @@ static void records()
   for (auto [pa, _] : dpu.writes) assert(pa != b + 0x1050 && pa != b + 0x14);
 }
 
+static void scaling()
+{
+  constexpr uint64_t b = 0x0982c000, dma = 0x09898000;
+  constexpr uint32_t size = 2520u << 16 | 840;
+  struct MMIO {
+    std::map<uint64_t, uint32_t> regs;
+    std::set<uint64_t> reads, writes;
+    uint32_t rd(uint64_t pa) { reads.insert(pa); return regs[pa]; }
+    void wr(uint64_t pa, uint32_t val) { writes.insert(pa); regs[pa] = val; }
+  } hw;
+  hw.regs[b + 0x1014] = hw.regs[b + 0x101c] = size;
+  hw.regs[b + 0x2000] = 0x3004;
+  scale::Saved saved;
+  auto capture = [&] { return scale::capture(hw, b, saved, 1680, 2520); };
+  assert(!capture() && hw.reads.size() == 1 && hw.reads.count(b + 0x2000));
+  hw.regs[b + 0x2000] = 0x3005;
+  hw.regs[b + 0x2004] = 1;
+  assert(!capture());
+  hw.regs[b + 0x2004] = 0;
+  hw.regs[b + 0x2010] = hw.regs[b + 0x2020] = 1;
+  assert(capture() && hw.writes.empty());
+  const auto before = hw.regs;
+  const auto row = scale::program(hw, b, saved, 1440, 2160, {0, 0, 1680, 2520}, 0, 0, false);
+  assert(row < scale::kSepLuts && hw.rd(b + 0x2004) == 0x80024001);
+  assert(hw.rd(b + 0x2048) == size && hw.rd(b + 0x204c) == 1);
+  for (unsigned i = 0; i < 33; ++i)
+    assert(hw.writes.count(b + 0x2100 + 4*i) && hw.rd(b + 0x2100 + 4*i) == scale::kSepLut[row][i]);
+  for (unsigned off : {0x1008, 0x1014, 0x1018, 0x101c, 0x1020, 0x1024, 0x1028, 0x1040, 0x1044, 0x209c})
+    assert(hw.writes.count(b + off));
+  for (auto pa : hw.writes) assert(pa >= b + 0x1000 && pa != b + 0x102c && pa != b + 0x1048);
+  scale::restore(hw, b, saved);
+  for (const auto &[pa, val] : before) assert(hw.rd(pa) == val);
+  hw.regs[b + 0x2000] = 0xffffffff;
+  hw.writes.clear();
+  assert(!capture() && !saved.valid);
+  scale::restore(hw, b, saved);
+  assert(hw.writes.empty());
+
+  extended::program(hw, 0, true);
+  assert(hw.writes.size() == 18 && hw.rd(b + 0x1800) == 1 && hw.writes.count(b + 0x1844));
+  assert(!hw.writes.count(b + 0x1a00));
+  cursor::startPipe(hw, dma, cursor::PipeDefaults{}, cursor::kFormatValue);
+  assert(hw.rd(dma + 0x2c) == 0xffff && hw.rd(dma + 0x30) == 0xff00);
+  assert(hw.rd(dma + 0x34) == 0x44556666 && hw.rd(dma + 0x38) == 0x00112233);
+  assert(!hw.writes.count(dma + 0x14) && !hw.writes.count(dma + 0x48));
+  for (unsigned off : {0x1000, 0x1004, 0x1008, 0x1024, 0x1028, 0x1040, 0x1044}) assert(hw.writes.count(dma + off));
+
+  std::set<uint64_t> savedWords;
+  for (unsigned i = 0; i < cold::kDpu.n; ++i) savedWords.insert(0x09800000 + cold::kDpu.off[i]);
+  for (unsigned off : {0x1024, 0x1044, 0x1800, 0x1844, 0x2004, 0x209c}) assert(savedWords.count(b + off));
+  for (unsigned off : {0x100, 0x330, 0xa04, 0x102c, 0x1048, 0x1a00}) assert(!savedWords.count(b + off));
+  for (unsigned i = 0; i < 4; ++i) assert(savedWords.count(0x099090c0 + 0x8000*i));
+}
+
 static void noThirdDscCore()
 {
   Ram ram;
@@ -174,6 +229,7 @@ int main()
   assert(!args.wanted());
   gates();
   records();
+  scaling();
   noThirdDscCore();
-  puts("Alor DPU: clock gates, register ranges and external DSC refusal passed");
+  puts("Alor DPU: gates, records, scaling, cursor, CSC, save list and external DSC refusal passed");
 }

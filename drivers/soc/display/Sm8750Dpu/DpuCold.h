@@ -34,6 +34,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "DpuSurvey.h"
+#include "DpuScale.h"
 #include "DpuPanel.h"
 #include "DpuUcsc.h"
 #if SM8750_DPU_COMMAND_PANEL
@@ -185,14 +186,17 @@ constexpr uint32_t kSsppWords[] = {kSrcSize, kSrcXy, kOutSize, kOutXy, kSrc0Addr
                                    kFetchConfig,
 #endif
                                    kDangerLut, kSafeLut,
-                                   kQosCtrl, kCreqLut0, kCreqLut1, 0x100, 0x104, 0x108, 0x110, 0x114, 0x118, 0x120, 0x124, 0x128, kCdpCntl,
-                                   kOutSizeRec1, kOutXyRec1, kSrcXyRec1, kSrcSizeRec1, kMultirect, kSrcFormatRec1, kUnpackRec1,
-                                   kOpModeRec1, 0x330,
-                                   // the scaler at +0xa00 (DpuScale.h's words)
-                                   0xa04, 0xa10, 0xa14, 0xa18, 0xa1c, 0xa20, 0xa40, 0xa44, 0xa48, 0xa90, 0xa94, 0xa98, 0xa9c};
-constexpr unsigned kCscWords = 18;   // CSC10 at +0x1a00 .. +0x1a44
+                                   kQosCtrl, kCreqLut0, kCreqLut1};
+constexpr uint32_t kRecordWords[] = {kCdpCntl, kOutSizeRec1, kOutXyRec1, kSrcXyRec1, kSrcSizeRec1, kMultirect,
+                                     kSrcFormatRec1, kUnpackRec1, kOpModeRec1};
+constexpr unsigned kCscWords = 18;
 constexpr unsigned kVigCount = 4, kMixers = 4, kPingpongs = 4;
-constexpr uint32_t kPpBase = 0x69000, kPpStride = 0x1000, kPpDither = 0xe0;   // DITHER_EN .. the matrix (6 words)
+#if defined(XNU_SOC_SM8845)
+// Legacy matrix words only. Dither v3's indexed matrix needs separate support before power collapse.
+constexpr uint32_t kPpBase = fromMdss(0x109000), kPpStride = 0x8000, kPpDither = 0xc0;
+#else
+constexpr uint32_t kPpBase = 0x69000, kPpStride = 0x1000, kPpDither = 0xe0;
+#endif
 constexpr uint32_t kIntfWords[] = {kIntfConfig, kIntfHsyncCtl, kIntfVsyncPeriod, kIntfVsyncWidth, kIntfDispVStart, kIntfDispVEnd,
                                    kIntfActVStart, kIntfActVEnd, kIntfDispHctl, kIntfActHctl, kIntfBorder, kIntfUnderflowColor,
                                    kIntfHsyncSkew, kIntfPolarity, kIntfConfig2, kIntfDataHctl, 0x068, kIntfPanelFormat, kIntfCountEn,
@@ -215,8 +219,13 @@ constexpr DpuList dpuList()
   for (uint32_t w : kMdssUbwc) l.add(kMdss + w);
   for (uint32_t w : kTopWords) l.add(kMdp + w);
   for (unsigned v = 0; v < kVigCount; ++v) {
-    for (uint32_t w : kSsppWords) l.add(kMdp + kPipes[v].base + w);
-    for (unsigned k = 0; k < kCscWords; ++k) l.add(kMdp + kPipes[v].base + 0x1a00 + 4 * k);
+    const uint64_t b = kMdp + kPipes[v].base;
+    for (uint32_t w : kSsppWords) l.add(b + w);
+    for (unsigned i = 3; i < scale::kScalerAt; ++i) l.add(b + scale::kRegs[i]);   // pixel extension
+    for (uint32_t w : kRecordWords) l.add(b + w);
+    if (!kSeparateRecords) l.add(b + 0x330);
+    for (unsigned i = scale::kScalerAt; i < scale::kOutSizeAt; ++i) l.add(b + scale::kRegs[i]);
+    for (unsigned k = 0; k < kCscWords; ++k) l.add(b + kVigCsc + 4 * k);
   }
   for (unsigned m = 0; m < kMixers; ++m) {
     const uint64_t b = kMdp + kLmBase + kLmStride * m;

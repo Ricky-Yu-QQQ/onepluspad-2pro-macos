@@ -6,6 +6,7 @@
 // Independent implementation.
 #pragma once
 #include <stdint.h>
+#include "DpuPipe.h"
 #include "DpuScaleLut.h"
 
 namespace sm8750dpu {
@@ -13,7 +14,7 @@ namespace scale {
 
 constexpr uint32_t kUnitStep = 1u << 21;
 constexpr uint32_t kMaxPhaseStep = (1u << 24) - 1;
-constexpr uint32_t kQseed4Version = 0x3004;
+constexpr uint32_t kQseed4Version = kVigScalerVersion;
 // Support terms (5 H, 1 V) and the Q21 phase bias (0x4000) from libqseed3.so for QSEED3_V1_10_LITE.
 constexpr uint32_t kHalfSupportH = 5;
 constexpr uint32_t kHalfSupportV = 1;
@@ -21,7 +22,9 @@ constexpr int64_t kInitPhaseRound = 0x4000;
 // Separable filter from the coefficient LUT, blend, scaler enabled; base is opaque. Eight bits a colour: not MSM_FORMAT_IS_DX.
 constexpr uint32_t kOpModeSeparableOpaque = (1u << 31) | (2u << 16) | 1u, kOpModeEightBit = 1u << 14;
 constexpr uint32_t kPixelExtension = 1u << 31;   // SRC_OP_MODE: the explicit pixel-extension region
-constexpr uint32_t kLutY = 0x100, kLutCtrl = 0xa4c, kLutSwap = 1u;
+// Alor sde_hwio.h:93–98 and sde_hw_util.c:366–415 retain the 33-word separable LUT.
+constexpr uint32_t kLutY = 0x100, kLutCtrl = kVigScaler + 0x4c, kLutSwap = 1u;
+static_assert(kSepLutWords == 33);
 
 inline int64_t floorShift(int64_t v, unsigned shift)
 {
@@ -87,11 +90,20 @@ inline bool axis(uint32_t source, uint32_t panel, uint32_t begin, uint32_t count
 
 // Restore the saved register words. The Y/RGB coefficient LUT only feeds an enabled scaler.
 constexpr uint32_t kRegs[] = {
-  0x000, 0x008, 0x038, 0x100, 0x104, 0x108, 0x110, 0x114, 0x118, 0x120, 0x124, 0x128,
-  0xa04, 0xa10, 0xa14, 0xa18, 0xa1c, 0xa20, 0xa40, 0xa44, 0xa48, 0xa90, 0xa94, 0xa98, 0xa9c,
-  0x00c, 0x010,
+  kSrcSize, kSrcXy, kOpMode,
+#if defined(XNU_SOC_SM8845)
+  0x1024, 0x1028, 0x1040, 0x1044,
+#else
+  0x100, 0x104, 0x108, 0x110, 0x114, 0x118, 0x120, 0x124, 0x128,
+#endif
+  kVigScaler + 0x04, kVigScaler + 0x10, kVigScaler + 0x14, kVigScaler + 0x18, kVigScaler + 0x1c, kVigScaler + 0x20,
+  kVigScaler + 0x40, kVigScaler + 0x44, kVigScaler + 0x48,
+  kVigScaler + 0x90, kVigScaler + 0x94, kVigScaler + 0x98, kVigScaler + 0x9c,
+  kOutSize, kOutXy,
 };
 constexpr unsigned kCount = sizeof(kRegs) / sizeof(kRegs[0]), kOutSizeAt = kCount - 2, kOutXyAt = kCount - 1;
+constexpr unsigned kScalerAt = kOutSizeAt - 13;
+static_assert(kRegs[kScalerAt] == kVigScaler + 4);
 
 struct Saved {
   uint32_t value[kCount] = {};
@@ -102,7 +114,8 @@ struct Saved {
 template <class Hw>
 bool capture(Hw &hw, uint64_t b, Saved &s, uint32_t panelW, uint32_t panelH)
 {
-  if (hw.rd(b + 0xa00) != kQseed4Version)
+  s.valid = false;
+  if (hw.rd(b + kVigScaler) != kQseed4Version)
     return false;
   for (unsigned i = 0; i < kCount; ++i)
     s.value[i] = hw.rd(b + kRegs[i]);
@@ -111,7 +124,7 @@ bool capture(Hw &hw, uint64_t b, Saved &s, uint32_t panelW, uint32_t panelH)
   s.y = xy >> 16;
   s.w = src & 0xffff;
   s.h = src >> 16;
-  s.valid = src == out && s.x + s.w <= panelW && s.y + s.h <= panelH && !(s.value[12] & 1);
+  s.valid = src == out && s.x + s.w <= panelW && s.y + s.h <= panelH && !(s.value[kScalerAt] & 1);
   return s.valid;
 }
 
@@ -157,36 +170,35 @@ unsigned program(Hw &hw, uint64_t b, const Saved &s, uint32_t sw, uint32_t sh, c
   const uint32_t lrExt = (uint32_t(x.rightFtch) << 24) | (uint32_t(x.leftFtch) << 8);
   const uint32_t tbExt = (uint32_t(y.rightFtch) << 24) | (uint32_t(y.leftFtch) << 8);
   const uint32_t preload = (y.preload << 24) | (x.preload << 16) | (y.preload << 8) | x.preload;
-  hw.wr(b + 0x000, size);
-  hw.wr(b + 0x008, ((sy + y.first) << 16) | (sx + x.first));
-  hw.wr(b + 0x00c, p.h << 16 | p.w);
-  hw.wr(b + 0x010, s.value[kOutXyAt] + ((p.y - s.y) << 16 | (p.x - s.x)));
-  hw.wr(b + 0x038, s.value[2] | kPixelExtension);
-  for (unsigned c = 0; c < 3; ++c) {
-    const uint32_t ext = 0x100 + c * 0x10;
+  hw.wr(b + kSrcSize, size);
+  hw.wr(b + kSrcXy, ((sy + y.first) << 16) | (sx + x.first));
+  hw.wr(b + kOutSize, p.h << 16 | p.w);
+  hw.wr(b + kOutXy, s.value[kOutXyAt] + ((p.y - s.y) << 16 | (p.x - s.x)));
+  hw.wr(b + kOpMode, s.value[2] | kPixelExtension);
+  for (uint32_t ext : kPixelExt) {
     hw.wr(b + ext, lrExt);
     hw.wr(b + ext + 4, tbExt);
-    hw.wr(b + ext + 8, reqSize);
+    if (!kSeparateRecords) hw.wr(b + ext + 8, reqSize);
   }
-  hw.wr(b + 0xa10, x.step);
-  hw.wr(b + 0xa14, y.step);
-  hw.wr(b + 0xa18, x.step);
-  hw.wr(b + 0xa1c, y.step);
-  hw.wr(b + 0xa20, preload);
-  hw.wr(b + 0xa40, reqSize);
-  hw.wr(b + 0xa44, reqSize);
-  hw.wr(b + 0xa48, p.h << 16 | p.w);
-  hw.wr(b + 0xa90, x.phase);
-  hw.wr(b + 0xa94, y.phase);
-  hw.wr(b + 0xa98, x.phase);
-  hw.wr(b + 0xa9c, y.phase);
+  hw.wr(b + kVigScaler + 0x10, x.step);
+  hw.wr(b + kVigScaler + 0x14, y.step);
+  hw.wr(b + kVigScaler + 0x18, x.step);
+  hw.wr(b + kVigScaler + 0x1c, y.step);
+  hw.wr(b + kVigScaler + 0x20, preload);
+  hw.wr(b + kVigScaler + 0x40, reqSize);
+  hw.wr(b + kVigScaler + 0x44, reqSize);
+  hw.wr(b + kVigScaler + 0x48, p.h << 16 | p.w);
+  hw.wr(b + kVigScaler + 0x90, x.phase);
+  hw.wr(b + kVigScaler + 0x94, y.phase);
+  hw.wr(b + kVigScaler + 0x98, x.phase);
+  hw.wr(b + kVigScaler + 0x9c, y.phase);
   // Linux _dpu_hw_setup_scaler3lite_lut: 33 words at COEF_LUT, then LUT_CTRL swap to the new table.
   const unsigned row = lutRow(x.step, y.step);
   const uint32_t *lut = kSepLut[row];
   for (unsigned i = 0; i < kSepLutWords; ++i)
-    hw.wr(b + 0xa00 + kLutY + 4 * i, lut[i]);
+    hw.wr(b + kVigScaler + kLutY + 4 * i, lut[i]);
   hw.wr(b + kLutCtrl, kLutSwap);
-  hw.wr(b + 0xa04, kOpModeSeparableOpaque | (tenBit ? 0 : kOpModeEightBit));
+  hw.wr(b + kVigScaler + 0x04, kOpModeSeparableOpaque | (tenBit ? 0 : kOpModeEightBit));
   return row;
 }
 

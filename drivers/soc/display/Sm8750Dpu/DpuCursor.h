@@ -22,7 +22,7 @@ constexpr uint32_t kConstAlphaValue = 0x03ff0000u; // DPU v12 combined 10-bit al
 // FG_ALPHA=FG_PIXEL(2<<0), BG_ALPHA=FG_PIXEL(2<<8), BG_INV_ALPHA(1<<10), COLOR_OUT3(1<<30).
 constexpr uint32_t kBlendOpValue = 0x40000602u;
 constexpr uint32_t kNoSource = 0xc0c0u;
-constexpr uint32_t kPixExt[3] = {0x100, 0x110, 0x120};  // SSPP_SW_PIX_EXT C0, C1/C2, C3
+constexpr auto &kPixExt = kPixelExt;
 
 // One pipe of an output's cursor plane and what it draws on: the mixers it is staged in, whose shared coordinates start at column x of
 // the output and hold width columns of it.
@@ -202,7 +202,8 @@ void program(Hw &hw, const Plane &plane, uint64_t ctlPa, const Target &prev, boo
       if (start || p.stride != n.stride) hw.wr(pipePa + kYStride0, n.stride);
       if (start || p.srcSize() != n.srcSize()) {
         hw.wr(pipePa + kSrcSize, n.srcSize());
-        for (uint32_t ext : kPixExt) hw.wr(pipePa + ext + 8, n.srcSize());
+        if (!kSeparateRecords)
+          for (uint32_t ext : kPixExt) hw.wr(pipePa + ext + 8, n.srcSize());
       }
       if (start || p.srcXy() != n.srcXy()) hw.wr(pipePa + kSrcXy, n.srcXy());
       if (start || p.outSize() != n.outSize()) hw.wr(pipePa + kOutSize, n.outSize());

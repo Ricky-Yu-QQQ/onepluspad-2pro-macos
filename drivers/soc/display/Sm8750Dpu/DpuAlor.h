@@ -37,6 +37,9 @@ constexpr uint32_t kIntfBase = fromMdss(0x18e000), kIntfStride = 0x1000;
 
 // sde_hw_sspp.h:93–94, sde_hw_sspp_v1.c:23–115. Source plane n is local to each record.
 constexpr bool kSeparateRecords = true;
+constexpr uint32_t kVigScaler = 0x2000, kVigScalerVersion = 0x3005, kVigCsc = 0x1800;
+// The two extension pairs are colour 0 and ODX. There is no third requested-size word.
+constexpr uint32_t kPixelExt[] = {0x1024, 0x1040};
 constexpr unsigned kUbwcVersion = 6;   // alor-sde-common.dtsi:165
 constexpr uint32_t kMultirect = 0x10, kAddrConfig = 0x14, kQosCtrl = 0x28, kDangerLut = 0x2c,
                    kSafeLut = 0x30, kCreqLut0 = 0x34, kCreqLut1 = 0x38;
