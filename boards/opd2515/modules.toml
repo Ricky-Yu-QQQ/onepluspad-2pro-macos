@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: BSD-2-Clause-Patent
-# Only list drivers with an Ivy hardware contract. No Erhai firmware or board groups.
+# Compile-only. Thermal imports Sm8750Gpu and needs its hardware contract before a collection can link.
 drivers = "../../drivers/board/opd2515"
 firmware = "../../firmware/vendor/opd2515"
 pins = "../../pins"
-modules = []
+modules = ["Sm8750Thermal", "Sm8750Policy"]
 
 [group]

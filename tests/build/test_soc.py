@@ -101,12 +101,60 @@ class PlatformBuild(unittest.TestCase):
         with patch.dict(os.environ, BOARD_DIR=str(IVY)):
             self.assertFalse(self.build['has_local_kernel_tree'](self.root))
 
+    def test_driver_target_is_object_only(self):
+        cmd = ['build', 'drivers', '--board-dir', str(IVY), '--inputs', str(self.root), '--output', str(self.root)]
+        main = self.build['main']
+        for cached in (True, False):
+            driver_build, kernel_build = unittest.mock.Mock(), unittest.mock.Mock()
+            no_link = unittest.mock.Mock(side_effect=AssertionError('link or package'))
+            if cached:
+                with patch.dict(os.environ, BOARD_DIR=str(IVY)):
+                    self.stamp.write_text(self.build['kernel_version']())
+            else:
+                self.kernel.unlink()
+            with patch.dict(os.environ), patch.object(sys, 'platform', 'linux'), patch.object(sys, 'argv', cmd), \
+                    patch.dict(main.__globals__, dict(ensure_driver_groups=driver_build, build_kernel_fresh=kernel_build,
+                                                     collection=no_link, firmware=no_link)), \
+                    contextlib.redirect_stdout(io.StringIO()) as message:
+                main()
+            self.assertEqual(kernel_build.call_count, int(not cached))
+            self.assertIn(str(self.root / 'native-kexts'), message.getvalue())
+            driver_build.assert_called_once()
+            output, inputs, groups, versions = driver_build.call_args.args
+            self.assertEqual((output, inputs), (self.root, self.root))
+            self.assertEqual(groups, versions)
+            self.assertTrue({'thermal', 'policy'} <= set(versions))
+            self.assertTrue(all(len(digest) == 64 for digest in versions.values()))
+
+    def test_partial_driver_cache_keeps_desktop_abi_for_radio_and_usb(self):
+        prepare = self.build['ensure_driver_compile_env']
+        for missing in (['policy', 'thermal'], ['usb'], ['wifi'], ['display'], ['thermal', 'usb']):
+            abi = unittest.mock.Mock()
+            with patch.dict(prepare.__globals__, dict(ensure_kernel_sdk=unittest.mock.Mock(),
+                            ensure_mac_sdk=unittest.mock.Mock(), ensure_display_abi=abi)):
+                prepare(self.root, self.root, missing)
+            if 'usb' in missing or 'wifi' in missing or 'display' in missing:
+                abi.assert_called_once_with(self.root, self.root, need_header=True)
+            else:
+                abi.assert_not_called()
+
+    def test_shared_header_staging_does_not_reuse_other_boards_radio(self):
+        include = self.root / 'include'
+        wifi = include / 'ErhaiWifiBoard.h'
+        for board in (ROOT / 'boards/erhai', self.board, ROOT / 'boards/erhai'):
+            with patch.dict(os.environ, BOARD_DIR=str(board)):
+                stage = runpy.run_path(str(ROOT / 'tools/build-support/drivers.py'))['stage_common_headers']
+                with patch.dict(stage.__globals__, INCLUDE=include):
+                    stage()
+                self.assertTrue((include / 'FrameTrace.h').is_file())
+                self.assertEqual(wifi.is_file(), board != self.board)
+
     def test_kernel_refuses_missing_or_mismatched_stamp(self):
         dispatch = self.build['_dispatch']
         with patch.dict(os.environ, BOARD_DIR=str(ROOT / 'boards/erhai')):
             stamp = self.build['kernel_version']()
         with patch.dict(os.environ, BOARD_DIR=str(IVY)):
-            for target in ('kernel', 'collection'):
+            for target in ('kernel', 'drivers', 'collection'):
                 args = argparse.Namespace(target=target, persistent_data=False)
                 for stale in (None, stamp):
                     self.stamp.unlink(missing_ok=True)

@@ -249,10 +249,12 @@ def ensure_mac_sdk(output, inputs):
     return source
 
 
-def ensure_driver_compile_env(output, inputs):
+def ensure_driver_compile_env(output, inputs, groups):
     ensure_kernel_sdk(output, inputs)
     ensure_mac_sdk(output, inputs)
-    ensure_display_abi(output, inputs, need_header=True)
+    # The CPU drivers need no desktop KC. Other groups can inspect it even on a display cache hit.
+    if set(groups) - {'thermal', 'policy'}:
+        ensure_display_abi(output, inputs, need_header=True)
 
 
 def ensure_collection_env(output, inputs):
@@ -455,7 +457,6 @@ def _driver_cache_category(group, persistent=False):
 def ensure_driver_groups(output, inputs, groups, versions, persistent=False):
     pc = product_cache_tools()
     cache_root = pc['resolve'](inputs)
-    image = PIN['container']['image']
     missing = []
     for group in groups:
         ver = versions[group]
@@ -472,7 +473,8 @@ def ensure_driver_groups(output, inputs, groups, versions, persistent=False):
     if not missing:
         return
 
-    ensure_driver_compile_env(output, inputs)
+    ensure_driver_compile_env(output, inputs, missing)
+    image = container_image(inputs, output)
 
     own = [group for group in missing if group not in SHARED_DRIVERS]
     drivers_py_groups = [{'storage': 'storage-rw' if persistent else 'storage-ro'}.get(group, group)
@@ -1494,7 +1496,7 @@ def main():
         os.environ['BOARD_DIR'] = str(board_dir.resolve())
     layout_mod = _layout_names() if 'installer' in board() else None
     parser = argparse.ArgumentParser(description=__doc__, parents=[selection])
-    parser.add_argument('target', choices=['hardware', 'kernel', 'collection', 'firmware', 'stage0', 'boot', 'volumes', 'graphics', 'desktop', 'wifi', 'rotate', 'krunkit', 'kernel-update', 'utilities', 'torch', 'virt', 'dp', 'camera', 'bundle', 'prebuilt'])
+    parser.add_argument('target', choices=['hardware', 'kernel', 'drivers', 'collection', 'firmware', 'stage0', 'boot', 'volumes', 'graphics', 'desktop', 'wifi', 'rotate', 'krunkit', 'kernel-update', 'utilities', 'torch', 'virt', 'dp', 'camera', 'bundle', 'prebuilt'])
     parser.add_argument('--output', type=Path, required=True, help='new or empty build directory')
     parser.add_argument('--inputs', type=Path, help='local Apple inputs and download cache (required except for hardware)')
     parser.add_argument('--reset-after', type=int, metavar='SECONDS',
@@ -1546,7 +1548,7 @@ def main():
     parser.add_argument('--dist', type=Path, help='prebuilt: output directory for prebuilt release archives and manifest')
     parser.add_argument('--dry-run', action='store_true', help='bundle: print the steps without running them')
     args = parser.parse_args()
-    if layout_mod is None and args.target not in ('hardware', 'kernel', 'kernel-update'):
+    if layout_mod is None and args.target not in ('hardware', 'kernel', 'kernel-update', 'drivers'):
         parser.error(f'{args.target} needs a board with an installer layout')
     if args.target != 'hardware' and args.inputs is None:
         parser.error('--inputs is required except for hardware')
@@ -1728,17 +1730,19 @@ def _dispatch(args, output, inputs, mode, data_size):
         pack_boot(output, inputs, args.data_seed, args.trust_cache, args.persistent_data, args.esp, args.reset_after, args.development, args.root_image,
                   args.project_image, args.boot_arg)
         return
-    if args.target in ('kernel', 'collection') and kernel.is_file():
+    if args.target in ('kernel', 'drivers', 'collection') and kernel.is_file():
         stamp = kernel.with_name('kernel.inputs.sha256')
         if not stamp.is_file() or stamp.read_text() != kernel_version():
             sys.exit('Kernel inputs changed or are unknown. Run kernel-update or use a new output directory.')
-        if args.target == 'collection':
-            collection(output, inputs, args.persistent_data)
-        else:
+        if args.target == 'kernel':
             print(kernel)
-        return
-    build_kernel_fresh(output, inputs)
-    if args.target == 'collection':
+    else:
+        build_kernel_fresh(output, inputs)
+    if args.target == 'drivers':
+        versions = driver_versions()
+        ensure_driver_groups(output, inputs, versions, versions)
+        print(output / 'native-kexts')
+    elif args.target == 'collection':
         collection(output, inputs, args.persistent_data)
 
 

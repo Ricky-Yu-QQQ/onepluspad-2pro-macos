@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tomllib
 
-PROJECT = Path('/project')
+PROJECT = Path(__file__).resolve().parents[2]
 SUPPORT = PROJECT / 'tools/build-support'
 WORK = Path.cwd()
 INPUTS = Path('/build/driver-inputs')
@@ -49,6 +49,9 @@ def stage_common_headers():
         if not dst.is_file() or dst.read_bytes() != src.read_bytes():
             dst.write_bytes(src.read_bytes())
     wifi_board = INCLUDE / 'ErhaiWifiBoard.h'
+    if 'wifi' not in BOARD['CONFIG']:
+        wifi_board.unlink(missing_ok=True)
+        return
     tmp_board = INCLUDE / '.ErhaiWifiBoard.h.tmp'
     run(sys.executable, DRIVERS / 'soc/wifi/board-header.py', BOARD['TOML'], tmp_board)
     if not wifi_board.is_file() or wifi_board.read_bytes() != tmp_board.read_bytes():
