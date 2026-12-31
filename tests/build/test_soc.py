@@ -180,7 +180,7 @@ class PlatformBuild(unittest.TestCase):
             for provider, consumer in [('ARMPlatformStandIn', 'Sm8750Gpu'), ('Sm8750Gpu', 'Sm8750Thermal'),
                                        ('Sm8750Thermal', 'NativeUfs'), ('NativeUfs', 'NativeRamBlock'),
                                        ('NativeGopDisplay', 'Sm8750Dpu'), ('Sm8750Dpu', 'ErhaiButtons'),
-                                       ('ErhaiButtons', 'Sm8750Policy')]:
+                                       ('ErhaiButtons', 'IvyTouchPins'), ('IvyTouchPins', 'Sm8750Policy')]:
                 self.assertLess(modules.index(provider), modules.index(consumer))
             self.assertNotIn('ErhaiBootMailbox', modules)
         link.assert_called_once_with(self.root, self.root, False)
