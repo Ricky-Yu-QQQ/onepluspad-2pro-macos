@@ -563,19 +563,35 @@ int main()
         CHECK(A830Cp::stageMicrocode(fw.data(),fw.size(),dst.data(),63,&copied)==kIOReturnBadArgument && !copied);
         CHECK(A830Cp::stageMicrocode(fw.data(),4,dst.data(),dst.size(),&copied)==kIOReturnBadArgument);
         CHECK(A830Cp::stageMicrocode(nullptr,fw.size(),dst.data(),dst.size(),&copied)==kIOReturnBadArgument);
-        const char *dir=std::getenv("A830_FW_DIR");   /* the GPU firmware folder (gen80000_*.fw), read at test time, never copied */
-        const struct {const char *name;size_t image,buffer;} images[]={{"gen80000_sqe.fw",0x1b510,0x1c000},{"gen80000_aqe.fw",0x62f8,0x7000}};
+        struct Microcode {const char *name;size_t image,buffer;};
+#if defined(XNU_SOC_SM8845)
+        const char *dir=std::getenv("ALOR_FW_DIR");
+        const Microcode images[]={{"gen80900_sqe.fw",0x1de50,0x1e000},{"gen80900_aqe.fw",0x6350,0x7000}};
+#else
+        const char *dir=std::getenv("A830_FW_DIR");
+        const Microcode images[]={{"gen80000_sqe.fw",0x1b510,0x1c000},{"gen80000_aqe.fw",0x62f8,0x7000}};
+#endif
+        CHECK(A830_SQE_IMAGE_BYTES==images[0].image && A830_GPU_VA_SQE_BYTES==images[0].buffer);
+        CHECK(A830_AQE_IMAGE_BYTES==images[1].image && A830_GPU_VA_AQE_BYTES==images[1].buffer);
         for(auto &image:images) {
-            if(!dir)break;
-            std::string path=std::string(dir)+"/"+image.name;
-            FILE *file=std::fopen(path.c_str(),"rb");
-            if(!file)continue;
             std::vector<uint8_t> bytes(image.image+4);
-            CHECK(std::fread(bytes.data(),1,bytes.size(),file)==bytes.size() && std::fgetc(file)==EOF);
-            std::fclose(file);
+            for(size_t i=0;i<bytes.size();++i)bytes[i]=uint8_t(i);
+            if(dir) {
+                std::string path=std::string(dir)+"/"+image.name;
+                FILE *file=std::fopen(path.c_str(),"rb");
+#if !defined(XNU_SOC_SM8845)
+                if(!file)continue;   /* Erhai's optional stock directory may be partial */
+#endif
+                CHECK(file && std::fread(bytes.data(),1,bytes.size(),file)==bytes.size() && std::fgetc(file)==EOF);
+                std::fclose(file);
+            }
             std::vector<uint8_t> buffer(image.buffer,0xee);
+            CHECK(A830Cp::stageMicrocode(bytes.data(),bytes.size(),buffer.data(),image.buffer-4096,&copied)==kIOReturnBadArgument);
+            CHECK(A830Cp::stageMicrocode(bytes.data(),bytes.size()-1,buffer.data(),buffer.size(),&copied)==kIOReturnBadArgument);
+            for(auto b:buffer)CHECK(b==0xee);
             CHECK(A830Cp::stageMicrocode(bytes.data(),bytes.size(),buffer.data(),buffer.size(),&copied)==kIOReturnSuccess &&
-                  copied==image.image && !std::memcmp(buffer.data(),bytes.data()+4,copied) && buffer.back()==0);
+                  copied==image.image && !std::memcmp(buffer.data(),bytes.data()+4,copied));
+            for(size_t i=copied;i<buffer.size();++i)CHECK(buffer[i]==0);
         }
         ++cases;
     }

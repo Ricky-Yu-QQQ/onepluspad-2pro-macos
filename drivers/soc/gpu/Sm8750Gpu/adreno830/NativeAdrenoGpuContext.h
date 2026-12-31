@@ -2,6 +2,7 @@
 #ifndef NATIVE_ADRENO_GPU_CONTEXT_H
 #define NATIVE_ADRENO_GPU_CONTEXT_H
 #include "NativeAdrenoGmuContext.h"
+#include "A830Limits.h"
 
 /* The GPU's own SMMU context (ARCHITECTURE 4.5.4 second half, 4.5.5, 4.6): its address space, an empty zeroed TTBR1 guard table (a CP that
  * clears TCR.EPD1 then walks nothing), one context bank programmed and routed through the board's programmer (CB0, ASID 1, SID 0 on slot
@@ -10,7 +11,7 @@
  * past the 12 MiB of GMEM: the shader cores' part of a record at 0x5000000 went to GMEM. All up to the clients' addresses is kept free:
  *   null     0x0       0x100000 one page of zeros all over, read-only: a shader that reads a buffer nobody bound has address 0 and gets
  *                               zeros, as on Apple's GPUs; what it writes there is dropped and counted as a page fault
- *   sqe      0x100000  0x1C000  the SQE microcode (gen80000_sqe.fw without its first dword), read + execute, unprivileged readable
+ *   sqe      0x100000  variable  the SQE microcode (without its first dword), read + execute, unprivileged readable
  *   aqe      0x180000  0x7000   the AQE microcode, the same attributes
  *   ring     0x200000  0x8000   a ring buffer, aligned to its size, privileged read-only; the other rings' follow it
  *   pwrup    0x301000  0x1000   the power-up register list; privileged read/write
@@ -32,7 +33,7 @@ enum : uint64_t {
     GpuPoolStart=0x20000000, GpuGmemBytes=GpuPoolStart-GpuGmemIova
 };
 enum : unsigned {GpuInputBits=39};
-enum : size_t {GpuSqeBytes=0x1C000, GpuAqeBytes=0x7000, GpuRingBytes=0x8000};
+enum : size_t {GpuSqeBytes=A830_GPU_VA_SQE_BYTES, GpuAqeBytes=A830_GPU_VA_AQE_BYTES, GpuRingBytes=0x8000};
 enum NativeAdrenoGpuBufferIndex : unsigned {
     GpuBufferSqe,GpuBufferAqe,GpuBufferPwrup,GpuBufferScratch,GpuBufferSmmuInfo,GpuBufferPostamble,
     GpuBufferRing,GpuBufferMemptrs=GpuBufferRing+GpuRings::Count,GpuBufferRecord=GpuBufferMemptrs+GpuRings::Count,   /* one per ring each */

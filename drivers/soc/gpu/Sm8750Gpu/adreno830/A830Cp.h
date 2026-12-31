@@ -137,7 +137,7 @@ public:
     void writePipe(uint8_t pipe,uint32_t reg,uint32_t value);
     IOReturn readPipe(uint8_t pipe,uint32_t reg,uint32_t *value);
     /* S4 helper: the CP image of a pinned SQE/AQE file (ARCHITECTURE 4.9): bytes [4, fw_bytes) into dst, the rest of dst
-     * zeroed, then the caller's barrier. dst_bytes must hold the image (SQE 0x1B510 into 0x1C000, AQE 0x62F8 into 0x7000). */
+     * zeroed, then the caller's barrier. dst_bytes must hold the selected image (A830Limits.h). */
     static IOReturn stageMicrocode(const uint8_t *fw,uint64_t fw_bytes,void *dst,size_t dst_bytes,size_t *copied);
     /* CP_SQE_INSTR_BASE = sqe_iova (0x100000) and, when aqe_iova != 0, CP_AQE_INSTR_BASE_0 = aqe_iova (0x180000); AQE_1 is
      * never written (no LPAC). 4 KiB aligned, below 2^48. */

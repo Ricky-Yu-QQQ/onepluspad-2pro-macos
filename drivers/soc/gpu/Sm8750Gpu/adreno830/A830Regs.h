@@ -951,9 +951,7 @@ static inline uint32_t a830FaultReadSlice(uint32_t reg,uint32_t first)
  * 11. GPU 地址空间（CB0）、PTE 与 memptrs（ARCH 4.6、4.13.1）
  * =================================================================================================================== */
 #define A830_GPU_VA_SQE                 0x0000000000100000ull  /* 0x0–0xFFFFF 不映射（空指针保护） */
-#define A830_GPU_VA_SQE_BYTES           0x0001C000u
 #define A830_GPU_VA_AQE                 0x0000000000180000ull
-#define A830_GPU_VA_AQE_BYTES           0x00007000u
 #define A830_GPU_VA_RING                0x0000000000200000ull  /* 按大小对齐 */
 #define A830_GPU_VA_RING_BYTES          A830_RING_BYTES
 #define A830_GPU_VA_MEMPTRS             0x0000000000300000ull
@@ -989,11 +987,6 @@ static inline uint32_t a830FaultReadSlice(uint32_t reg,uint32_t first)
 #define A830_MEMPTRS_BV_FENCE           0x0Cu
 #define A830_MEMPTRS_STATS              0x10u
 /* 本机钉选固件的尺寸（只供校验与测试；哈希在 DEV/scripts/data/sm8750-gpu-inputs.json） */
-#define A830_FW_HEADER_BYTES            4u                     /* SQE/AQE 文件去掉首 4 字节再拷 */
-#define A830_SQE_FW_FILE_BYTES          111892u                /* gen80000_sqe.fw */
-#define A830_SQE_IMAGE_BYTES            (A830_SQE_FW_FILE_BYTES - A830_FW_HEADER_BYTES)   /* 0x1B510 */
-#define A830_AQE_FW_FILE_BYTES          25340u                 /* gen80000_aqe.fw */
-#define A830_AQE_IMAGE_BYTES            (A830_AQE_FW_FILE_BYTES - A830_FW_HEADER_BYTES)   /* 0x62F8 */
 #define A830_GMU_FW_FILE_BYTES          88896u                 /* gen80000_gmu.bin */
 #define A830_ZAP_FW_FILE_BYTES          12088u                 /* gen80000_zap.mbn = 0x2F38 */
 #define A830_ZAP_PAS_ID                 13u
@@ -1576,8 +1569,9 @@ A830_STATIC_ASSERT(A830_DEP_VOTE(A830_DEP_CX_NONE, 3u) == 0xFFFFC3FFu && A830_DE
 A830_STATIC_ASSERT(A830_ARC_VOTE(2u, 1u, 0x80u) == 0x00800102u, "ARC vote = vlvl<<16 | sec<<8 | pri");
 A830_STATIC_ASSERT(A830_SCM_GPU_INIT_REQ == (A830_SCM_GPU_REQ_ALWAYS_EN | A830_SCM_GPU_REQ_TSENSE_EN), "GPU_INIT_REGS x2 = 0x9");
 /* GPU VA 与固件（ARCH 4.6.2、4.9、4.11） */
-A830_STATIC_ASSERT(A830_SQE_IMAGE_BYTES == 0x1B510u && A830_SQE_IMAGE_BYTES <= A830_GPU_VA_SQE_BYTES &&
-                   A830_AQE_IMAGE_BYTES == 0x62F8u && A830_AQE_IMAGE_BYTES <= A830_GPU_VA_AQE_BYTES, "microcode fits its VA");
+A830_STATIC_ASSERT((A830_SQE_IMAGE_BYTES | A830_AQE_IMAGE_BYTES) % 4u == 0u &&
+                   A830_SQE_IMAGE_BYTES <= A830_GPU_VA_SQE_BYTES && A830_AQE_IMAGE_BYTES <= A830_GPU_VA_AQE_BYTES,
+                   "whole microcode words fit the mapping");
 A830_STATIC_ASSERT(A830_GPU_VA_SQE + A830_GPU_VA_SQE_BYTES <= A830_GPU_VA_AQE && A830_GPU_VA_AQE + A830_GPU_VA_AQE_BYTES <= A830_GPU_VA_RING &&
                    A830_GPU_VA_RING % A830_GPU_VA_RING_BYTES == 0u && A830_GPU_VA_RING + A830_GPU_VA_RING_BYTES <= A830_GPU_VA_MEMPTRS &&
                    A830_GPU_VA_PWRUP == A830_GPU_VA_MEMPTRS + A830_GPU_VA_KERNEL_PAGE_BYTES &&
