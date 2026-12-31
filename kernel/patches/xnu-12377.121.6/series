@@ -125,3 +125,4 @@ local/arm64-decode-the-PMIC-arbiter-layout-of-each-SoC-for-RTC-and.patch
 local/arm64-abort-suspend-when-the-requested-wake-sources-are-not-.patch
 local/arm64-route-Mini-PON-and-RTC-wake-through-the-Alor-PDC.patch
 local/spmi-share-the-bus-layout-and-selector-with-IOKit.patch
+local/arm64-expose-live-Alor-LLCC-island-readiness-to-platform-dri.patch

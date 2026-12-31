@@ -444,6 +444,9 @@ extern "C" void sm8750_a830_report(IOReturn result)
 // ISLAND1 (SCID 12), the ADSP's island cache: the kernel reserves its ways before the ADSP starts (sm8750_pm.c), and a write after that
 // is an SError. Read only here, for "sm8750-llcc-island-ready" (Sm8750PowerContract.h sm8750power::llccIslandReady).
 namespace {
+#if defined(XNU_SOC_SM8845)
+bool islandReady() { return sm8845_llcc_island_live(); }
+#else
 constexpr uint64_t kIslandAttr0 = 0x26800000 + 0x41000 + 64 * 12;   // llcc-qcom.c LLCC_V6_TRP_ATTR0_CFGn; ATTR1 at +8
 volatile const uint32_t *gIsland;
 
@@ -462,6 +465,7 @@ void islandStart()
   __atomic_store_n(&gIsland, reinterpret_cast<volatile const uint32_t *>(map->getVirtualAddress() + (kIslandAttr0 & 0xfff)), __ATOMIC_RELEASE);
   sm8750_a830_note("llcc: island %s", islandReady() ? "reserved" : "NOT reserved: the audio driver keeps the ADSP's clock votes");
 }
+#endif
 }  // namespace
 
 // machdep.sm8750_gpu_memory: what the GPU holds and for whom (GpuDevice::describe).
@@ -868,7 +872,9 @@ void suspendJoin()
 namespace {
 void run(void *, wait_result_t)
 {
+#if !defined(XNU_SOC_SM8845)
   islandStart();
+#endif
   const IOReturn result = sm8750_a830_board_start();
   sm8750_a830_report(result);
   sm8750_a830_note("bring-up %s", adreno830_running() ? "done: the GPU runs" : "failed");

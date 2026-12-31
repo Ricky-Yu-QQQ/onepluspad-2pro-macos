@@ -42,6 +42,9 @@ void sm8750_cpuidle_latency_release(int handle);
 
 // sm8750-sleep=1: system sleep is suspend-to-idle (false: the ADT's sleep-disabled holds and macOS never sleeps).
 bool sm8750_sleep_enabled(void);
+#if defined(XNU_SOC_SM8845)
+bool sm8845_llcc_island_live(void);
+#endif
 // A sleep ends at this second of wall time at the latest, 0 none.
 void sm8750_sleep_alarm(uint32_t utc);
 // The last wake's source, as a name ("power-key", "lid", "usb", "keyboard", "timer", "irq", "aborted", or "cancelled" by a driver).
@@ -96,10 +99,13 @@ constexpr IOReturn kAckNow = kIOPMAckImplied;
 // come back, data not yet safe), not for a lost saving: a cancelled sleep costs the whole suspend.
 
 // Whether the ADSP's slice of the system cache (ISLAND1, SCID 12) is reserved, which releasing the LPASS votes needs. The kernel
-// reserves it at boot; Sm8750Gpu reads it. False without Sm8750Gpu. Lock-free, any thread.
+// checks both LLCC views directly on Alor. SM8750 queries the GPU service.
 inline bool
 llccIslandReady()
 {
+#if defined(XNU_SOC_SM8845)
+	return sm8845_llcc_island_live();
+#else
 	OSDictionary *matching = IOService::serviceMatching("Sm8750Gpu");
 	IOService *a830 = matching ? IOService::copyMatchingService(matching) : nullptr;
 	OSSafeReleaseNULL(matching);
@@ -110,6 +116,7 @@ llccIslandReady()
 	const IOReturn r = a830->callPlatformFunction("sm8750-llcc-island-ready", false, &ready, nullptr, nullptr, nullptr);
 	a830->release();
 	return r == kIOReturnSuccess && ready;
+#endif
 }
 
 // Cancel the system sleep in progress. From the driver's kOff (setPowerState) or
