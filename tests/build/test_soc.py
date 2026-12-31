@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import runpy
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -31,6 +33,27 @@ class PlatformBuild(unittest.TestCase):
     def keys(self):
         return (self.build['kernel_version'](), self.build['kernel_toolchain_version'](),
                 self.build['audio_tools']()['compiler_inputs']('policy'))
+
+    def test_compile_only_cli(self):
+        cli = [sys.executable, ROOT / 'tools/build', '--board-dir', IVY, '--output', self.root]
+        inputs = ['--inputs', self.root]
+        for argv, expected in [(['kernel'], '--inputs'), (['boot', *inputs], 'installer'),
+                               (['prebuilt', *inputs], 'installer'), (['bundle', *inputs], 'installer'),
+                               (['hardware', '--output', ROOT], 'outside')]:
+            result = subprocess.run([*cli, *argv], text=True, capture_output=True)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn(expected, result.stderr)
+        subprocess.run([*cli, 'kernel', '--help'], stdout=subprocess.DEVNULL, check=True)
+        main = self.build['main']
+        for target, function in [('kernel', 'build_kernel_fresh'), ('kernel-update', 'update_kernel')]:
+            destination = self.root / target
+            cmd = ['build', target, '--board-dir', str(IVY), '--output', str(destination), '--inputs', str(self.root)]
+            run = unittest.mock.Mock()
+            with patch.dict(os.environ), patch.object(sys, 'platform', 'linux'), patch.object(sys, 'argv', cmd), \
+                    patch.dict(main.__globals__, {function: run}):
+                main()
+                self.assertEqual(self.build['board_files']()['DIR'], IVY)
+                run.assert_called_once_with(destination, self.root)
 
     def test_same_sdam_different_soc(self):
         with patch.dict(os.environ, BOARD_DIR=str(self.board)):

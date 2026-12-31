@@ -1,12 +1,11 @@
 # SPDX-License-Identifier: BSD-2-Clause-Patent
 """Decode the compiled Ivy DTB through the same ADT producer as the loader."""
-import os
 from pathlib import Path
-import runpy
+import subprocess
 import struct
+import sys
 import tempfile
 import unittest
-from unittest.mock import patch
 
 from .test_cpu_topology import REPO, dt, parse_adt
 
@@ -14,14 +13,15 @@ from .test_cpu_topology import REPO, dt, parse_adt
 class MiniHardware(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        with patch.dict(os.environ, BOARD_DIR=str(REPO / 'boards/opd2515')):
-            kc = runpy.run_path(str(REPO / 'tools/boot-build-kc.py'))
         with tempfile.TemporaryDirectory() as tmp:
-            dtb = kc['board_dtb'](Path(tmp), Path(tmp) / 'ivy.dtb')
-            cls.adt = dt.generate(dtb, kc['BOARD']['CONFIG'], unique_chip_id=kc['PLACEHOLDER_ECID'])
+            subprocess.run([sys.executable, REPO / 'tools/build', 'hardware', '--board-dir', REPO / 'boards/opd2515',
+                            '--output', tmp], check=True, stdout=subprocess.DEVNULL)
+            cls.fdt = dt.read_fdt((Path(tmp) / 'opd2515.dtb').read_bytes())
+            cls.adt = (Path(tmp) / 'opd2515.adt').read_bytes()
         cls.root, cls.nodes, cls.end = parse_adt(cls.adt)
 
     def test_identity(self):
+        self.assertEqual(self.fdt.strings('compatible'), ['oppo,opd2515', 'qcom,alor'])
         self.assertEqual(self.end, len(self.adt))
         self.assertEqual(self.root['model'], b'Mac17,11\0')
         self.assertEqual(self.root['compatible'], b'K114cAP\0oppo,opd2515\0qcom,alor\0')

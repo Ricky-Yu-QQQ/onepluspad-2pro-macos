@@ -1969,6 +1969,7 @@ paths = [
   "boot/adt/unixnu/devicetree.py",
   "boot/adt/dts/sm8750.dtsi",
   "boot/adt/dts/sm8845.dtsi",
+  "tools/build",
   "boards/erhai/erhai.dts",
   "boards/opd2515/",
   "tools/board.py",

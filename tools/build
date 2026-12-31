@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-2-Clause-Patent
-"""Build native macOS components in an external output directory on x86_64 Linux."""
+"""Build native macOS components on x86_64 Linux, or the hardware DTB and ADT on any host with dtc."""
 import argparse
 import fcntl
 import hashlib
@@ -1458,6 +1458,25 @@ def bundle(output, inputs, layout, recipe=None, esp_files=None, dry_run=False, d
                              '--layout', layout, '--work', '/path/to/private-install']))
 
 
+def hardware(output):
+    """Compile the board description before the boot packer adds payload-specific nodes."""
+    kc = runpy.run_path(str(REPO / 'tools/boot-build-kc.py'))
+    sys.path.insert(0, str(kc['ADT']))
+    try:
+        from unixnu.devicetree import generate
+    finally:
+        sys.path.pop(0)
+    board = kc['BOARD']
+    name = board['DTS'].stem
+    output.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output) as tmp:
+        dtb = kc['board_dtb'](Path(tmp), Path(tmp) / f'{name}.dtb')
+        adt = dtb.with_suffix('.adt')
+        adt.write_bytes(generate(dtb, board['CONFIG'], unique_chip_id=kc['PLACEHOLDER_ECID']))
+        for artifact in (dtb, adt):
+            print(artifact.replace(output / artifact.name))
+
+
 def main():
     selection = argparse.ArgumentParser(add_help=False)
     selection.add_argument('--board-dir', type=Path, metavar='DIR',
@@ -1473,13 +1492,11 @@ def main():
         if not (board_dir / 'modules.toml').is_file():
             selection.error(f'--board-dir {board_dir}: no modules.toml')
         os.environ['BOARD_DIR'] = str(board_dir.resolve())
-    layout_mod = _layout_names()
-    layouts = layout_mod['LAYOUTS']
-    presets = sorted(layout_mod['DISK_PRESETS'])
+    layout_mod = _layout_names() if 'installer' in board() else None
     parser = argparse.ArgumentParser(description=__doc__, parents=[selection])
-    parser.add_argument('target', choices=['kernel', 'collection', 'firmware', 'stage0', 'boot', 'volumes', 'graphics', 'desktop', 'wifi', 'rotate', 'krunkit', 'kernel-update', 'utilities', 'torch', 'virt', 'dp', 'camera', 'bundle', 'prebuilt'])
+    parser.add_argument('target', choices=['hardware', 'kernel', 'collection', 'firmware', 'stage0', 'boot', 'volumes', 'graphics', 'desktop', 'wifi', 'rotate', 'krunkit', 'kernel-update', 'utilities', 'torch', 'virt', 'dp', 'camera', 'bundle', 'prebuilt'])
     parser.add_argument('--output', type=Path, required=True, help='new or empty build directory')
-    parser.add_argument('--inputs', type=Path, required=True, help='local Apple inputs and optional download cache')
+    parser.add_argument('--inputs', type=Path, help='local Apple inputs and download cache (required except for hardware)')
     parser.add_argument('--reset-after', type=int, metavar='SECONDS',
                         help='reset after SECONDS (default: 300); 0 enables guarded continuous operation')
     parser.add_argument('--development', action='store_true', help='turn the USB debug channel (unauthenticated root shell, remote HID input) on in the image, whatever the '
@@ -1499,13 +1516,17 @@ def main():
     parser.add_argument('--trust-cache', type=Path, help='matching desktop trust cache for boot')
     parser.add_argument('--recipe', type=Path, help='private account/overlay TOML for volumes')
     parser.add_argument('--disk-size-mib', type=int, help='the system disk\'s size in MiB (default: 102400)')
-    parser.add_argument('--layout', choices=layouts,
-                        help='size the system disk to fill the macos partition of this install layout (desktop, volumes); bundle for it')
-    parser.add_argument('--model', choices=layout_mod['VARIANTS'], default=layout_mod['DEFAULT_MODEL'],
-                        help='the tablet model (desktop, volumes, wifi, bundle; default: %(default)s): '
-                             'the partition sizes and board files that differ between models')
-    parser.add_argument('--disk-gib', type=int, choices=presets, default=layout_mod['DEFAULT_DISK'],
-                        help='target UFS SKU in GB for layout Data sizing (default: %(default)s)')
+    if layout_mod:
+        layouts = layout_mod['LAYOUTS']
+        parser.add_argument('--layout', choices=layouts,
+                            help='size the system disk to fill the macos partition of this install layout (desktop, volumes); bundle for it')
+        parser.add_argument('--model', choices=layout_mod['VARIANTS'], default=layout_mod['DEFAULT_MODEL'],
+                            help='the tablet model (desktop, volumes, wifi, bundle; default: %(default)s): '
+                                 'the partition sizes and board files that differ between models')
+        parser.add_argument('--disk-gib', type=int, choices=sorted(layout_mod['DISK_PRESETS']), default=layout_mod['DEFAULT_DISK'],
+                            help='target UFS SKU in GB for layout Data sizing (default: %(default)s)')
+    else:
+        parser.set_defaults(layout=None)
     parser.add_argument('--disk-sectors', type=int,
                         help='exact 4096-byte disk sectors from target GPT (overrides --disk-gib)')
     parser.add_argument('--android-gib', type=int,
@@ -1525,7 +1546,11 @@ def main():
     parser.add_argument('--dist', type=Path, help='prebuilt: output directory for prebuilt release archives and manifest')
     parser.add_argument('--dry-run', action='store_true', help='bundle: print the steps without running them')
     args = parser.parse_args()
-    if sys.platform != 'linux':
+    if layout_mod is None and args.target not in ('hardware', 'kernel', 'kernel-update'):
+        parser.error(f'{args.target} needs a board with an installer layout')
+    if args.target != 'hardware' and args.inputs is None:
+        parser.error('--inputs is required except for hardware')
+    if args.target != 'hardware' and sys.platform != 'linux':
         parser.error(f'tools/build requires an x86_64 Linux host (got {sys.platform})')
     if args.persistent_data and (args.target not in ('boot', 'desktop', 'collection', 'wifi', 'rotate') or
                                  (args.target == 'boot' and not args.data_seed)):
@@ -1579,12 +1604,16 @@ def main():
         parser.error('--esp-files, --installer-image and --dry-run require bundle')
     if args.reboot_to_bootloader and args.target != 'stage0':
         parser.error('--reboot-to-bootloader requires stage0')
-    sectors = args.disk_sectors or layout_mod['DISK_PRESETS'][args.disk_gib]
-    data_size = (disk_capacity(args.layout, args.model, disk_sectors=sectors, android_gib=args.android_gib,
-                               linux_gib=args.linux_gib) if args.layout else args.disk_size_mib or 102400)
     output = args.output.resolve()
     if output.is_relative_to(REPO):
         parser.error('Build outside the source repository to keep Apple and stock files local')
+    if args.target == 'hardware':
+        hardware(output)
+        return
+    data_size = args.disk_size_mib or 102400
+    if args.layout:
+        sectors = args.disk_sectors or layout_mod['DISK_PRESETS'][args.disk_gib]
+        data_size = disk_capacity(args.layout, args.model, disk_sectors=sectors, android_gib=args.android_gib, linux_gib=args.linux_gib)
     inputs = args.inputs.resolve()
     try:
         _dispatch(args, output, inputs, mode, data_size)
