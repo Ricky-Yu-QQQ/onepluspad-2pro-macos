@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
-// PMIC peripherals' interrupts through SM8750's SPMI arbiter v7 (sm8750.dtsi spmi@c400000; behaviour: Linux
+// PMIC peripherals' interrupts through SPMI arbiter v7 or v8 (sm8750.dtsi spmi@c400000; behaviour: Linux
 // drivers/spmi/spmi-pmic-arb.c). A peripheral latches a trigger and tells the arbiter once; the arbiter holds its line (PDC pin 1,
 // INTID 778) until IRQ_CLEAR, and the peripheral says nothing more until LATCHED_CLR. So the handler clears the arbiter, and the
 // thread clears the latch before it reads the level: a change after that read is a new interrupt.
@@ -9,13 +9,21 @@
 // i: the peripheral, by its place in the owner's list.
 #pragma once
 #include <stdint.h>
+#if defined(XNU_SOC_SM8845)
+#include <arm64/qcom_spmi.h>
+#endif
 
 namespace sm8750pmic {
 namespace {
 
+#if defined(XNU_SOC_SM8845)
+constexpr uint64_t kChannels = QCOM_SPMI_CHNLS;
+constexpr uint32_t kChannelBytes = QCOM_SPMI_STRIDE;
+#else
 constexpr uint64_t kChannels = 0x0c500000;   // "chnls": 0x1000 per APID, for the execution environment that owns it
 constexpr uint32_t kChannelBytes = 0x1000;
-constexpr uint32_t kAccEnable = 0x100, kIrqStatus = 0x104, kIrqClear = 0x108;             // pmic_arb_*_v7
+#endif
+constexpr uint32_t kAccEnable = 0x100, kIrqStatus = 0x104, kIrqClear = 0x108;             // pmic_arb_*_v7 and v8
 constexpr uint8_t kSetType = 0x11, kLatchedClr = 0x14, kEnSet = 0x15, kEnClr = 0x16;      // enum qpnpint_regs
 
 struct Trigger {

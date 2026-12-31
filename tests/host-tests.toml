@@ -111,6 +111,15 @@ c++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-
 '''
 
 [[test]]
+name = "pmic-spmi-v8"
+paths = ["drivers/common/irq/", "drivers/common/include/", "kernel/patches/xnu-12377.121.6/", "tests/kernel/series_file.py"]
+run = '''
+python3 tests/kernel/series_file.py "$OUT/xnu" osfmk/arm64/qcom_spmi.h osfmk/arm64/sm8750_pdc.h osfmk/arm64/sm8750_rtc.h
+c++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -DXNU_SOC_SM8845=1 -I"$OUT/xnu/osfmk" -Idrivers/common/include -Idrivers/common/irq drivers/common/irq/tests/spmi_v8.cpp -o "$OUT/t"
+"$OUT/t"
+'''
+
+[[test]]
 name = "pmic-irq"
 paths = ["drivers/common/irq/"]
 run = "c++ -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Idrivers/common/irq drivers/common/irq/tests/pmic_irq.cpp -o $OUT/t && $OUT/t"
