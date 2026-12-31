@@ -70,6 +70,9 @@ public:
         OSSafeReleaseNULL(packSerial);
         IOPMPowerSource::free();
     }
+    static void reportEmergency() {
+        if (IOPMrootDomain *root = getPMRootDomain()) root->receivePowerNotification(kIOPMPowerEmergency);
+    }
     void initPackSerial(bool useQbg) {
         qbg = useQbg;
         packSerial = OSString::withCString(qbg ? "OPD2515-INTERNAL-POWER" : erhaipower::kPackSerial);
@@ -147,7 +150,7 @@ public:
         property("PowerTelemetryData", telemetry);
         telemetry->release();
     }
-    bool apply(const PbmState &b, const Sm8750ChargeContract &c, const erhaipower::ChargeView &view, uint64_t now) {
+    bool apply(const PbmState &b, const Sm8750ChargeContract &c, const erhaipower::ChargeView &view, uint64_t now, bool *deferredEmergency) {
         bool newPack = false;
         const int32_t *v = b.value;
         auto p = erhaipower::mapPower(b, c, view, now);
@@ -248,8 +251,8 @@ public:
         updatedPercent = p.percent;
         reported = r;
         // As AppleSmartBattery does on every poll at the critical level: IOPMrootDomain drops the repeats.
-        if (r.critical)
-            if (IOPMrootDomain *root = getPMRootDomain()) root->receivePowerNotification(kIOPMPowerEmergency);
+        if (deferredEmergency) *deferredEmergency = r.critical;
+        else if (r.critical) reportEmergency();
         return newPack;
     }
     // An update wakes powerd and everything that watches the battery: at once for what they act on, readings once a second.
@@ -277,14 +280,18 @@ static AppleSmartBattery *published;
 void invalidate() { if (published) published->stale(); }
 void wake() { if (published) published->wake(); }
 
-bool publish(IOService *owner, const PbmState &b, const Sm8750ChargeContract &c, const ChargeView &view, uint64_t now) {
+void reportEmergency() { AppleSmartBattery::reportEmergency(); }
+
+bool publish(IOService *owner, const PbmState &b, const Sm8750ChargeContract &c, const ChargeView &view,
+             uint64_t now, bool *deferredEmergency) {
+    if (deferredEmergency) *deferredEmergency = false;
     const int fields[] = {PbmStatus, PbmPresent, PbmCapacity, PbmVoltage, PbmCurrent, PbmTemperature,
                           PbmChargeCounter, PbmDesign, PbmFull, PbmUsbOnline};
     if (b.layout != PbmLayoutSoccp)
         for (int field : fields) if (!pagani_bm_has(&b, field)) return false;
     if (!mapPower(b, c, view, now).valid) return false;
     if (published) {
-        const bool newPack = published->apply(b, c, view, now);
+        const bool newPack = published->apply(b, c, view, now, deferredEmergency);
         if (newPack) published->registerPack();
         published->update(now);
         return true;
@@ -293,7 +300,7 @@ bool publish(IOService *owner, const PbmState &b, const Sm8750ChargeContract &c,
     if (!battery || !battery->init()) { OSSafeReleaseNULL(battery); return false; }
     battery->initPackSerial(b.layout == PbmLayoutSoccp);
     if (!battery->attach(owner)) { battery->release(); return false; }
-    const bool newPack = battery->apply(b, c, view, now);
+    const bool newPack = battery->apply(b, c, view, now, deferredEmergency);
     if (newPack) battery->registerPack();
     battery->update(now);
     published = battery;
