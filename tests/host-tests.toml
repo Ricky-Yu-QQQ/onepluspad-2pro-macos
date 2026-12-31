@@ -844,6 +844,17 @@ paths = ["drivers/soc/power/Sm8750Power/ChargeContract.h", "drivers/soc/power/Sm
 run = "c++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Idrivers/soc/power/Sm8750Power -Idrivers/common/include drivers/soc/power/Sm8750Power/tests/contract_init_host.cpp -o $OUT/t && $OUT/t"
 
 [[test]]
+name = "adsp-smp2p"
+paths = ["drivers/soc/power/Sm8750Power/"]
+run = '''
+src=drivers/soc/power/Sm8750Power
+for soc in SM8750 SM8845; do
+  cc -std=c17 -DXNU_SOC_$soc=1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I"$src" "$src/tests/smp2p_host.c" "$src/QcomSmp2p.c" -o "$OUT/t"
+  "$OUT/t"
+done
+'''
+
+[[test]]
 name = "adsp-smem"
 paths = ["drivers/soc/power/Sm8750Power/"]
 run = '''

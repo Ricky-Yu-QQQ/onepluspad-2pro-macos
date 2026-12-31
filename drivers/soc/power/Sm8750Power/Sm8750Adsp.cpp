@@ -916,8 +916,9 @@ bool start() {
     begin(Sm8750AdspSmp2p, "SMEM item 429 under TCSR mutex 3 (0x1f43000)");
     rc = allocItemIn(gPart, kItemOut, QCOM_SMP2P_ITEM_BYTES);
     auto *out = rc ? nullptr : smpItem(gPart, kItemOut);
-    if (!out) {fail(Sm8750AdspSmp2p, rc ? rc : QcomSmemCorrupt); release(dtb); release(adsp); return false;}
-    qcom_smp2p_init_out(&gP2p, out, 0, kRemotePid);
+    if (!out || qcom_smp2p_init_out(&gP2p, out, 0, kRemotePid, smpItem(gPart, kItemIn))) {
+        fail(Sm8750AdspSmp2p, rc ? rc : QcomSmemCorrupt); release(dtb); release(adsp); return false;
+    }
     (void)qcom_smp2p_add_entry(&gP2p, "master-kernel");
     stage(Sm8750AdspSmp2p);
     begin(Sm8750AdspDoorbells, "IPCC: receive LPASS SMP2P/GLINK and AOP, ring LPASS SMP2P");
@@ -1117,8 +1118,8 @@ void startSoccp(bool serviceDsp) {
     QcomSmemPartition &part = gSoccpPart;
     const bool smp2p = !qcom_smem_partition(&gSmem, QCOM_SMEM_HOST_APPS, kSoccpPid, &part) &&
         !allocItemIn(part, kSoccpItemOut, QCOM_SMP2P_ITEM_BYTES);
-    if (auto *out = smp2p ? smpItem(part, kSoccpItemOut) : nullptr) {
-        qcom_smp2p_init_out(&gSoccpP2p, out, 0, kSoccpPid);
+    auto *out = smp2p ? smpItem(part, kSoccpItemOut) : nullptr;
+    if (out && !qcom_smp2p_init_out(&gSoccpP2p, out, 0, kSoccpPid, nullptr)) {
         (void)qcom_smp2p_add_entry(&gSoccpP2p, "master-kernel");
         ring(kClientSoccp, kSignalSmp2p);
         say("soccp: SMP2P item %u (master-kernel) made for pid %u", kSoccpItemOut, kSoccpPid);

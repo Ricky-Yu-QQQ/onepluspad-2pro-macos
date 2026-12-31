@@ -26,8 +26,12 @@ typedef struct {
     uint32_t seen_entries;
 } QcomSmp2p;
 
-/* Writes a fresh outbound item (zeroes, header, then the version word last so the remote never sees a half-made item). */
-void qcom_smp2p_init_out(QcomSmp2p *s, volatile uint32_t *out, uint16_t local_pid, uint16_t remote_pid);
+/* Publish the version last. Mirror a validated, prepublished peer or use v1 for cold start.
+ * Returns -1 without touching outbound storage on incompatible input. */
+int qcom_smp2p_init_out(QcomSmp2p *s, volatile uint32_t *out, uint16_t local_pid, uint16_t remote_pid,
+                        volatile uint32_t *in);
+/* One AP writer on the DSP thread. A successful masked update (0) is visible before the doorbell. */
+int qcom_smp2p_update_out(QcomSmp2p *s, int index, uint32_t mask, uint32_t value);
 /* Adds a named outbound entry and returns its index, or -1 when full. */
 int qcom_smp2p_add_entry(QcomSmp2p *s, const char *name);
 
