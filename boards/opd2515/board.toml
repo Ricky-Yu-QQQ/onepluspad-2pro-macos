@@ -88,3 +88,16 @@ clk = 50
 cs = 51
 irq = 55
 reset = 161
+
+# alor-reserved-memory.dtsi and alor.dtsi. SoCCP starts before the OS
+# and is not part of the ADSP image loader on this platform.
+[adsp]
+image_base = 0x9f100000
+image_size = 0x04b00000
+dtb_base = 0x9f080000
+dtb_size = 0x80000
+smem = 0x81d00000
+smem_size = 0x200000
+mutex = 0x01f43000
+ipcc = 0x01106000
+aoss = 0x0c300000

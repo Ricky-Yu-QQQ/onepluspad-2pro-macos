@@ -59,6 +59,7 @@ kern_return_t sm8750_rpmh_proxy_arc(uint32_t voter, uint32_t addr, uint32_t leve
 #include "Sm8750Scm.h"
 #include "Sm8750Adsp.h"
 #include "AdspHealth.h"
+#include "AdspRails.h"
 #include "ErhaiAdspBoard.h"
 #include <arm64/sm8750_ipcc.h>
 }
@@ -443,7 +444,9 @@ void findDsp() {
 }
 
 void service(uint32_t bits);
+#if !defined(XNU_SOC_SM8845)
 void watchSoccp();
+#endif
 
 // ---- RPMh proxy votes ----
 // Two rails, false when cmd-db lacks either.
@@ -745,7 +748,12 @@ void serviceGlink() {
 }
 void service(uint32_t bits) {
     if ((bits & kEvAop) && gQmp.ram) qcom_qmp_step(&gQmp);
-    if (bits & (kEvSmp2p | kEvGlink | kEvSend)) {serviceSmp2p(); watchSoccp();}
+    if (bits & (kEvSmp2p | kEvGlink | kEvSend)) {
+        serviceSmp2p();
+#if !defined(XNU_SOC_SM8845)
+        watchSoccp();
+#endif
+    }
     if (bits & (kEvGlink | kEvSend)) {applyClients(); serviceGlink();}
     sm8750_qrtr_poll();   // server changes a client's open asked for (Sm8750Qrtr.c)
 }
@@ -939,13 +947,13 @@ bool start() {
     say("qmp: the AOP took the message");
     stage(Sm8750AdspLoadState);
 
-    begin(Sm8750AdspRails, "cmd-db lcx.lvl/lmx.lvl, highest level, the kernel's RPMh transport");
-    if (!rails("lcx.lvl", gLcx, "lmx.lvl", gLmx)) {
+    begin(Sm8750AdspRails, "cmd-db lcx.lvl/lmx.lvl via the kernel's RPMh transport");
+    uint32_t lcx, lmx;
+    if (!rails("lcx.lvl", gLcx, "lmx.lvl", gLmx) || !adspStartLevel(gLcx, lcx) || !adspStartLevel(gLmx, lmx)) {
         fail(Sm8750AdspRails, -2); release(dtb); release(adsp); return false;
     }
-    const uint32_t lcx = gLcx.count - 1, lmx = gLmx.count - 1;
-    say("cmd-db: lcx.lvl at %#x (%u levels, top %u), lmx.lvl at %#x (%u levels, top %u)", gLcx.addr, gLcx.count, gLcx.vlvl[lcx],
-        gLmx.addr, gLmx.count, gLmx.vlvl[lmx]);
+    say("cmd-db: lcx.lvl at %#x (%u levels, request %u), lmx.lvl at %#x (%u levels, request %u)", gLcx.addr, gLcx.count,
+        gLcx.vlvl[lcx], gLmx.addr, gLmx.count, gLmx.vlvl[lmx]);
     gVoted = true;   // a vote that did not complete may still take effect: it is taken back at handover or on a failure
     if ((rc = vote(lcx, lmx, "proxy votes for the DSP start"))) {
         fail(Sm8750AdspRails, rc); dropVotes(); release(dtb); release(adsp); return false;
@@ -1006,7 +1014,8 @@ bool startGlink() {
     return true;
 }
 
-// ---- the SoCCP ----
+#if !defined(XNU_SOC_SM8845)
+// ---- SM8750 single-image SoCCP ----
 // The bootloader leaves an early SoCCP image running in D0 with no bus vote of its own; it reaches DDR through aggre2 and the
 // system NoC. The vendor's image, soccp.mbn from the device's own firmware partition (read as the DSP's images are), parks itself
 // in D3 once started through PAS 51. The kernel holds the SoCCP's path to DDR and the boot chain's bus votes in the sleep set until
@@ -1160,6 +1169,8 @@ void startSoccp(bool serviceDsp) {
             (unsigned long long)took, now, bits, bits & kFatal ? ", FATAL" : "");
 }
 
+#endif
+
 void adspThread(void *, wait_result_t) {
     thread_set_thread_name(current_thread(), "erhai-adsp");
     __atomic_store_n(&gThread, current_thread(), __ATOMIC_RELEASE);
@@ -1168,7 +1179,9 @@ void adspThread(void *, wait_result_t) {
     findDsp();
     stage(Sm8750AdspSurveyed);
     const bool dsp = start() && startGlink();
+#if !defined(XNU_SOC_SM8845)
     startSoccp(dsp);   // whether or not the DSP came up: the SoCCP's image is its own
+#endif
     if (!dsp) return;
     // Interrupt-driven loop: wait without a periodic poll timer unless a TX retry or tracked
     // control reply carries a bounded deadline.

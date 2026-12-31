@@ -844,6 +844,17 @@ paths = ["drivers/soc/power/Sm8750Power/ChargeContract.h", "drivers/soc/power/Sm
 run = "c++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Idrivers/soc/power/Sm8750Power -Idrivers/common/include drivers/soc/power/Sm8750Power/tests/contract_init_host.cpp -o $OUT/t && $OUT/t"
 
 [[test]]
+name = "adsp-rails"
+paths = ["drivers/soc/power/Sm8750Power/", "drivers/common/rpmh/", "drivers/soc/adsp/"]
+run = '''
+src=drivers/soc/power/Sm8750Power
+for soc in SM8750 SM8845; do
+  c++ -std=c++20 -DXNU_SOC_$soc=1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Idrivers/common/rpmh -I"$src" "$src/tests/rails_host.cpp" -o "$OUT/t"
+  "$OUT/t"
+done
+'''
+
+[[test]]
 name = "adsp-glink-return"
 paths = ["drivers/soc/power/Sm8750Power/QcomGlink.c", "drivers/soc/power/Sm8750Power/QcomGlink.h", "drivers/soc/power/Sm8750Power/tests/glink_return_host.c"]
 run = "cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Idrivers/soc/power/Sm8750Power drivers/soc/power/Sm8750Power/tests/glink_return_host.c drivers/soc/power/Sm8750Power/QcomGlink.c -o $OUT/t && $OUT/t"

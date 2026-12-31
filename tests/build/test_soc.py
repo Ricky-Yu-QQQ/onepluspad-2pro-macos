@@ -34,6 +34,17 @@ class PlatformBuild(unittest.TestCase):
         return (self.build['kernel_version'](), self.build['kernel_toolchain_version'](),
                 self.build['audio_tools']()['compiler_inputs']('policy'))
 
+    def test_ivy_uses_the_alor_dsp_without_a_soccp_image(self):
+        values = runpy.run_path(str(ROOT / 'drivers/soc/adsp/compile.py'))['board_values']
+        with patch.dict(os.environ, BOARD_DIR=str(IVY)):
+            board = self.build['board_files']()['CONFIG']
+        expected = dict(image_base=0x9f100000, image_size=0x04b00000, dtb_base=0x9f080000, dtb_size=0x80000,
+                        smem=0x81d00000, smem_size=0x200000, mutex=0x01f43000, ipcc=0x01106000, aoss=0x0c300000)
+        self.assertEqual(values(board), expected)
+        for key in ('soccp_base', 'soccp_size', 'soccp_sdam_offset', 'sdam_ppid'):
+            with patch.dict(board['adsp'], {key: 1}), self.assertRaises(ValueError):
+                values(board)
+
     def test_dsp_regions_and_cache_include_the_enabled_marker(self):
         values = runpy.run_path(str(ROOT / 'drivers/soc/adsp/compile.py'))['board_values']
         with patch.dict(os.environ, BOARD_DIR=str(ROOT / 'boards/erhai')):
