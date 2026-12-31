@@ -77,7 +77,7 @@ using sm8750smmu::planSmmuStream;
 #include "LogCursor.h"        // the console's reader of the kernel log ring
 #include <Sm8750RpmhVote.h>
 #include "CmdDbCopy.h"
-#include "Sm8750WcnRails.h"   // the VRM registers
+#include "Sm8750Vrm.h"
 #include "Sm8750Irq.h"
 #include <Sm8750PowerContract.h>
 #include <Sm8750Spmi.h>   // the SPMI lock and the transactions every kext shares

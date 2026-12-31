@@ -44,6 +44,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "Sm8750Vrm.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -105,10 +106,6 @@ static inline uint8_t sm8750_wcn_ldo_page(unsigned n) { return (uint8_t)(0xc0 + 
 static inline uint8_t sm8750_wcn_ldo_page_alt(unsigned n) { return (uint8_t)(0x40 + n - 1); }
 static inline int sm8750_wcn_type_is_ldo(uint8_t type) { return type == 0x04; }
 static inline int sm8750_wcn_type_is_smps(uint8_t type) { return type == 0x03 || type == 0x1c || type == 0x21 || type == 0x22; }
-
-// A VRM resource: the set point in mV at +0, the enable at +4, the mode at +8 (7 = NPM). Same layout as Sm8750Wifi's VrmCmd.
-typedef struct Sm8750WcnVrmCmd { uint32_t reg, value; } Sm8750WcnVrmCmd;
-enum { Sm8750WcnVrmVoltage = 0, Sm8750WcnVrmEnable = 4, Sm8750WcnVrmMode = 8, Sm8750WcnVrmModeNpm = 7 };
 
 // What the report hook is told: (event, a, b).
 enum {
