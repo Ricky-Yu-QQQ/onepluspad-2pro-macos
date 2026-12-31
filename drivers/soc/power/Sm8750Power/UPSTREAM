@@ -4,7 +4,8 @@ client of Adreno830. What it takes from other work, and from where:
 UniXNU-sheng (unixnu-research/UniXNU-sheng, main 00ba90984e831e4c6ce30ec3d8a56e6434e9f1af), BSD-2-Clause-Patent (LICENSE
 sha256 5b1d3d911103cb0f41641ec0964c5ac1f7e229f57aa072b6ac38bae913a1307b; SM8550, the ADSP path hardware-verified there per its
 porting.toml), package/:
-  Taken unchanged (sha256 of the originals; QcomSmp2p is since cut to what is called):
+  Original SHA-256 values follow. QcomSmp2p was trimmed to the used calls. QcomSmem now checks the v12 item count, both
+  heaps and dynamic free marks against the bounds used in Qualcomm smem.c (OPPO Android bff9b447):
     QcomSmem.c   4e9eb0ee22458dad30e1fcb7edb74a9d762222aff0623a6d5b85fb4a6e08bd03   QcomSmem.h   f2a25e807bfa0556f2ec19258d8b2f47782acdc5fe1d9bdab23ecbb9f948ae37
     QcomSmp2p.c  f91c38e60fe86c5a55cbf9e822e0486997f7104d564ea90d6afe6ab40ac9d60b   QcomSmp2p.h  894f36fd14be184252ce64c4c8c908d161d31433185b190041f4bd18d47d68c6
     QcomQmp.c    6d5dd2e0ebf1f425f7fc929555edb275b8d499cfaa1f9c887bfcb68f09785249   QcomQmp.h    dd6722ade248435930c5f242ef78728f58f7e3bc6a9765fe229b32c87f342503

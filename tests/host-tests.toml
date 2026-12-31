@@ -844,6 +844,15 @@ paths = ["drivers/soc/power/Sm8750Power/ChargeContract.h", "drivers/soc/power/Sm
 run = "c++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Idrivers/soc/power/Sm8750Power -Idrivers/common/include drivers/soc/power/Sm8750Power/tests/contract_init_host.cpp -o $OUT/t && $OUT/t"
 
 [[test]]
+name = "adsp-smem"
+paths = ["drivers/soc/power/Sm8750Power/"]
+run = '''
+src=drivers/soc/power/Sm8750Power
+cc -std=c17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I"$src" "$src/tests/smem_host.c" "$src/QcomSmem.c" -o "$OUT/t"
+"$OUT/t"
+'''
+
+[[test]]
 name = "adsp-doorbells"
 paths = ["drivers/soc/power/Sm8750Power/", "drivers/soc/adsp/"]
 run = '''
