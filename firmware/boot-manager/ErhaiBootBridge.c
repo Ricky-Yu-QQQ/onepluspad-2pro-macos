@@ -111,6 +111,10 @@ EFI_HANDLE ErhaiFindPartitionByName(CONST CHAR8 *Name)
 
 EFI_STATUS ErhaiTransplantLinuxFdt(VOID *Tree)
 {
+    // A dynamic log has no fixed address to put into the Linux tree.
+    if (ERHAI_RAMOOPS_BASE == 0) {
+        return EFI_UNSUPPORTED;
+    }
     struct handoff *Handoff = GetEntryHandoff();
     if (!HANDOFF_HAS(Handoff, fdt) || Handoff->fdt == NULL || lfdt_check_header(Handoff->fdt) != 0) {
         MenuCheckpoint("Menu linux FDT missing in handoff\n");

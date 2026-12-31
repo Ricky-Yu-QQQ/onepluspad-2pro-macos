@@ -31,6 +31,64 @@ class PlatformBuild(unittest.TestCase):
         self.kernel.write_bytes(b'other build')
         self.stamp = self.kernel.with_name('kernel.inputs.sha256')
 
+    def test_menu_inputs_are_from_one_board(self):
+        # Fixture-only until the board supplies a v8 button observer and a display scale.
+        toml = self.board / 'board.toml'
+        source = toml.read_text() + """
+[adt.chosen.u32]
+display-scale = 2
+
+[spmi]
+spmi_core = 0x0c400000
+spmi_cnfg = 0x0c42a000
+spmi_obsv = 0x0c4c0000
+spmi_chnl = 0x0c900000
+"""
+        toml.write_text(source)
+        modules = self.board / 'modules.toml'
+        modules.write_text(modules.read_text().replace('../../firmware/vendor/opd2515', './vendor'))
+        (self.board / 'vendor').mkdir()
+        (self.board / 'vendor/SecParti.cfg').write_bytes(b'fixture')
+        stage = ROOT / 'tools/boot-stage-darwin.py'
+        render = runpy.run_path(str(stage))['render_boot_board_header']
+        firmware = self.build['firmware_version']
+
+        def inputs():
+            cfg = runpy.run_path(str(ROOT / 'tools/board.py'))['CONFIG']
+            return render(cfg), firmware(False)
+
+        with patch.dict(os.environ, BOARD_DIR=str(self.board)), patch.dict(
+                firmware.__globals__, _layout_names=lambda: {'ESP_NAME': 'test'}):
+            text, key = inputs()
+            macros = {row.split()[1]: row.split()[2] for row in text.splitlines() if row.startswith('#define')}
+            self.assertEqual(macros['ERHAI_SPMI_CONFIG'], '0xc42a000UL')
+            self.assertEqual(macros['ERHAI_RAMOOPS_BASE'], '0x0ULL')
+            for name in ('SDAM_PPID', 'SDAM_OFFSET', 'SDAM_STAGE_OFFSET', 'REBOOT_REASON_PPID'):
+                self.assertEqual(macros['ERHAI_' + name], '0x0U')
+            for value in ('0x0c400000', '0x0c4c0000', '0x0c900000'):
+                toml.write_text(source.replace(value, hex(int(value, 0) + 4096)))
+                changed, changed_key = inputs()
+                self.assertNotEqual(text, changed)
+                self.assertNotEqual(key, changed_key)
+            for bad, reason in [(source.replace('0x0c42a000', '0x0c426000'), 'chnl_owner'),
+                                (source + '\n[boot.stage0]\nsdam_offset = 0x50\n', 'SDAM'),
+                                (source + '\n[boot.menu]\nreboot_reason_ppid = 0x71\n', 'SDAM')]:
+                toml.write_text(bad)
+                with self.assertRaisesRegex(ValueError, reason):
+                    inputs()
+                with self.assertRaisesRegex(ValueError, reason):
+                    firmware(False)
+            toml.write_text(source)
+            overlay = self.board / 'uefi.patch'
+            overlay.write_text(overlay.read_text() + '\n')
+            self.assertNotEqual(key, firmware(False))
+            output = self.root / 'wrong-board'
+            result = subprocess.run([sys.executable, stage, output, '--esp-name', 'test', '--board-config',
+                                     ROOT / 'boards/erhai/board.toml'], capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b'BOARD_DIR', result.stderr)
+            self.assertFalse(output.exists())
+
     def keys(self):
         return (self.build['kernel_version'](), self.build['kernel_toolchain_version'](),
                 self.build['audio_tools']()['compiler_inputs']('policy'))

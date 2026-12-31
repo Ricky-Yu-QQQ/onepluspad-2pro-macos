@@ -13,9 +13,16 @@ import tomllib
 
 def render_boot_board_header(board_cfg):
     """C constants for the menu drivers from board.toml; a missing optional key disables its feature."""
-    spmi = board_cfg["adt"]["chosen"]["erhai-torch"]["u64"]
+    tools = Path(__file__).resolve().parent
+    spmi = runpy.run_path(str(tools / "board.py"))["boot_spmi"](board_cfg)
     inp = board_cfg["input"]
     boot = board_cfg.get("boot", {})
+    ramoops = boot["firmware"].get("ramoops_base")
+    if ramoops is None:
+        memory = runpy.run_path(str(tools / "erhai-memory.py"))
+        if memory["board_reserved_regions"](board_cfg)[:2] != (0, 0):
+            raise ValueError("Missing fixed board ramoops_base")
+        ramoops = 0
     stage0 = boot.get("stage0", {})
     mailbox = stage0.get("mailbox_base", 0)
     sdam_ppid = stage0.get("sdam_ppid", 0)
@@ -35,7 +42,7 @@ def render_boot_board_header(board_cfg):
         ("ERHAI_INPUT_GPIO_VOL_DOWN_BIT", inp["gpio_vol_down_bit"], "U"),
         ("ERHAI_INPUT_GPIO_VOL_UP_BIT", inp["gpio_vol_up_bit"], "U"),
         ("ERHAI_MAILBOX_BASE", mailbox, "UL"),
-        ("ERHAI_RAMOOPS_BASE", boot["firmware"]["ramoops_base"], "ULL"),
+        ("ERHAI_RAMOOPS_BASE", ramoops, "ULL"),
         ("ERHAI_SDAM_PPID", sdam_ppid, "U"),
         ("ERHAI_SDAM_OFFSET", sdam_offset, "U"),
         ("ERHAI_SDAM_STAGE_OFFSET", sdam_stage_offset, "U"),
@@ -101,6 +108,8 @@ def main():
 
     firmware = args.firmware
     board_cfg = tomllib.loads(args.board_config.read_text())
+    if board_cfg != board_files["CONFIG"]:
+        parser.error("--board-config and BOARD_DIR must select the same board")
 
     def replace_exact(text, old, new, label):
         if text.count(old) != 1:

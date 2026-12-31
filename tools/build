@@ -863,7 +863,7 @@ def firmware_version(esp):
     layout = _layout_names()
     fw_board = {
         'adsp_image': [board_cfg['adsp']['image_base'], board_cfg['adsp']['image_size']],
-        'spmi': board_cfg['adt']['chosen']['erhai-torch']['u64'],
+        'spmi': board['boot_spmi'](board_cfg),
         'input': board_cfg['input'],
         'boot': board_cfg.get('boot', {}),
         'touch': [board_cfg.get('touch'), board_cfg['display']['panel']['active']],
