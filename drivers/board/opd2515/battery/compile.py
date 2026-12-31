@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: BSD-2-Clause-Patent
 """Ivy's built-in QBG battery. This configuration cannot select a charge controller."""
 from pathlib import Path
+import runpy
 import sys
 import tomllib
 
@@ -26,3 +27,14 @@ def write_header(source, target):
 if __name__ == '__main__':
     if len(sys.argv) == 4 and sys.argv[1] == '--header':
         write_header(Path(sys.argv[2]), Path(sys.argv[3]))
+    else:
+        drivers = runpy.run_path('/project/tools/build-support/drivers.py')
+        here = Path(__file__).resolve().parent
+        power = drivers['DRIVERS'] / 'soc/power'
+        work = Path('/build/ivy-battery')
+        work.mkdir(exist_ok=True)
+        write_header(drivers['BOARD']['TOML'], work / 'ErhaiPowerBoard.h')
+        drivers['compile_driver'](
+            'IvyBattery', [here / 'IvyBattery.cpp', power / 'PowerSource.cpp', power / 'protocol/BatteryBattmgr.c'],
+            [work, power, power / 'protocol', power / 'Sm8750Power', drivers['DRIVERS'] / 'common/include'],
+            ['U:TARGET_OS_OSX', 'TARGET_OS_OSX=1'], descriptor=here / 'IvyBattery.json')

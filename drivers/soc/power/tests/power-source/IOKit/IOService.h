@@ -62,6 +62,7 @@ class OSSymbol : public OSObject {
     std::string value_;
 public:
     explicit OSSymbol(const char *value) : value_(value ? value : "") {}
+    bool isEqualTo(const char *key) const { return value_ == key; }
     static OSSymbol *withCString(const char *value) { return new OSSymbol(value); }
     const std::string &string() const { return value_; }
 };
@@ -108,11 +109,17 @@ public:
     }
 };
 
+using IOReturn = int;
+constexpr IOReturn kIOReturnSuccess = 0;
+
 class IOService : public OSObject {
     std::map<std::string, OSObject *> properties_;
 public:
     bool registered_ = false;
     virtual bool init() { return true; }
+    virtual bool start(IOService *) { return true; }
+    virtual void stop(IOService *) {}
+    virtual IOReturn callPlatformFunction(const OSSymbol *, bool, void *, void *, void *, void *) { return -1; }
     virtual void free() {}
     bool attach(IOService *) { return true; }
     void detach(IOService *) {}
@@ -174,7 +181,8 @@ public:
     void setAmperage(int) {}
     void setCycleCount(int) {}
     void setTimeRemaining(int) {}
-    void updateStatus() { ++statusUpdates; }
+    inline static void (*onUpdate)() = nullptr;
+    void updateStatus() { ++statusUpdates; if (onUpdate) onUpdate(); }
 };
 
 class IOPMrootDomain : public OSObject {

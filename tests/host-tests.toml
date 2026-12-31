@@ -833,6 +833,19 @@ paths = ["drivers/soc/power/compile.py", "drivers/soc/power/ChargeBoard.h", "dri
 run = "python3 drivers/soc/power/compile.py --header boards/erhai/board.toml $OUT/ErhaiPowerBoard.h && c++ -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I$OUT -Idrivers/soc/power -Idrivers/soc/power/protocol -Idrivers/soc/power/Sm8750Power drivers/soc/power/tests/telemetry.cpp -o $OUT/t && $OUT/t"
 
 [[test]]
+name = "power-ivy-service"
+paths = ["drivers/common/include/Sm8750AdspContract.h", "drivers/soc/power/", "drivers/board/opd2515/battery/", "boards/opd2515/board.toml"]
+run = '''
+src=drivers/soc/power
+board=drivers/board/opd2515/battery
+python3 "$board/compile.py" --header boards/opd2515/board.toml "$OUT/ErhaiPowerBoard.h"
+flags=(-Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all)
+cc -std=c11 "${flags[@]}" -c "$src/protocol/BatteryBattmgr.c" -o "$OUT/codec.o"
+c++ -std=c++17 "${flags[@]}" -I"$board/tests" -Idrivers/common/include -I"$src/tests/power-source" -I"$OUT" -I"$board" -I"$src" -I"$src/protocol" -I"$src/Sm8750Power" "$board/tests/service.cpp" "$OUT/codec.o" -o "$OUT/t"
+"$OUT/t"
+'''
+
+[[test]]
 name = "power-ivy-session"
 paths = ["drivers/soc/power/", "drivers/board/opd2515/battery/", "boards/opd2515/board.toml"]
 run = '''
