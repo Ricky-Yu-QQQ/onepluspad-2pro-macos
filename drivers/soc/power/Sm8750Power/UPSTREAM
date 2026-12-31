@@ -14,6 +14,7 @@ porting.toml), package/:
     FatVolume.c  6e00c31149c4d52733bce0eea360e2db3647c32f01f14ae7c4550ac641f62779   FatVolume.h  a438bcc5519bacfbfa6b6c55646fe4a3f7787f37a50c52103d8094c6871b67e7
   Taken and extended (sha256 of the originals; the additions are marked "UniXNU-piano" in the files):
     QcomGlink.c  3d7e18c2cae2c6136b1b7bf43f8d69e49c99ed8e60d3ee7cd98c37891df9b1ba   QcomGlink.h  7e617c764e11ba7ca08e9976e39c35710515a16613ea66f3e845da538ad2df07
+      + SM8845 port: order receive data after the cursor, notify after reset on re-OPEN and drain a lost transport
       + the remote's opens of channels nobody registered yet are kept (4) and answered when the channel is registered later.
       + 2026-11-17: receive-intent completions and a partially issued intent grant survive shared TX FIFO pressure; control
         refusals request READ_NOTIF and keep bounded retry work. New synthetic host tests cover ownership, fragments and channel

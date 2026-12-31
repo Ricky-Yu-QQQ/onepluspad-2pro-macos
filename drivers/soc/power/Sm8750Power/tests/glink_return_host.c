@@ -302,6 +302,40 @@ static void dynamic_limits(void)
     close_intents(&f);CHECK(!f.g.dynamic_bytes && !c->intent_count);
     CHECK(allocations==freed);
 }
+static unsigned downs;
+static void down(void *context, QcomGlinkChannel *c, int up)
+{
+    if (up) return;
+    ++downs;
+    CHECK(!c->up && c->intent_count == c->fixed_intent_count);
+    CHECK(qcom_glink_send(context, c, "lost", 4) == QcomGlinkNotOpen);
+}
+
+static void peer_lost(void)
+{
+    Fixture f;
+    QcomGlinkChannel *c = setup(&f, 1, 1);
+    enable_intents(&f);
+    c->client.state = down;
+    c->context = &f.g;
+    remote(&f, QCOM_GLINK_OPEN, 7, 7, (const uint8_t *)"IPCRTR", 7);
+    qcom_glink_poll(&f.g);
+    CHECK(downs == 1 && !c->up);
+    remote(&f, QCOM_GLINK_OPEN_ACK, c->lcid, 0, NULL, 0);
+    qcom_glink_poll(&f.g);
+    CHECK(c->up);
+    remote(&f, QCOM_GLINK_RX_INTENT_REQ, 7, 128, NULL, 0);
+    qcom_glink_poll(&f.g);
+    CHECK(f.g.dynamic_bytes == 128);
+    const unsigned before = kicks;
+    f.g.retry_pending = 1;
+    f.g.tx.head = f.g.tx.tail = f.g.rx.head = f.g.rx.tail = NULL;
+    qcom_glink_disconnect(&f.g);
+    qcom_glink_disconnect(&f.g);
+    CHECK(downs == 2 && !f.g.dynamic_bytes && allocations == freed && !f.g.retry_pending);
+    CHECK(qcom_glink_poll(&f.g) == QcomGlinkCorrupt && kicks == before);
+}
+
 int main(void)
 {
     for(int reuse=0;reuse<=1;++reuse)for(int frag=0;frag<=1;++frag)completion(reuse,frag,1);
@@ -312,6 +346,7 @@ int main(void)
     pmic_channel_returns(0);pmic_channel_returns(1);
     intent_counts();dynamic_pressure(0);dynamic_pressure(16);
     dynamic_capacity(0);dynamic_capacity(1);dynamic_limits();
+    peer_lost();
     printf("glink_return_host: %u checks, %u failures, %u delivered, %u kicks\n",checks,failures,deliveries,kicks);
     return failures?1:0;
 }

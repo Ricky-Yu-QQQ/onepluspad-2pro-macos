@@ -46,6 +46,7 @@ static void rx_peek(const QcomGlinkFifo *f, uint32_t offset, uint8_t *to, uint32
 {
     uint32_t at = *f->tail + offset;
     if (at >= f->length) at -= f->length;
+    barrier();  /* order the peer's published head before payload reads (qcom_glink_smem.c:125-133) */
     for (uint32_t i = 0; i < count; ++i) {
         to[i] = f->data[at];
         if (++at == f->length) at = 0;
@@ -216,6 +217,21 @@ static void reset_channel(QcomGlink *g, QcomGlinkChannel *c)
     c->open_sent = c->initiator ? 0 : 2;
     for (unsigned i = 0; i < QCOM_GLINK_MAX_LOCAL_INTENTS; ++i) c->local[i].advertised = c->local[i].busy = c->local[i].done_due = 0, c->local[i].fill = 0;
     for (unsigned i = 0; i < QCOM_GLINK_MAX_REMOTE_INTENTS; ++i) c->remote[i].valid = 0;
+}
+
+static void close_channel(QcomGlink *g, QcomGlinkChannel *c)
+{
+    const int was = c->up;
+    reset_channel(g, c);
+    if (was && c->client.state) c->client.state(c->context, c, 0);
+}
+
+void qcom_glink_disconnect(QcomGlink *g)
+{
+    g->broken = 1;
+    g->kick_pending = g->retry_pending = 0;
+    for (unsigned i = 0; i < QCOM_GLINK_MAX_CHANNELS; ++i)
+        if (g->channel[i].used) close_channel(g, &g->channel[i]);
 }
 
 static int return_intent(QcomGlink *g, QcomGlinkChannel *c, unsigned index)
@@ -429,8 +445,7 @@ static int receive_one(QcomGlink *g)
             g->pending[slot].rcid = (uint16_t)param1;
             for (unsigned b = 0; b < QCOM_GLINK_NAME; ++b) g->pending[slot].name[b] = name[b];
         } else {
-            if (c->remote_open && c->up && c->client.state) c->client.state(c->context, c, 0);
-            if (c->remote_open) reset_channel(g, c);
+            if (c->remote_open) close_channel(g, c);
             if (command(g, QCOM_GLINK_OPEN_ACK, param1, 0)) return 0;
             c->rcid = param1;
             c->remote_open = 1;
@@ -445,10 +460,8 @@ static int receive_one(QcomGlink *g)
     case QCOM_GLINK_CLOSE:
         if (command(g, QCOM_GLINK_CLOSE_ACK, param1, 0)) return 0;
         if ((c = by_rcid(g, param1))) {
-            const int was = c->up;
             if (c->open_sent == 1 && command(g, QCOM_GLINK_CLOSE, c->lcid, 0)) return 0;
-            reset_channel(g, c);
-            if (was && c->client.state) c->client.state(c->context, c, 0);
+            close_channel(g, c);
         } else {
             for (unsigned k = 0; k < QCOM_GLINK_MAX_PENDING_OPENS; ++k)   /* a pending open withdrawn */
                 if (g->pending[k].used && g->pending[k].rcid == param1) g->pending[k].used = 0;
