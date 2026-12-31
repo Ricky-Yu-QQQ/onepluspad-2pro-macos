@@ -12,8 +12,23 @@
 static void
 test_pdc_ranges_and_spicfg(void)
 {
+#if defined(XNU_SOC_SM8845)
+	assert(SM8750_PDC_SPI_CFG_PAGE_PA == 0x17960000 && SM8750_PDC_SPI_CFG_SIZE == 0xf8);
+	assert(sm8750_tlmm_gpio_to_pdc_pin(97) == 0 && sm8750_tlmm_gpio_to_pdc_pin(96) == 0);
+	assert(sm8750_pdc_pin_to_intid(37) == 814 && sm8750_pdc_pin_to_intid(38) == 0);
+	assert(sm8750_pdc_pin_to_intid(39) == 0 && sm8750_pdc_pin_to_intid(40) == 817);
+	assert(sm8750_pdc_pin_to_intid(54) == 562 && sm8750_pdc_pin_to_intid(55) == 0);
+	assert(sm8750_pdc_pin_to_intid(57) == 0 && sm8750_pdc_pin_to_intid(58) == 566);
+	assert(sm8750_pdc_pin_to_intid(60) == 0 && sm8750_pdc_pin_to_intid(61) == 569);
+	assert(sm8750_pdc_pin_to_intid(81) == 0 && sm8750_pdc_pin_to_intid(83) == 0);
+	assert(sm8750_pdc_pin_to_intid(84) == 591 && sm8750_pdc_pin_to_intid(163) == 815);
+	assert(sm8750_pdc_pin_to_intid(179) == 281 && sm8750_pdc_pin_to_intid(180) == 536);
+	assert(sm8750_pdc_pin_to_intid(188) == 544 && sm8750_pdc_pin_to_intid(189) == 0);
+#else
+	assert(SM8750_PDC_SPI_CFG_PAGE_PA == 0x16440000 && SM8750_PDC_SPI_CFG_SIZE == 0x64);
 	assert(sm8750_tlmm_gpio_to_pdc_pin(97u) == 100u);
 	assert(sm8750_tlmm_gpio_to_pdc_pin(96u) == 129u);
+#endif
 	assert(sm8750_pdc_pin_to_intid(1u) == 778u);
 	assert(sm8750_pdc_pin_to_intid(100u) == 643u);
 	assert(sm8750_pdc_pin_to_intid(129u) == 672u);
@@ -51,7 +66,9 @@ test_tlmm_wakeup_present_gating(void)
 static void
 test_keyboard_line(void)
 {
+#if !defined(XNU_SOC_SM8845)
 	assert(sm8750_pdc_pin_to_intid(sm8750_tlmm_gpio_to_pdc_pin(SM8750_PDC_KBD_GPIO)) == SM8750_PDC_KBD_INTID);
+#endif
 
 	/* qcom-pdc.c PDC_EDGE_FALLING 0b010; the pin's own trigger type survives the way in and out of a suspend. */
 	const uint32_t idle = sm8750_pdc_irq_cfg_disarm(SM8750_PDC_EDGE_FALLING, true);
@@ -80,18 +97,28 @@ test_rtc_wraparound_and_spmi_dispatch(void)
 
 	/* Another peripheral's APID (99) never matches RTC (10) or PON (20). */
 	acc[99u / 32u] = 1u << (99u % 32u);
-	sm8750_spmi_dispatch_owned(acc, 4u, 10, SM8750_RTC_ALARM_IRQ_BIT, 20, SM8750_PON_PWRKEY_IRQ_BIT,
+	sm8750_spmi_dispatch_owned(acc, 128u, 10, SM8750_RTC_ALARM_IRQ_BIT, 20, SM8750_PON_PWRKEY_IRQ_BIT,
 	    &rtc_hit, &pon_hit);
 	assert(!rtc_hit && !pon_hit);
 
 	/* Owned RTC + PON match strictly on their own APIDs and bits. */
 	acc[0] = (1u << 10) | (1u << 20);
 	acc[99u / 32u] = 0u;
-	sm8750_spmi_dispatch_owned(acc, 4u, 10, SM8750_RTC_ALARM_IRQ_BIT, 20, 0u, &rtc_hit, &pon_hit);
+	sm8750_spmi_dispatch_owned(acc, 128u, 10, SM8750_RTC_ALARM_IRQ_BIT, 20, 0u, &rtc_hit, &pon_hit);
 	assert(rtc_hit && !pon_hit);
 
-	sm8750_spmi_dispatch_owned(acc, 4u, 10, 0u, 20, SM8750_PON_PWRKEY_IRQ_BIT, &rtc_hit, &pon_hit);
+	sm8750_spmi_dispatch_owned(acc, 128u, 10, 0u, 20, SM8750_PON_PWRKEY_IRQ_BIT, &rtc_hit, &pon_hit);
 	assert(!rtc_hit && pon_hit);
+	uint32_t high[256] = { 1u << 31 };
+	high[255] = (1u << 30) | (1u << 31);
+	sm8750_spmi_dispatch_owned(high, 8191, 8190, 2, 31, 128, &rtc_hit, &pon_hit);
+	assert(rtc_hit && pon_hit);
+	sm8750_spmi_dispatch_owned(high, 8191, 8191, 2, 31, 128, &rtc_hit, &pon_hit);
+	assert(!rtc_hit && pon_hit);
+	sm8750_spmi_dispatch_owned(acc, 128, -1, 2, 8190, 128, &rtc_hit, &pon_hit);
+	assert(!rtc_hit && !pon_hit);
+	sm8750_spmi_dispatch_owned(NULL, 0, 0, 2, 1, 128, &rtc_hit, &pon_hit);
+	assert(!rtc_hit && !pon_hit);
 }
 
 /* What a suspend acknowledges by hand it ends too: the PMIC arbiter's line waits for its handler, a doorbell never does. */

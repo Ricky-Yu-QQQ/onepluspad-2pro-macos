@@ -1,0 +1,328 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ricky-Yu-QQQ <196549440+Ricky-Yu-QQQ@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 00:55:00 +0800
+Subject: [PATCH] arm64: route Mini PON and RTC wake through the Alor PDC
+
+Use the bus-zero arbiter view when discovering each wake channel.
+Match the IRQ owner on version 8, use the Alor SPI configuration
+page, and leave Erhai's lid, keyboard and charger paths alone on
+other hardware. Read only armed APIDs instead of copying the v8
+access status table onto the idle stack.
+
+Co-Authored-By: GPT-6 <noreply@openai.com>
+
+diff --git a/osfmk/arm64/sm8750_pdc.h b/osfmk/arm64/sm8750_pdc.h
+index c1484b8..83f7685 100644
+--- a/osfmk/arm64/sm8750_pdc.h
++++ b/osfmk/arm64/sm8750_pdc.h
+@@ -22,9 +22,14 @@
+ /* SM8750 PDC v3.2 (sm8750.dtsi pdc@b220000, drivers/irqchip/qcom-pdc.c pdc_v3_2) */
+ #define SM8750_PDC_BASE_PA           0x0B220000ULL
+ #define SM8750_PDC_SIZE              0x10000u
+-#define SM8750_PDC_SPI_CFG_PAGE_PA   0x16440000ULL /* page containing 0x164400f0 (+0xf0..+0x154) */
+ #define SM8750_PDC_SPI_CFG_PAGE_OFF  0xF0u
++#if defined(XNU_SOC_SM8845)
++#define SM8750_PDC_SPI_CFG_PAGE_PA   0x17960000ULL /* alor.dtsi pdc@b220000 */
++#define SM8750_PDC_SPI_CFG_SIZE      0xf8u
++#else
++#define SM8750_PDC_SPI_CFG_PAGE_PA   0x16440000ULL
+ #define SM8750_PDC_SPI_CFG_SIZE      0x64u
++#endif
+ 
+ #define SM8750_PDC_VERSION_REG       0x1000u
+ #define SM8750_PDC_MIN_VERSION       0x00030200u   /* PDC_VERSION_3_2 */
+@@ -65,15 +70,12 @@
+ #define SM8750_TLMM_TARGET_MASK      (7u << 8)
+ #define SM8750_TLMM_TARGET_KPSS      (3u << 8)     /* pinctrl-sm8750.c intr_target_kpss_val = 3 */
+ 
+-/* PMK8550 SPMI peripherals & PIC (pmk8550.dtsi + drivers/spmi/spmi-pmic-arb.c v7) */
+-#define SM8750_SPMI_INTR_PA          0x0C4C0000ULL /* sm8750.dtsi spmi@c400000 "intr" */
+-#define SM8750_SPMI_CHNLS_PA         0x0C500000ULL /* sm8750.dtsi spmi@c400000 "chnls" */
+-#define SM8750_SPMI_CHNL_STRIDE      0x1000u       /* spmi-pmic-arb.c pmic_arb_offset_v7 */
++/* PMK8550 PIC offsets within a channel are common to PMIC arbiter v7 and v8. */
+ #define SM8750_SPMI_PIC_ACC_ENABLE   0x100u        /* pmic_arb_acc_enable_v7 */
+ #define SM8750_SPMI_PIC_IRQ_STATUS   0x104u        /* pmic_arb_irq_status_v7 */
+ #define SM8750_SPMI_PIC_IRQ_CLEAR    0x108u        /* pmic_arb_irq_clear_v7 */
+ #define SM8750_SPMI_PIC_ACC_EN_BIT   (1u << 0)     /* SPMI_PIC_ACC_ENABLE_BIT */
+-#define SM8750_SPMI_MAX_WORDS        32u           /* up to 1024 APIDs */
++
+ 
+ /* PMIC peripheral QPNPINT registers (drivers/spmi/spmi-pmic-arb.c enum qpnpint_regs) */
+ #define SM8750_QPNPINT_SET_TYPE      0x11u
+@@ -100,17 +102,32 @@ struct sm8750_pdc_range {
+ 	uint32_t count;
+ };
+ 
+-/* sm8750.dtsi qcom,pdc-ranges -> GIC INTID (SPI + 32) */
++/* qcom,pdc-ranges -> GIC INTID (SPI + 32). Holes in alor.dtsi have no parent IRQ. */
+ static inline uint32_t
+ sm8750_pdc_pin_to_intid(uint32_t pin)
+ {
+ 	static const struct sm8750_pdc_range ranges[] = {
++#if defined(XNU_SOC_SM8845)
++		{ 0u,   745u, 38u },
++		{ 40u,  785u, 11u },
++		{ 51u,  527u,  4u },
++		{ 58u,  534u,  2u },
++		{ 61u,  537u, 20u },
++		{ 84u,  559u, 14u },
++#else
+ 		{ 0u,   745u, 51u },
+ 		{ 51u,  527u, 47u },
++#endif
+ 		{ 98u,  609u, 32u },
+ 		{ 130u, 717u, 12u },
+ 		{ 142u, 251u,  5u },
+ 		{ 147u, 796u, 16u },
++#if defined(XNU_SOC_SM8845)
++		{ 163u, 783u, 2u }, { 165u, 531u, 2u }, { 167u, 536u, 1u }, { 168u, 557u, 2u },
++		{ 170u, 415u, 1u }, { 171u, 438u, 1u }, { 172u, 579u, 1u }, { 173u, 703u, 1u },
++		{ 174u, 708u, 1u }, { 175u, 714u, 1u }, { 176u,  68u, 1u }, { 177u,  86u, 1u },
++		{ 178u,  96u, 1u }, { 179u, 249u, 1u }, { 180u, 504u, 9u },
++#endif
+ 	};
+ 	for (uint32_t i = 0; i < (uint32_t)(sizeof(ranges) / sizeof(ranges[0])); i++) {
+ 		if (pin >= ranges[i].pin_base && pin - ranges[i].pin_base < ranges[i].count) {
+@@ -123,12 +140,16 @@ sm8750_pdc_pin_to_intid(uint32_t pin)
+ static inline uint32_t
+ sm8750_tlmm_gpio_to_pdc_pin(uint32_t gpio)
+ {
++#if defined(XNU_SOC_SM8845)
++	(void)gpio; /* Ivy has no Erhai cover or keyboard IRQ assignment. */
++#else
+ 	if (gpio == SM8750_PDC_HALL_GPIO) {
+ 		return SM8750_PDC_HALL_PIN;
+ 	}
+ 	if (gpio == SM8750_PDC_KBD_GPIO) {
+ 		return SM8750_PDC_KBD_PIN;
+ 	}
++#endif
+ 	return 0u;
+ }
+ 
+@@ -212,30 +233,22 @@ sm8750_irq_left_open(uint32_t intid, bool spmi_armed)
+ 	return intid == SM8750_PDC_SPMI_INTID && spmi_armed;
+ }
+ 
+-/*
+- * Linux drivers/spmi/spmi-pmic-arb.c pmic_arb_chained_irq:
+- * the owned RTC alarm and PON APIDs in OWNER_ACC_STATUS; the others are their drivers'.
+- */
++/* OWNER_ACC_STATUS is indexed by APID. Only the two armed sources belong to suspend.
++ * A v8 arbiter has up to 256 status words; don't copy them onto the idle stack. */
++static inline bool
++sm8750_spmi_pending(const volatile uint32_t *acc, uint32_t count, int apid)
++{
++	return acc && apid >= 0 && (uint32_t)apid < count &&
++	       (acc[(uint32_t)apid / 32u] & (1u << ((uint32_t)apid % 32u))) != 0;
++}
++
+ static inline void
+-sm8750_spmi_dispatch_owned(const uint32_t *acc_words, uint32_t num_words,
++sm8750_spmi_dispatch_owned(const volatile uint32_t *acc, uint32_t count,
+     int rtc_apid, uint32_t rtc_irq_sts, int pon_apid, uint32_t pon_irq_sts,
+     bool *rtc_hit, bool *pon_hit)
+ {
+-	*rtc_hit = false;
+-	*pon_hit = false;
+-	for (uint32_t w = 0; w < num_words; w++) {
+-		uint32_t bits = acc_words[w];
+-		while (bits != 0u) {
+-			uint32_t b = (uint32_t)__builtin_ctz(bits);
+-			bits &= ~(1u << b);
+-			int apid = (int)(w * 32u + b);
+-			if (rtc_apid >= 0 && apid == rtc_apid) {
+-				*rtc_hit = (rtc_irq_sts & SM8750_RTC_ALARM_IRQ_BIT) != 0u;
+-			} else if (pon_apid >= 0 && apid == pon_apid) {
+-				*pon_hit = (pon_irq_sts & SM8750_PON_PWRKEY_IRQ_BIT) != 0u;
+-			}
+-		}
+-	}
++	*rtc_hit = (rtc_irq_sts & SM8750_RTC_ALARM_IRQ_BIT) && sm8750_spmi_pending(acc, count, rtc_apid);
++	*pon_hit = (pon_irq_sts & SM8750_PON_PWRKEY_IRQ_BIT) && sm8750_spmi_pending(acc, count, pon_apid);
+ }
+ 
+ #endif /* _ARM64_SM8750_PDC_H_ */
+diff --git a/osfmk/arm64/sm8750_pm.c b/osfmk/arm64/sm8750_pm.c
+index 267cc71..d301707 100644
+--- a/osfmk/arm64/sm8750_pm.c
++++ b/osfmk/arm64/sm8750_pm.c
+@@ -57,6 +57,7 @@
+ #include <console/serial_protos.h>
+ #include <arm64/sm8750_rpmh.h>
+ #include <arm64/sm8750_pdc.h>
++#include <arm64/qcom_spmi.h>
+ #include <IOKit/IOReturn.h>
+ #include <arm64/sm8750_ipcc.h>
+ #include <arm64/erhai_reset_cause.h>   /* the wake-reason byte's high half */
+@@ -1424,9 +1425,6 @@ STARTUP(EARLY_BOOT, STARTUP_RANK_LAST, sm8750_cpuidle_init);
+ #define SM8750_INTID_VTIMER      27
+ #define SM8750_INTID_SPI_IPI     1008       /* ArmCpu's armcpu-spi-ipi: SPI 1008 + core */
+ 
+-#define SPMI_ARB_CORE           0x0C400000ULL
+-#define SPMI_ARB_CNFG           0x0C42D000ULL
+-#define SPMI_ARB_OBSV           0x0C440000ULL
+ #define SM8750_PON_RT_STS        0x10
+ #define SM8750_TLMM              0x0F100000ULL
+ 
+@@ -1436,7 +1434,7 @@ static uint32_t sm8750_sleep_alarm_utc;            /* the scheduled wake, a seco
+ static uint32_t sm8750_sleep_timer_s;              /* this suspend: the earlier of the two, from its start (0 never) */
+ static uint32_t sm8750_gpio_hall, sm8750_gpio_kbd_status;     /* sm8750-sleep-{hall,kbd}-gpio (0: the board has none) */
+ 
+-static volatile uint32_t *sm8750_spmi_core, *sm8750_spmi_cnfg, *sm8750_spmi_obsv;
++static volatile uint32_t *sm8750_spmi_obsv;
+ static volatile uint32_t *sm8750_spmi_intr, *sm8750_pon_chnl, *sm8750_rtc_alarm_chnl, *sm8750_ipcc;
+ static volatile uint8_t *sm8750_pdc_base;
+ static volatile uint32_t *sm8750_pdc_spicfg;
+@@ -1548,7 +1546,7 @@ sm8750_spmi_read(int apid, uint8_t reg, uint8_t *value, unsigned n)
+ 	if (apid < 0 || sm8750_spmi_obsv == NULL || n == 0 || n > 8) {
+ 		return -1;
+ 	}
+-	volatile uint32_t *ch = sm8750_spmi_obsv + (0x20 >> 2) * (uint32_t)apid;
++	volatile uint32_t *ch = sm8750_spmi_obsv + (QCOM_SPMI_OBS_STRIDE >> 2) * (uint32_t)apid;
+ 	/* A command another reader (ErhaiButtons, Sm8750Power) had in flight when its thread stopped finishes first. */
+ 	(void)sm8750_spmi_done(&ch[2], 2000);
+ 	ch[0] = (1u << 27) | ((uint32_t)reg << 4) | (n - 1);
+@@ -1588,16 +1586,6 @@ sm8750_spmi_write(volatile uint32_t *chnl, uint8_t reg, const uint8_t *value, un
+ 	return sm8750_spmi_done(&chnl[2], 100000) ? 0 : -1;
+ }
+ 
+-static volatile uint32_t *
+-sm8750_spmi_map_ee0_chnl(int apid)
+-{
+-	if (apid < 0 || sm8750_spmi_cnfg == NULL || (sm8750_spmi_cnfg[apid] & 7u) != 0u) {
+-		return NULL;
+-	}
+-	return (volatile uint32_t *)ml_io_map(
+-	    SM8750_SPMI_CHNLS_PA + (uint64_t)(uint32_t)apid * SM8750_SPMI_CHNL_STRIDE, 0x1000);
+-}
+-
+ static bool
+ sm8750_rtc_read_raw(uint32_t *secs_out)
+ {
+@@ -1680,37 +1668,18 @@ sm8750_pdc_set_spi_level(uint32_t intid, bool level)
+ 	__builtin_arm_dsb(DSB_SY);
+ }
+ 
+-/* The APID of a PPID; one owned by EE 0 wins (observer reads need no ownership). */
+-static int
+-sm8750_spmi_apid(uint32_t ppid)
+-{
+-	int found = -1;
+-	uint32_t owner = 8;
+-	for (uint32_t i = 0; i < sm8750_spmi_count; i++) {
+-		uint32_t map = sm8750_spmi_core[(0x2000 >> 2) + i];
+-		if (map == 0 || ((map >> 8) & 0xfff) != ppid) {
+-			continue;
+-		}
+-		uint32_t o = sm8750_spmi_cnfg[i] & 7;
+-		if (found < 0 || (o == 0 && owner != 0)) {
+-			found = (int)i;
+-			owner = o;
+-		}
+-	}
+-	return found;
+-}
+-
++#if !defined(XNU_SOC_SM8845)
+ /* The charger PMIC's Type-C block (drivers/soc/power ChargerPmic.h): SID 7, the lowest TYPE 0x02 block with
+  * SUBTYPE 0x7f, 0xa8 or 0xba is the charger, Type-C is 0x600 above it (0x900 for SUBTYPE 0xba..0xc4); +0x0b bit 0 attached. */
+ static int
+-sm8750_typec_find(void)
++sm8750_typec_find(const struct qcom_spmi_bus *bus)
+ {
+ 	bool have = false;
+ 	uint16_t best = 0;
+ 	uint8_t subtype = 0;
+-	for (uint32_t i = 0; i < sm8750_spmi_count; i++) {
+-		uint32_t map = sm8750_spmi_core[(0x2000 >> 2) + i];
+-		uint32_t ppid = (map >> 8) & 0xfff;
++	for (uint32_t i = 0; i < bus->count; i++) {
++		uint32_t map = bus->core[QCOM_SPMI_MAP_OFFSET / 4u + i];
++		uint32_t ppid = qcom_spmi_ppid(map);
+ 		if (map == 0 || (ppid >> 8) != 7) {
+ 			continue;
+ 		}
+@@ -1730,8 +1699,9 @@ sm8750_typec_find(void)
+ 		return -1;
+ 	}
+ 	uint16_t typec = sm8750_pm_typec_address(best, subtype);
+-	return sm8750_spmi_apid((7u << 8) | (typec >> 8));
++	return qcom_spmi_apid(bus, (7u << 8) | (typec >> 8), QCOM_SPMI_READ);
+ }
++#endif
+ 
+ /*
+  * A driver's handler may have the line while the system is awake (ErhaiButtons: the PMIC arbiter's). A suspend enables the line
+@@ -1755,24 +1725,25 @@ sm8750_sleep_hw_setup(void)
+ 		return;
+ 	}
+ 	sm8750_sleep_hw_ready = true;
+-	sm8750_spmi_core = (volatile uint32_t *)ml_io_map(SPMI_ARB_CORE, 0x3000);
+-	sm8750_spmi_cnfg = (volatile uint32_t *)ml_io_map(SPMI_ARB_CNFG, 0x1000);
+-	sm8750_spmi_obsv = (volatile uint32_t *)ml_io_map(SPMI_ARB_OBSV, 0x20 * 1024);
+-	if (sm8750_spmi_core != NULL && sm8750_spmi_cnfg != NULL && sm8750_spmi_obsv != NULL) {
+-		uint32_t version = sm8750_spmi_core[0], count = sm8750_spmi_core[1] & 0x7ff;
+-		if ((version >> 28) == 7 && count != 0 && count <= 1024) {
+-			sm8750_spmi_count = count;
+-			sm8750_pon_apid = sm8750_spmi_apid(SM8750_PPID_PON);
+-			sm8750_rtc_read_apid = sm8750_spmi_apid(SM8750_RTC_PPID);
+-			sm8750_rtc_alarm_apid = sm8750_spmi_apid(SM8750_PPID_RTC_ALARM);
+-			sm8750_pon_chnl = sm8750_spmi_map_ee0_chnl(sm8750_pon_apid);
+-			sm8750_rtc_alarm_chnl = sm8750_spmi_map_ee0_chnl(sm8750_rtc_alarm_apid);
++	struct qcom_spmi_bus bus;
++	if (qcom_spmi_open(&bus) == 0) {
++		sm8750_spmi_count = bus.count;
++		sm8750_spmi_obsv = (volatile uint32_t *)ml_io_map(QCOM_SPMI_OBS, QCOM_SPMI_OBS_STRIDE * bus.count);
++		if (sm8750_spmi_obsv != NULL) {
++			sm8750_pon_apid = qcom_spmi_apid(&bus, SM8750_PPID_PON, QCOM_SPMI_IRQ);
++			sm8750_rtc_read_apid = qcom_spmi_apid(&bus, SM8750_RTC_PPID, QCOM_SPMI_READ);
++			sm8750_rtc_alarm_apid = qcom_spmi_apid(&bus, SM8750_PPID_RTC_ALARM, QCOM_SPMI_IRQ);
++			sm8750_pon_chnl = qcom_spmi_writer(sm8750_pon_apid);
++			sm8750_rtc_alarm_chnl = qcom_spmi_writer(sm8750_rtc_alarm_apid);
++#if !defined(XNU_SOC_SM8845)
+ 			if (sm8750_sleep_wake & SM8750_SRC_USB) {
+-				sm8750_typec_apid = sm8750_typec_find();
++				sm8750_typec_apid = sm8750_typec_find(&bus);
+ 			}
+-		} else {
+-			printf("sm8750-sleep: SPMI arbiter version %#x, %u APIDs: not v7, no power key wake and so no sleep\n", version, count);
++#endif
+ 		}
++		qcom_spmi_close(&bus);
++	} else {
++		printf("sm8750-sleep: SPMI unavailable, no power key wake and so no sleep\n");
+ 	}
+ 	/* A pin without a line of its own to the PDC cannot wake. */
+ 	if (sm8750_tlmm_gpio_to_pdc_pin(sm8750_gpio_hall) != 0u) {
+@@ -1783,7 +1754,7 @@ sm8750_sleep_hw_setup(void)
+ 	}
+ 	sm8750_pdc_base = (volatile uint8_t *)ml_io_map(SM8750_PDC_BASE_PA, SM8750_PDC_SIZE);
+ 	sm8750_pdc_spicfg = (volatile uint32_t *)ml_io_map(SM8750_PDC_SPI_CFG_PAGE_PA, 0x1000);
+-	sm8750_spmi_intr = (volatile uint32_t *)ml_io_map(SM8750_SPMI_INTR_PA, 0x1000);
++	sm8750_spmi_intr = (volatile uint32_t *)ml_io_map(QCOM_SPMI_INTR, 0x1000);
+ 	sm8750_ipcc = (volatile uint32_t *)ml_io_map(SM8750_IPCC_PHYS, SM8750_IPCC_SIZE);
+ 	if (sm8750_pdc_base != NULL) {
+ 		sm8750_pdc_version = sm8750_pdc_rd32(SM8750_PDC_VERSION_REG);
+@@ -2441,20 +2412,12 @@ sm8750_handle_hall_irq(struct sm8750_pm_wake *b)
+ static int
+ sm8750_handle_spmi_irq(void)
+ {
+-	uint32_t words[SM8750_SPMI_MAX_WORDS];
+-	uint32_t nwords = (sm8750_spmi_count + 31u) / 32u;
+-	if (nwords > SM8750_SPMI_MAX_WORDS) {
+-		nwords = SM8750_SPMI_MAX_WORDS;
+-	}
+-	for (uint32_t i = 0u; i < nwords; i++) {
+-		words[i] = sm8750_spmi_intr != NULL ? sm8750_spmi_intr[i] : 0u;
+-	}
+ 	uint32_t rtc_sts = sm8750_rtc_alarm_chnl != NULL ?
+ 	    sm8750_rtc_alarm_chnl[SM8750_SPMI_PIC_IRQ_STATUS >> 2] : 0u;
+ 	uint32_t pon_sts = sm8750_pon_chnl != NULL ?
+ 	    sm8750_pon_chnl[SM8750_SPMI_PIC_IRQ_STATUS >> 2] : 0u;
+ 	bool rtc_hit = false, pon_hit = false;
+-	sm8750_spmi_dispatch_owned(words, nwords,
++	sm8750_spmi_dispatch_owned(sm8750_spmi_intr, sm8750_spmi_count,
+ 	    sm8750_pdc_rtc_armed ? sm8750_rtc_alarm_apid : -1, rtc_sts,
+ 	    sm8750_pdc_pon_armed ? sm8750_pon_apid : -1, pon_sts,
+ 	    &rtc_hit, &pon_hit);
