@@ -1,0 +1,212 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ricky-Yu-QQQ <196549440+Ricky-Yu-QQQ@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 00:53:11 +0800
+Subject: [PATCH] arm64: abort suspend when the requested wake sources are not
+ armed
+
+The virtual timer cannot feed a watchdog through CX collapse. A
+failed PMIC command or stopped RTC could still leave a suspend
+reported as armed with only the power key. Require the alarm for
+a deadline or watchdog, propagate unmask and alarm clear failures,
+and let the existing disarm path clean up on SPI failure.
+
+Reuse the RTC definitions for the enable bit and raw count. Keep
+the key's press edge and the existing release handling.
+
+Co-Authored-By: GPT-6 <noreply@openai.com>
+
+diff --git a/osfmk/arm64/sm8750_pdc.h b/osfmk/arm64/sm8750_pdc.h
+index 357495e..c1484b8 100644
+--- a/osfmk/arm64/sm8750_pdc.h
++++ b/osfmk/arm64/sm8750_pdc.h
+@@ -17,6 +17,7 @@
+ #include <stdbool.h>
+ #include <stddef.h>
+ #include <stdint.h>
++#include "sm8750_rtc.h"
+ 
+ /* SM8750 PDC v3.2 (sm8750.dtsi pdc@b220000, drivers/irqchip/qcom-pdc.c pdc_v3_2) */
+ #define SM8750_PDC_BASE_PA           0x0B220000ULL
+@@ -85,8 +86,6 @@
+ /* PMK8550 PON & RTC (pmk8550.dtsi + drivers/rtc/rtc-pm8xxx.c pmk8350_regs) */
+ #define SM8750_PPID_PON              0x013u        /* pmk8550_pon: pon@1300 */
+ #define SM8750_PON_PWRKEY_IRQ_BIT    (1u << 7)     /* pmk8550.dtsi pon_pwrkey interrupts <0x0 0x13 0x7> */
+-#define SM8750_PPID_RTC_READ         0x061u        /* pmk8550_rtc reg 0x6100 */
+-#define SM8750_RTC_READ_OFF          0x48u         /* pmk8350_regs.read & 0xff */
+ #define SM8750_PPID_RTC_ALARM        0x062u        /* pmk8550_rtc reg 0x6200 */
+ #define SM8750_RTC_ALARM_RW_OFF      0x40u         /* pmk8350_regs.alarm_rw & 0xff */
+ #define SM8750_RTC_ALARM_CTRL_OFF    0x46u         /* pmk8350_regs.alarm_ctrl & 0xff */
+@@ -196,12 +195,6 @@ sm8750_tlmm_intr_cfg_disarm(uint32_t cur)
+ 	return cur & ~(SM8750_TLMM_WAKEUP_ENABLE | SM8750_TLMM_INTR_ENABLE);
+ }
+ 
+-static inline uint32_t
+-sm8750_rtc_le32(const uint8_t b[4])
+-{
+-	return (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
+-}
+-
+ /* Linux drivers/rtc/rtc-pm8xxx.c pm8xxx_rtc_read_raw: retry when LSB wraps between 4-byte read and LSB verify. */
+ static inline bool
+ sm8750_rtc_needs_retry(const uint8_t first_read[4], uint8_t verify_lsb)
+diff --git a/osfmk/arm64/sm8750_pm.c b/osfmk/arm64/sm8750_pm.c
+index cd0537a..267cc71 100644
+--- a/osfmk/arm64/sm8750_pm.c
++++ b/osfmk/arm64/sm8750_pm.c
+@@ -1601,17 +1601,19 @@ sm8750_spmi_map_ee0_chnl(int apid)
+ static bool
+ sm8750_rtc_read_raw(uint32_t *secs_out)
+ {
+-	if (sm8750_rtc_read_apid < 0) {
++	uint8_t enable = 0;
++	if (sm8750_rtc_read_apid < 0 || sm8750_spmi_read(sm8750_rtc_read_apid, SM8750_RTC_EN_CTL, &enable, 1u) != 0 ||
++	    !(enable & SM8750_RTC_ENABLED)) {
+ 		return false;
+ 	}
+ 	uint8_t val[4] = { 0, 0, 0, 0 };
+ 	uint8_t lsb2 = 0u;
+-	if (sm8750_spmi_read(sm8750_rtc_read_apid, SM8750_RTC_READ_OFF, val, 4u) != 0 ||
+-	    sm8750_spmi_read(sm8750_rtc_read_apid, SM8750_RTC_READ_OFF, &lsb2, 1u) != 0) {
++	if (sm8750_spmi_read(sm8750_rtc_read_apid, SM8750_RTC_RDATA, val, 4u) != 0 ||
++	    sm8750_spmi_read(sm8750_rtc_read_apid, SM8750_RTC_RDATA, &lsb2, 1u) != 0) {
+ 		return false;
+ 	}
+ 	if (sm8750_rtc_needs_retry(val, lsb2)) {
+-		if (sm8750_spmi_read(sm8750_rtc_read_apid, SM8750_RTC_READ_OFF, val, 4u) != 0) {
++		if (sm8750_spmi_read(sm8750_rtc_read_apid, SM8750_RTC_RDATA, val, 4u) != 0) {
+ 			return false;
+ 		}
+ 	}
+@@ -1635,22 +1637,18 @@ sm8750_qpnpint_config_edge_rising(int apid, volatile uint32_t *chnl, uint8_t irq
+ 	return sm8750_spmi_write(chnl, SM8750_QPNPINT_SET_TYPE, t, 3u);
+ }
+ 
+-static void
++static bool
+ sm8750_qpnpint_unmask(int apid, volatile uint32_t *chnl, uint8_t irq_bit)
+ {
+-	if (apid < 0 || chnl == NULL) {
+-		return;
++	uint8_t en = 0u;
++	if (apid < 0 || chnl == NULL || sm8750_spmi_read(apid, SM8750_QPNPINT_EN_SET, &en, 1u) != 0) {
++		return false;
+ 	}
+ 	chnl[SM8750_SPMI_PIC_ACC_ENABLE >> 2] = SM8750_SPMI_PIC_ACC_EN_BIT;
+ 	chnl[SM8750_SPMI_PIC_IRQ_CLEAR >> 2] = irq_bit;
+ 	__builtin_arm_dsb(DSB_SY);
+-	uint8_t en = 0u;
+-	if (sm8750_spmi_read(apid, SM8750_QPNPINT_EN_SET, &en, 1u) != 0 || (en & irq_bit) == 0u) {
+-		const uint8_t pair[2] = { irq_bit, irq_bit }; /* LATCHED_CLR then EN_SET */
+-		(void)sm8750_spmi_write(chnl, SM8750_QPNPINT_LATCHED_CLR, pair, 2u);
+-	} else {
+-		(void)sm8750_spmi_write(chnl, SM8750_QPNPINT_LATCHED_CLR, &irq_bit, 1u);
+-	}
++	const uint8_t pair[2] = { irq_bit, irq_bit }; /* LATCHED_CLR then, if needed, EN_SET */
++	return sm8750_spmi_write(chnl, SM8750_QPNPINT_LATCHED_CLR, pair, (en & irq_bit) ? 1u : 2u) == 0;
+ }
+ 
+ static void
+@@ -1765,7 +1763,7 @@ sm8750_sleep_hw_setup(void)
+ 		if ((version >> 28) == 7 && count != 0 && count <= 1024) {
+ 			sm8750_spmi_count = count;
+ 			sm8750_pon_apid = sm8750_spmi_apid(SM8750_PPID_PON);
+-			sm8750_rtc_read_apid = sm8750_spmi_apid(SM8750_PPID_RTC_READ);
++			sm8750_rtc_read_apid = sm8750_spmi_apid(SM8750_RTC_PPID);
+ 			sm8750_rtc_alarm_apid = sm8750_spmi_apid(SM8750_PPID_RTC_ALARM);
+ 			sm8750_pon_chnl = sm8750_spmi_map_ee0_chnl(sm8750_pon_apid);
+ 			sm8750_rtc_alarm_chnl = sm8750_spmi_map_ee0_chnl(sm8750_rtc_alarm_apid);
+@@ -1831,6 +1829,8 @@ static uint32_t sm8750_rtc_final_s;   /* the RTC second of the timed wake; 0: no
+ #define SM8750_RTC_FEED_S 10u          /* the Gunyah watchdog's feed (bark 30 s, bite 32 s): as the loop's vtimer feed */
+ #define SM8750_RTC_FEED   (-1)         /* sm8750_handle_spmi_irq: a feed alarm, the suspend goes on */
+ 
++static void sm8750_rtc_alarm_disarm(void);
++
+ /* Program the alarm for the next feed or the final wake, whichever is first; true when armed. */
+ static bool
+ sm8750_rtc_alarm_next(uint32_t now_s)
+@@ -1854,11 +1854,12 @@ sm8750_rtc_alarm_next(uint32_t now_s)
+ 	}
+ 	ctrl2 &= (uint8_t)~SM8750_RTC_ALARM_CLR_BIT;
+ 	ctrl |= SM8750_RTC_ALARM_EN_BIT;
+-	(void)sm8750_spmi_write(sm8750_rtc_alarm_chnl, SM8750_RTC_ALARM_CTRL2_OFF, &ctrl2, 1u);
+-	if (sm8750_spmi_write(sm8750_rtc_alarm_chnl, SM8750_RTC_ALARM_CTRL_OFF, &ctrl, 1u) != 0) {
++	if (sm8750_spmi_write(sm8750_rtc_alarm_chnl, SM8750_RTC_ALARM_CTRL2_OFF, &ctrl2, 1u) != 0 ||
++	    sm8750_spmi_write(sm8750_rtc_alarm_chnl, SM8750_RTC_ALARM_CTRL_OFF, &ctrl, 1u) != 0 ||
++	    !sm8750_qpnpint_unmask(sm8750_rtc_alarm_apid, sm8750_rtc_alarm_chnl, SM8750_RTC_ALARM_IRQ_BIT)) {
++		sm8750_rtc_alarm_disarm();
+ 		return false;
+ 	}
+-	sm8750_qpnpint_unmask(sm8750_rtc_alarm_apid, sm8750_rtc_alarm_chnl, SM8750_RTC_ALARM_IRQ_BIT);
+ 	return true;
+ }
+ 
+@@ -1897,40 +1898,38 @@ sm8750_pdc_arm_s2idle(const struct sm8750_pm_wake *b)
+ 			sm8750_pdc_hall_armed = true;
+ 		}
+ 	}
+-	if (sm8750_pdc_spmi_attached) {
+-		if (sm8750_pon_chnl != NULL &&
+-		    sm8750_qpnpint_config_edge_rising(sm8750_pon_apid, sm8750_pon_chnl, SM8750_PON_PWRKEY_IRQ_BIT) == 0) {
+-			sm8750_qpnpint_unmask(sm8750_pon_apid, sm8750_pon_chnl, SM8750_PON_PWRKEY_IRQ_BIT);
+-			sm8750_pdc_pon_armed = true;
+-		}
+-		/*
+-		 * The PMIC RTC alarm through the PDC is the timed wake that survives CX collapse; the vtimer (a
+-		 * CPU timer PPI) does not reach a collapsed SoC. It is armed for a timed wake and, while the
+-		 * Gunyah watchdog is on for the suspend, for each 10 s feed before that (Linux stops the watchdog
+-		 * instead, gunyah_wdt_suspend; here it stays the backstop of a suspend that never comes back).
+-		 */
+-		sm8750_rtc_final_s = 0u;
+-		if ((sm8750_sleep_timer_s != 0u || sm8750_watchdog_enabled()) && sm8750_rtc_alarm_chnl != NULL && sm8750_rtc_read_apid >= 0) {
+-			uint32_t now_s = 0u;
+-			if (sm8750_rtc_read_raw(&now_s) &&
+-			    sm8750_qpnpint_config_edge_rising(sm8750_rtc_alarm_apid, sm8750_rtc_alarm_chnl,
+-			    SM8750_RTC_ALARM_IRQ_BIT) == 0) {
+-				sm8750_rtc_final_s = sm8750_sleep_timer_s != 0u ? now_s + sm8750_sleep_timer_s : 0u;
+-				sm8750_pdc_rtc_armed = sm8750_rtc_alarm_next(now_s);
+-			}
++	/* Only the press wakes a suspend. The resume path waits for release before returning to the key driver. */
++	if (!sm8750_pdc_spmi_attached || !sm8750_pon_chnl ||
++	    sm8750_qpnpint_config_edge_rising(sm8750_pon_apid, sm8750_pon_chnl, SM8750_PON_PWRKEY_IRQ_BIT) != 0) {
++		return false;
++	}
++	if (!sm8750_qpnpint_unmask(sm8750_pon_apid, sm8750_pon_chnl, SM8750_PON_PWRKEY_IRQ_BIT)) {
++		sm8750_qpnpint_mask_clear(sm8750_pon_chnl, SM8750_PON_PWRKEY_IRQ_BIT);
++		return false;
++	}
++	sm8750_pdc_pon_armed = true;
++
++	/* The CPU's virtual timer cannot wake a collapsed SoC. The RTC must be running and armed
++	 * for a requested deadline or a Gunyah watchdog feed. The caller disarms on every exit. */
++	sm8750_rtc_final_s = 0u;
++	if (sm8750_sleep_timer_s != 0u || sm8750_watchdog_enabled()) {
++		uint32_t now_s = 0u;
++		if (!sm8750_rtc_alarm_chnl || !sm8750_rtc_read_raw(&now_s) ||
++		    sm8750_qpnpint_config_edge_rising(sm8750_rtc_alarm_apid, sm8750_rtc_alarm_chnl,
++		    SM8750_RTC_ALARM_IRQ_BIT) != 0) {
++			return false;
+ 		}
+-		if (sm8750_pdc_pon_armed || sm8750_pdc_rtc_armed) {
+-			uint32_t pcfg = sm8750_pdc_rd32(SM8750_PDC_IRQ_CFG_BASE + 4u * SM8750_PDC_SPMI_PIN);
+-			sm8750_pdc_wr32(SM8750_PDC_IRQ_CFG_BASE + 4u * SM8750_PDC_SPMI_PIN,
+-			    sm8750_pdc_irq_cfg_arm(pcfg, SM8750_PDC_LEVEL_HIGH, false));
+-			sm8750_pdc_set_spi_level(SM8750_PDC_SPMI_INTID, true);
+-			if (armcpu_spi_set_enabled(SM8750_PDC_SPMI_INTID, true) != KERN_SUCCESS) {
+-				sm8750_pdc_pon_armed = false;
+-				sm8750_pdc_rtc_armed = false;
+-			}
++		sm8750_rtc_final_s = sm8750_sleep_timer_s != 0u ? now_s + sm8750_sleep_timer_s : 0u;
++		if (!sm8750_rtc_alarm_next(now_s)) {
++			return false;
+ 		}
++		sm8750_pdc_rtc_armed = true;
+ 	}
+-	return sm8750_pdc_pon_armed;
++	uint32_t pcfg = sm8750_pdc_rd32(SM8750_PDC_IRQ_CFG_BASE + 4u * SM8750_PDC_SPMI_PIN);
++	sm8750_pdc_wr32(SM8750_PDC_IRQ_CFG_BASE + 4u * SM8750_PDC_SPMI_PIN,
++	    sm8750_pdc_irq_cfg_arm(pcfg, SM8750_PDC_LEVEL_HIGH, false));
++	sm8750_pdc_set_spi_level(SM8750_PDC_SPMI_INTID, true);
++	return armcpu_spi_set_enabled(SM8750_PDC_SPMI_INTID, true) == KERN_SUCCESS;
+ }
+ 
+ static void

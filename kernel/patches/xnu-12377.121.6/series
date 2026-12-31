@@ -122,3 +122,4 @@ local/arm64-use-Alor-LLCC-v6-resources-for-the-native-sleep-prereq.patch
 local/arm64-select-the-Alor-APSS_OFF-request-in-the-native-idle-ta.patch
 local/arm64-use-Alor-IPCC-and-RPMh-DRV2-resources.patch
 local/arm64-decode-the-PMIC-arbiter-layout-of-each-SoC-for-RTC-and.patch
+local/arm64-abort-suspend-when-the-requested-wake-sources-are-not-.patch
