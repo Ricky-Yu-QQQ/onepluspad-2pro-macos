@@ -30,6 +30,7 @@ def render_boot_board_header(board_cfg):
     sdam_stage_offset = stage0.get("sdam_stage_offset", 0)
     reason = boot.get("menu", {})
     values = [
+        ("ERHAI_SPMI_MAJOR", spmi["spmi-major"], "U"),
         ("ERHAI_SPMI_CORE", spmi["spmi-core"], "UL"),
         ("ERHAI_SPMI_CONFIG", spmi["spmi-config"], "UL"),
         ("ERHAI_SPMI_OBSERVER", spmi["spmi-observer"], "UL"),
@@ -160,7 +161,8 @@ def main():
     bm_dir.mkdir()
     board_header = render_boot_board_header(board_cfg)
     (bm_dir / "ErhaiBootBoard.h").write_text(board_header)
-    for name in ("ButtonsLogic.h", "ErhaiBootTerminal.h", "ErhaiButtonsDxe.c", "ErhaiButtonsDxe.inf", "ErhaiSdam.h",
+    for name in ("ButtonsLogic.h", "ErhaiButtonSpmi.h", "ErhaiBootTerminal.h", "ErhaiButtonsDxe.c",
+                 "ErhaiButtonsDxe.inf", "ErhaiSdam.h",
                  "ErhaiGuardStore.h", "UniXNULaunchDxe.c", "UniXNULaunchDxe.inf"):
         shutil.copyfile(bm_src / name, bm_dir / name)
     shutil.copyfile(repo / "firmware/diagnostic/Checkpoint.h", bm_dir / "Checkpoint.h")

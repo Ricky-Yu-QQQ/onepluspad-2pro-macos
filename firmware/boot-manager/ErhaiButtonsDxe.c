@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // Read-only SPMI observer physical button input driver for the UEFI boot menu.
-// Hardware reference: Linux sm8750-erhai.dts, drivers/spmi/spmi-pmic-arb.c (v7),
+// Hardware reference: Linux sm8750-erhai.dts, drivers/spmi/spmi-pmic-arb.c (v7/v8),
 // drivers/input/misc/pm8941-pwrkey.c and drivers/pinctrl/qcom/pinctrl-spmi-gpio.c.
 #include <Uefi.h>
 #include <Guid/ConsoleInDevice.h>
@@ -13,22 +13,9 @@
 #include <Protocol/SimpleTextInEx.h>
 
 #include "ButtonsLogic.h"
-#include "ErhaiBootBoard.h"
+#include "ErhaiButtonSpmi.h"
 
-#define SPMI_APID_MAP_OFFSET  0x2000U
-#define SPMI_MAX_APIDS        1024U
-#define SPMI_OBSV_STRIDE      0x20U
-#define SPMI_OBSV_CMD         0x00U
-#define SPMI_OBSV_STATUS      0x08U
-#define SPMI_OBSV_RDATA0      0x18U
-#define SPMI_OP_EXT_READL     1U
-#define SPMI_STATUS_DONE      0x01U
-#define SPMI_STATUS_ERRORS    0x0EU
-#define PMIC_REG_INT_RT_STS   0x10U
-
-// Linux drivers/spmi/spmi-pmic-arb.c pmic_arb_wait_for_done (1000 us ceiling)
-// and drivers/input/keyboard/gpio_keys.c 20 ms poll period (200000 100 ns units).
-#define SPMI_POLL_LIMIT_US    1000U
+// Linux drivers/input/keyboard/gpio_keys.c 20 ms poll period (200000 100 ns units).
 #define BUTTON_POLL_100NS     (20ULL * 10000ULL)
 
 #define KEY_QUEUE_CAP         16U
@@ -74,47 +61,6 @@ STATIC struct {
     EFI_KEY_DATA            Key;
     EFI_KEY_NOTIFY_FUNCTION Function;
 } mNotifies[KEY_NOTIFY_CAP];
-
-STATIC EFI_STATUS FindEe0Apid(UINT16 Ppid, UINT32 Count, UINT16 *OutApid)
-{
-    BOOLEAN Found = FALSE;
-    BOOLEAN Owned = FALSE;
-    for (UINT32 i = 0; i < Count; ++i) {
-        UINT32 Map = MmioRead32(ERHAI_SPMI_CORE + SPMI_APID_MAP_OFFSET + 4U * i);
-        if (Map == 0 || ((Map >> 8) & 0xFFFU) != Ppid) {
-            continue;
-        }
-        UINT32 Owner = MmioRead32(ERHAI_SPMI_CONFIG + 4U * i) & 0x7U;
-        if (!Found || Owner == 0) {
-            *OutApid = (UINT16)i;
-            Found    = TRUE;
-            Owned    = (Owner == 0);
-        }
-    }
-    return (Found && Owned) ? EFI_SUCCESS : EFI_ACCESS_DENIED;
-}
-
-STATIC EFI_STATUS SpmiObserverRead8(UINT16 Apid, UINT8 Reg, UINT8 *Value)
-{
-    if (Apid >= SPMI_MAX_APIDS) {
-        return EFI_INVALID_PARAMETER;
-    }
-    UINTN Channel = ERHAI_SPMI_OBSERVER + (UINTN)SPMI_OBSV_STRIDE * Apid;
-    MmioWrite32(Channel + SPMI_OBSV_CMD, (SPMI_OP_EXT_READL << 27) | ((UINT32)Reg << 4));
-    // Polling ceiling matches Linux drivers/spmi/spmi-pmic-arb.c pmic_arb_wait_for_done.
-    for (UINTN us = 0; us < SPMI_POLL_LIMIT_US; ++us) {
-        UINT32 Status = MmioRead32(Channel + SPMI_OBSV_STATUS);
-        if ((Status & SPMI_STATUS_DONE) != 0) {
-            if ((Status & SPMI_STATUS_ERRORS) != 0) {
-                return EFI_DEVICE_ERROR;
-            }
-            *Value = (UINT8)MmioRead32(Channel + SPMI_OBSV_RDATA0);
-            return EFI_SUCCESS;
-        }
-        gBS->Stall(1);
-    }
-    return EFI_TIMEOUT;
-}
 
 STATIC EFI_STATUS SampleHardwareKeys(UINT8 *OutKeys)
 {
@@ -305,24 +251,12 @@ STATIC EFI_STATUS EFIAPI ButtonsUnregisterKeyNotify(EFI_SIMPLE_TEXT_INPUT_EX_PRO
 EFI_STATUS EFIAPI ErhaiButtonsEntry(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable)
 {
     (VOID)ImageHandle;
-    UINT32 Version = MmioRead32(ERHAI_SPMI_CORE);
-    UINT32 Count   = MmioRead32(ERHAI_SPMI_CORE + 4U) & 0x7FFU;
-    if ((Version >> 28) != 7U || Count == 0 || Count > SPMI_MAX_APIDS) {
-        return EFI_UNSUPPORTED;
-    }
+    EFI_STATUS Status = FindButtonChannels(&mPonApid, &mGpioApid);
+  if (EFI_ERROR(Status)) {
+    return Status;
+  }
 
-    EFI_STATUS Status = FindEe0Apid(ERHAI_INPUT_PON_PPID, Count, &mPonApid);
-    if (EFI_ERROR(Status)) {
-        return Status;
-    }
-    if (ERHAI_INPUT_GPIO_VOL_DOWN_BIT != 0 || ERHAI_INPUT_GPIO_VOL_UP_BIT != 0) {
-        Status = FindEe0Apid(ERHAI_INPUT_GPIO_PPID, Count, &mGpioApid);
-        if (EFI_ERROR(Status)) {
-            return Status;
-        }
-    }
-
-    UINT8 Initial = 0;
+  UINT8 Initial = 0;
     Status = SampleHardwareKeys(&Initial);
     if (EFI_ERROR(Status)) {
         return Status;

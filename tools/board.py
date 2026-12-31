@@ -48,13 +48,13 @@ def boot_spmi(config):
                for name, value in boot.get(section, {}).items() if name.startswith(prefix)):
             raise ValueError('SM8845 has no assigned boot SDAM or reboot channel')
     if not alor and 'spmi' not in config:
-        return config['adt']['chosen']['erhai-torch']['u64']
+        return {**config['adt']['chosen']['erhai-torch']['u64'], 'spmi-major': 7}
     bus = config['spmi']
     # The legacy cnfg field is where the boot clients read APID owners.
     # On v8 this is bus 0 chnl_owner, not cnfg (spmi-pmic-arb.c:1559-1574,1918-1922).
     if alor and bus['spmi_cnfg'] != 0x0c42a000:
         raise ValueError('SM8845 requires the bus 0 chnl_owner window')
-    return {'spmi-core': bus['spmi_core'], 'spmi-config': bus['spmi_cnfg'],
+    return {'spmi-major': 8 if alor else 7, 'spmi-core': bus['spmi_core'], 'spmi-config': bus['spmi_cnfg'],
             'spmi-observer': bus['spmi_obsv'], 'spmi-channels': bus['spmi_chnl']}
 
 
