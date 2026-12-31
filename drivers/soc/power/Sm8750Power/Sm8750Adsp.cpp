@@ -65,6 +65,9 @@ kern_return_t sm8750_rpmh_proxy_arc(uint32_t voter, uint32_t addr, uint32_t leve
 }
 
 #include "AdspDoorbells.h"
+#if defined(XNU_SOC_SM8845)
+#include "AlorSoccp.h"
+#endif
 
 namespace {
 // IPCC (inter-processor doorbells; Linux drivers/mailbox/qcom-ipcc.c): a doorbell id is client << 16 | signal.
@@ -442,9 +445,7 @@ bool findDsp() {
 }
 
 void service(uint32_t bits);
-#if !defined(XNU_SOC_SM8845)
 void watchSoccp();
-#endif
 
 // ---- RPMh proxy votes ----
 // Two rails, false when cmd-db lacks either.
@@ -747,9 +748,7 @@ void service(uint32_t bits) {
     if ((bits & kEvAop) && gQmp.ram) qcom_qmp_step(&gQmp);
     if (bits & (kEvSmp2p | kEvGlink | kEvSend)) {
         serviceSmp2p();
-#if !defined(XNU_SOC_SM8845)
         watchSoccp();
-#endif
     }
     if (bits & (kEvGlink | kEvSend)) {applyClients(); serviceGlink();}
     sm8750_qrtr_poll();   // server changes a client's open asked for (Sm8750Qrtr.c)
@@ -890,7 +889,8 @@ int openFirmware(Image &dtb, Image &adsp, const char *&name) {
         if (rc != ENOENT && rc != ENXIO && rc != EIO) return rc;  // found but unusable
         if (i == sizeof pauses / sizeof pauses[0]) return rc;
         if (!i) say("firmware not readable yet (%s: %d); trying again for about two minutes", name, rc);
-        IOSleep(pauses[i] * 1000);
+        if (gDoorbellsOn) waitUntil(pauses[i] * 1000, [] { return false; });
+        else IOSleep(pauses[i] * 1000);
     }
 }
 
@@ -922,7 +922,7 @@ bool start() {
     (void)qcom_smp2p_add_entry(&gP2p, "master-kernel");
     stage(Sm8750AdspSmp2p);
     begin(Sm8750AdspDoorbells, "IPCC: receive LPASS SMP2P/GLINK and AOP, ring LPASS SMP2P");
-    if (!enableDoorbells()) {fail(Sm8750AdspDoorbells, -5); release(dtb); release(adsp); return false;}
+    if (!gDoorbellsOn && !enableDoorbells()) {fail(Sm8750AdspDoorbells, -5); release(dtb); release(adsp); return false;}
     kickSmp2p();
     stage(Sm8750AdspDoorbells);
 
@@ -1008,7 +1008,33 @@ bool startGlink() {
     return true;
 }
 
-#if !defined(XNU_SOC_SM8845)
+#if defined(XNU_SOC_SM8845)
+AlorSoccp gSoccp;
+void kickSoccp() { ring(kClientSoccp, kSignalSmp2p); }
+void watchSoccp() {
+    const bool up = gSoccp.state == AlorSoccp::Attached;
+    gSoccp.step(nowMs, kickSoccp);
+    if (up && gSoccp.state != AlorSoccp::Attached) say("soccp: early peer lost");
+}
+void attachSoccp() {
+    if (!lockSmem()) {say("soccp: SMEM busy"); return;}
+    const bool prepared = gSoccp.prepare(gSmem);
+    unlockSmem();
+    if (!prepared) {
+        say("soccp: %s", gSoccp.state == AlorSoccp::Absent ? "no partition" :
+                        gSoccp.state == AlorSoccp::Busy ? "AP master occupied" : "no clean ready indication");
+        return;
+    }
+    kickSoccp();  // announce the idle master before requesting a fresh pong
+    watchSoccp(); // arm the ping deadline before the worker's outer wait deadline
+    waitUntil(AlorSoccp::timeoutMs, [] {
+        watchSoccp();
+        return gSoccp.state != AlorSoccp::Waiting;
+    });
+    say("soccp: early peer %s", gSoccp.state == AlorSoccp::Attached ? "attached" :
+                               gSoccp.state == AlorSoccp::Timeout ? "timed out" : "unavailable");
+}
+#else
 // ---- SM8750 single-image SoCCP ----
 // The bootloader leaves an early SoCCP image running in D0 with no bus vote of its own; it reaches DDR through aggre2 and the
 // system NoC. The vendor's image, soccp.mbn from the device's own firmware partition (read as the DSP's images are), parks itself
@@ -1168,13 +1194,20 @@ void adspThread(void *, wait_result_t) {
     __atomic_store_n(&gThread, current_thread(), __ATOMIC_RELEASE);
     if (const int window = mapAll()) {fail(Sm8750AdspMapped, window); return;}
     stage(Sm8750AdspMapped);
-    if (!findDsp()) {fail(Sm8750AdspSurveyed, -114); return;}
-    stage(Sm8750AdspSurveyed);
-    const bool dsp = start() && startGlink();
-#if !defined(XNU_SOC_SM8845)
-    startSoccp(dsp);   // whether or not the DSP came up: the SoCCP's image is its own
+#if defined(XNU_SOC_SM8845)
+    if (!enableDoorbells()) {fail(Sm8750AdspDoorbells, -5); return;}
+    attachSoccp();
 #endif
+    const bool usable = findDsp();
+    if (usable) stage(Sm8750AdspSurveyed);
+    else fail(Sm8750AdspSurveyed, -114);
+    const bool dsp = usable && start() && startGlink();
+#if defined(XNU_SOC_SM8845)
+    if (!dsp && gSoccp.state != AlorSoccp::Attached) return;
+#else
+    startSoccp(dsp);   // whether or not the DSP came up: the SoCCP's image is its own
     if (!dsp) return;
+#endif
     // Interrupt-driven loop: wait without a periodic poll timer unless a TX retry or tracked
     // control reply carries a bounded deadline.
     for (;;) {

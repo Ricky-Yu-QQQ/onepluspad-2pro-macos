@@ -12,7 +12,13 @@ struct Doorbell {
     uint32_t id, event;
 };
 
+#if defined(XNU_SOC_SM8845)
+constexpr uint32_t kClientSoccp = 13;
+#endif
 constexpr Doorbell kDoorbells[] = {
+#if defined(XNU_SOC_SM8845)
+    {ipccId(kClientSoccp, kSignalSmp2p), kEvSmp2p},
+#endif
     {ipccId(kClientLpass, kSignalSmp2p), kEvSmp2p},
     {ipccId(kClientLpass, kSignalGlinkQmp), kEvGlink},
     {ipccId(kClientAop, kSignalGlinkQmp), kEvAop},
