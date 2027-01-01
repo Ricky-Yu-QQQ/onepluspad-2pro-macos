@@ -36,7 +36,7 @@
 #pragma once
 #include <stdint.h>
 #include "WifiHw.h"
-#include "WifiQmi.h"
+#include "WifiWlfwFields.h"
 
 namespace sm8750wifi {
 
@@ -248,23 +248,6 @@ inline bool request(WlfwClient &c, uint16_t message, Build build)
   return true;
 }
 
-// A segment of a file straight into the message being built: the data TLV's two-byte count, then the bytes themselves read out of
-// the stock partition. `read` tells a build failure (the buffer) from a read failure (the partition).
-inline void dataTlv(WlfwClient &c, QmiWriter &w, uint8_t tag, const char *name, uint32_t offset, uint32_t take, bool *read)
-{
-  qmiTlvBegin(w, tag);
-  qmiLe(w, take, 2);
-  if (w.overflow || take > w.capacity - w.length) {
-    w.overflow = true;
-  } else if (c.io.file_read(c.io.ctx, name, offset, w.buffer + w.length, take)) {
-    *read = false;
-    w.overflow = true;
-  } else {
-    w.length += take;
-  }
-  qmiTlvEnd(w);
-}
-
 // The next segment of the download the client is in the middle of.
 inline bool download(WlfwClient &c)
 {
@@ -276,20 +259,13 @@ inline bool download(WlfwClient &c)
   const char *name = c.fileName;
   bool read = true;
   const bool ok = request(c, board ? uint16_t(kWlfwBdfDownload) : uint16_t(kWlfwQdssDownload), [&](QmiWriter &w) {
-    if (board) {
-      qmiU8(w, 0x01, 1);                       // this message carries data
-      qmiU32(w, 0x10, id);                     // the file identifier: the board identifier the chip reported
-      qmiU32(w, 0x11, left);                   // what is still to come, this segment included
-      qmiU32(w, 0x12, segment);
-      dataTlv(c, w, 0x13, name, offset, take, &read);
-      qmiU8(w, 0x14, last);
-      qmiU8(w, 0x15, type);
-    } else {
-      qmiU32(w, 0x10, left);
-      qmiU32(w, 0x11, segment);
-      dataTlv(c, w, 0x12, name, offset, take, &read);
-      qmiU8(w, 0x13, last);
-    }
+    const auto fill = [&](uint8_t *to) {
+      read = c.io.file_read(c.io.ctx, name, offset, to, take) == 0;
+      return read;
+    };
+    // WCN7860 reports the remaining length for both files, including this segment.
+    if (board) wlfwBdf(w, id, left, segment, take, last, type, fill);
+    else wlfwQdss(w, left, segment, take, fill);
   });
   if (!ok) {
     if (!read) fail(c, kWlfwErrFile);
@@ -340,8 +316,7 @@ inline bool byAddress(WlfwClient &c, uint16_t message, const char *name)
     return false;
   }
   return request(c, message, [&](QmiWriter &w) {
-    qmiU64(w, 0x01, address);
-    qmiU32(w, 0x02, bytes);
+    wlfwUcode(w, address, bytes);
   });
 }
 

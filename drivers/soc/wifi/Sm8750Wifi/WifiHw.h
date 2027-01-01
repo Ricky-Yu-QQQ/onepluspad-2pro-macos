@@ -16,6 +16,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "ErhaiWifiBoard.h"
+#include "WifiWlfwIds.h"
 #if __has_include(<new>)
 #include <new>
 #else
@@ -376,19 +377,10 @@ constexpr uint32_t kMhiCommandTimeoutMs = 2000;
 // QRTR on this link: our node number and the port our client binds. The router's control port is 0xfffffffe (WifiQrtr.h). The
 // firmware's node number is whatever its hello says; the service's port comes from its announcement.
 constexpr uint32_t kQrtrLocalNode = 1, kQrtrClientPort = 0x4000;   // the first port of the router's ephemeral range
-// The WLAN firmware's QMI service: id 69, version 1, instance 1 on this chip family (the announcement's instance word is
-// version | instance << 8). The service's messages level 5 uses:
-constexpr uint32_t kWlfwService = 0x45, kWlfwVersion = 1, kWlfwInstance = 1;
+// WCN7860 uses instance 1 and treats FW_INIT_DONE as its ready event.
+constexpr uint32_t kWlfwInstance = 1;
 constexpr uint32_t kWlfwInstanceWord = kWlfwVersion | kWlfwInstance << 8;
-enum WlfwMessage : uint16_t {
-  kWlfwIndRegister = 0x0020, kWlfwWlanMode = 0x0022, kWlfwWlanCfg = 0x0023, kWlfwCap = 0x0024, kWlfwBdfDownload = 0x0025,
-  kWlfwWlanIni = 0x002f, kWlfwHostCap = 0x0034, kWlfwRequestMemInd = 0x0035, kWlfwRespondMem = 0x0036,
-  kWlfwFwMemReadyInd = 0x0037, kWlfwFwReadyInd = 0x0038, kWlfwM3Info = 0x003c, kWlfwQdssDownload = 0x0044,
-  kWlfwPhyCap = 0x0057, kWlfwAuxUcInfo = 0x005a,
-};
-// The client identifier the host announces when it registers for indications, and the largest data payload one download message
-// carries (both facts of the service).
-constexpr uint32_t kWlfwClientId = 0x4b4e454c, kWlfwMaxDataBytes = 6144;
+constexpr WlfwMessage kWlfwFwReadyInd = kWlfwInitDoneInd;
 // The host capability bits this platform must set: the host handles its own C-states, the chip uses its internal sleep clock
 // (piano's DT names no clock for the PMU, open question 3 in wifi.md), and the platform can reset the PCIe link globally.
 constexpr uint8_t kHostCapCstate = 0x04, kHostCapInternalSleepClock = 0x02, kHostCapPcieGlobalReset = 0x08;
@@ -396,15 +388,14 @@ constexpr uint8_t kHostCapNmModem = kHostCapCstate | kHostCapInternalSleepClock 
 // The firmware feature list this chip's entry asks for: "the host does not pull PERST# on reset" and "the auxiliary microcode is
 // supported" (bits 4 and 6 of the service's feature enumeration). The QDSS configuration miss bit is *not* set for this chip,
 // which is why the QDSS configuration is one of the downloads below.
-constexpr uint64_t kWlfwFeaturePerstNoPull = 1ull << 4, kWlfwFeatureAuxUc = 1ull << 6;
+constexpr uint64_t kWlfwFeaturePerstNoPull = 1ull << 4;
 constexpr uint64_t kWlfwFeatureList = kWlfwFeaturePerstNoPull | kWlfwFeatureAuxUc;
 constexpr uint32_t kWlfwMemCfgModeDefault = 0;   // the memory configuration mode: the full-size one
-// The firmware's memory region types, and the download types.
+// The firmware's memory region types.
 enum WlfwMemType : uint32_t {
   kMemHostDdr = 0x1, kMemBdf = 0x2, kMemM3Dump = 0x3, kMemCaldb = 0x4, kMemMloGlobal = 0x8, kMemPageable = 0x9,
   kMemLpassShared = 0xb,
 };
-enum WlfwBdfType : uint8_t { kBdfTypeBin = 0, kBdfTypeElf = 1, kBdfTypeRegdb = 4, kBdfTypeCalibration = 5 };
 constexpr uint32_t kWlfwMaxMemSegments = 52, kWlfwMaxMemCfg = 2;
 constexpr uint32_t kBoardFileLimit = 256 * 1024; // this chip's board-file size cap
 constexpr uint8_t kBoardIdDefault = 0xff;        // the file identifier when the firmware reports no board identifier
