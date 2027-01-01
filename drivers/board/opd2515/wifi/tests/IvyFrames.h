@@ -30,16 +30,18 @@ inline Bytes ack(uint8_t group, uint8_t ep, uint16_t limit) {
 inline Bytes report(uint8_t id, uint8_t count) { return {1, 4, 0, 0, id, count, 0, 0}; }
 
 struct Radio {
-    static constexpr Windows windows{0xb0200000, 0xb1000000, 0, 0xb01fe000, 4096, 0};
+    static constexpr Windows standard{0xb0200000, 0xb1000000, 0, 0xb01fe000, 4096, 0};
     static constexpr uint32_t size = 3 * 1024 * 1024;
+    const Windows windows;
     std::vector<uint64_t> storage;
     uint8_t *base;
     Queues queues;
     Transport t;
-    unsigned tx[5]{}, rx[5]{};
+    unsigned tx[8]{}, rx[8]{};
 
-    Radio() : storage(size / 8), base(reinterpret_cast<uint8_t *>(storage.data())),
-              queues(base, size, windows), t(queues) {}
+    explicit Radio(Windows w = standard)
+        : windows(w), storage(size / 8), base(reinterpret_cast<uint8_t *>(storage.data())),
+          queues(base, size, windows), t(queues) {}
 
     const Memory::Channel &pipe(unsigned i) { return *queues.layout().channel(i); }
 
@@ -53,7 +55,7 @@ struct Radio {
     uint8_t *inject(unsigned i, const Bytes &msg) {
         const auto &d = pipe(i).queue, &s = pipe(i).status;
         unsigned slot = rx[i] % d.entries;
-        assert(slot != d.ours && !msg.empty() && msg.size() <= pipes[i].limit);
+        assert(slot != d.ours && !msg.empty() && msg.size() <= pipe(i).shape.limit);
         auto *post = d.va + slot * 8;
         std::memcpy(address(post, msg.size()), msg.data(), msg.size());
         auto *status = s.va + slot * 16;
@@ -85,14 +87,15 @@ struct Radio {
     }
 
     void connect(uint16_t credits = 4, uint16_t unit = 512, uint16_t wmiLimit = 3520) {
+        const unsigned up = windows.firmwareCaps & 2 ? 4 : 0;
         assert(t.state() == Transport::AwaitReady);
         assert(put(2, ready(credits, unit)).state == Message::Advanced && t.state() == Transport::AwaitHtt);
-        take(0, 0, {2, 0, 0, 3, 8, 0, 0, 0}, 0);
+        take(up, 0, {2, 0, 0, 3, 8, 0, 0, 0}, 0);
         assert(put(2, ack(3, 1, 2048)).state == Message::Advanced && t.state() == Transport::AwaitWmi);
-        take(0, 0, {2, 0, 0, 1, 0, uint8_t(credits > 255 ? 255 : credits), 0, 0}, 1);
+        take(up, 0, {2, 0, 0, 1, 0, uint8_t(credits > 255 ? 255 : credits), 0, 0}, 1);
         assert(put(2, ack(1, 8, wmiLimit)).state == Message::Advanced && t.state() == Transport::Established);
-        take(0, 0, {5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 2);
-        assert(t.protocol().setupSent && t.reap(0).count == 3 && t.reap(0).state == Transfer::Wait);
+        take(up, 0, {5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 2);
+        assert(t.protocol().setupSent && t.reap(up).count == 3 && t.reap(up).state == Transfer::Wait);
     }
 };
 

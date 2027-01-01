@@ -13,7 +13,8 @@ static void inventory(Windows w) {
     memset(storage, 0xaa, sizeof storage);
     auto *start = storage + 8;
     auto m = std::make_unique<Memory>(start, size, w);
-    assert(m->bytesUsed() && !m->channel(5) && !m->buffer(5, 0));
+    const bool direct = w.firmwareCaps & 2;
+    assert(m->bytesUsed() && m->direct() == direct && !m->channel(8) && !m->buffer(8, 0));
     uint32_t expected = 0, count = 0;
     auto area = [&](uint64_t base, uint8_t *va, uint32_t bytes, uint32_t alignment) {
         uint64_t aligned = (w.ce + expected + alignment - 1) / alignment * alignment;
@@ -21,36 +22,47 @@ static void inventory(Windows w) {
         for (; expected < base - w.ce; ++expected) assert(start[expected] == 0xaa);
         for (unsigned j = 0; j < bytes; ++j) assert(!start[expected++]);
     };
-    area(w.ce, start, 412, 512);
+    area(w.ce, start, 432, 512);
     auto check = [&](const sm8750wifi::CeRing &r, unsigned id, unsigned n, unsigned words, uint32_t r0, uint32_t r2) {
         assert(r.r0 == r0 && r.r2 == r2 && r.entries == n && r.words == words && r.ringId == id);
         assert(!r.ours && !r.taken && r.theirsBus == w.ce + 4 * id);
         assert(reinterpret_cast<const volatile uint8_t *>(r.theirs) == start + 4 * id && !*r.theirs);
         area(r.bus, r.va, 4 * n * words, 4 * n * words);
     };
-    const uint32_t entries[] = {16, 512, 256, 32, 256};
-    const uint32_t available[] = {15, 510, 254, 31, 255};
-    const uint32_t bytes[] = {2048, 2048, 3520, 3520, 256};
-    const uint32_t id[] = {64, 82, 83, 67, 68};
-    const uint32_t unit[] = {0x1b80000, 0x1b83000, 0x1b85000, 0x1b86000, 0x1b88000};
-    for (unsigned i = 0; i < 5; ++i) {
+    const uint32_t entries[] = {direct ? 32u : 16u, 512, 256, 32, 256, direct ? 32u : 0u, 0, 32};
+    const uint32_t available[] = {direct ? 0u : 15u, 510, 254, 31, 255, direct ? 30u : 0u, 0, 30};
+    const uint32_t bytes[] = {2048, 2048, 3520, 3520, 256, 256, 0, 2048};
+    const uint32_t id[] = {64, 82, 83, 67, 68, 86, 0, 88};
+    const uint32_t unit[] = {0x1b80000, 0x1b83000, 0x1b85000, 0x1b86000, 0x1b88000, 0x1b8b000, 0, 0x1b8f000};
+    for (unsigned i = 0; i < 8; ++i) {
         auto *ch = m->channel(i);
+        if (!entries[i]) {
+            assert(!ch && !m->buffer(i, 0));
+            continue;
+        }
         assert(ch && ch->first == count);
-        bool rx = i == 1 || i == 2;
+        bool rx = i == 1 || i == 2 || i == 5 || i == 7;
+        bool delegated = direct && (i == 0 || i == 5);
+        assert(ch->shape.delegated == delegated && ch->shape.interrupt == !delegated);
+        assert(ch->shape.entries == entries[i] && ch->shape.limit == bytes[i]);
         check(ch->queue, id[i], entries[i], rx ? 2 : 4, unit[i], unit[i] + 1024);
         if (rx) check(ch->status, 100 + i, entries[i], 4, unit[i] + 88, unit[i] + 1032);
         else assert(!ch->status.va && !ch->status.theirs);
-        assert(ch->msi == (i == 4 ? 0 : w.msiBase + 64));
-        assert(ch->data == (i == 4 ? 0 : 928 + i));
+        assert(ch->msi == (delegated ? 0 : w.msiBase + 64));
+        assert(ch->data == (delegated ? 0 : 928 + i));
         for (unsigned j = 0; j < available[i]; ++j) {
             auto *b = m->buffer(i, j);
             assert(b && !b->busy && !b->length && b->bytes == bytes[i]);
-            area(b->bus, b->va, bytes[i], bytes[i] == 3520 ? 4096 : bytes[i]);
+            if (i == 5) {
+                if (!j) area(b->bus, b->va, 8192, 8192);
+                const auto *first = m->buffer(5, 0);
+                assert(b->bus == first->bus + 256 * j && b->va == first->va + 256 * j);
+            } else area(b->bus, b->va, bytes[i], bytes[i] == 3520 ? 4096 : bytes[i]);
             ++count;
         }
         assert(!m->buffer(i, available[i]) && !m->buffer(i, ~0u));
     }
-    assert(expected == m->bytesUsed() && count == 1065);
+    assert(expected == m->bytesUsed() && count == (direct ? 1110 : 1095));
     for (unsigned i = 0; i < 8; ++i) assert(storage[i] == 0xaa && start[size + i] == 0xaa);
     const size_t need = (expected + 4095) & ~4095u;
     m.reset();
@@ -89,7 +101,7 @@ static void negative() {
         w = sample;
     }
     w.firmwareCaps = 6;
-    bad(w);
+    assert(w.valid(size));
     w.firmwareCaps = 0;
     bad(w);
     w.aux = 0;
@@ -132,9 +144,13 @@ int main() {
     assert(vectorAt(~0u).state == Vector::Unassigned);
     inventory(sample);
     auto w = sample;
+    w.firmwareCaps = 6;
+    inventory(w);
     w.resourceRequest = 4096;
     w.ce += 4096;
     w.firmwareCaps = w.aux = 0;
+    inventory(w);
+    w.firmwareCaps = 2;
     inventory(w);
     negative();
 }

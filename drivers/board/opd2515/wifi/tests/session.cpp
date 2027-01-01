@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // Synthetic FAT files and real QRTR decoding. The volume test exercises the actual FAT name and directory reader.
 #include "IvySession.h"
+#include "IvyFrames.h"
+#include <memory>
 #include <algorithm>
 #include <cassert>
 #include <cstring>
@@ -39,6 +41,7 @@ struct Trial {
     QmiWriter w;
     uint16_t tx = 0, req = 0;
     bool aux = true, mandatory = false;
+    uint64_t extraCaps = 0;
 
     Trial(uint64_t p = iova, uint64_t a = ipa - sizeof ram.aux)
         : s(peer, Host(0, nullptr), volume, ram, p, a) {
@@ -91,7 +94,7 @@ struct Trial {
         result(ok);
         if (ok && req == 0x24) {
             qmiU32(w, 0x11, 1);
-            if (aux) qmiU64(w, 0x1a, 4);
+            if (aux || extraCaps) qmiU64(w, 0x1a, extraCaps | (aux ? 4 : 0));
             if (mandatory) qmiU8(w, 0x23, 1);
         }
         if (ok && req == 0x4c) {
@@ -371,7 +374,34 @@ static void errors() {
     }
 }
 
+static void handoff() {
+    for (unsigned bits : {0u, 2u, 4u, 6u}) {
+        constexpr uint64_t phy = 0xb1000000, aux = 0xb1046000;
+        Trial x(phy, aux);
+        x.aux = bits & 4;
+        x.extraCaps = (uint64_t(1) << 40) | (bits & 2);
+        auto windows = test::Radio::standard;
+        windows.phy = 0;
+        x.run(Step::WaitInit);
+        assert(!x.s.handoff(windows) && !windows.phy);
+        x.event(0x38);
+        x.send();
+        x.reply();
+        x.event(0x3e);
+        assert(!x.s.handoff(windows));
+        x.event(0x21);
+        assert(x.s.handoff(windows) && windows.firmwareCaps == ((uint64_t(1) << 40) | bits));
+        assert(windows.phy == phy && windows.aux == (x.aux ? aux : 0));
+        auto r = std::make_unique<test::Radio>(windows);
+        assert(r->put(2, test::ready()).state == Message::Advanced);
+        r->take(bits & 2 ? 4 : 0, 0, {2, 0, 0, 3, 8, 0, 0, 0}, 0);
+        x.s.cancel();
+        assert(!x.s.handoff(windows));
+    }
+}
+
 int main() {
+    handoff();
     complete();
     lifecycle();
     errors();

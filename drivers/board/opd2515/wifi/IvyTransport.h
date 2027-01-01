@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
-// One serialized WCN7750 exchange over the normal host queues. Firmware and bus operations stay outside.
+// One serialized WCN7750 exchange over the local host queues. Firmware and bus operations stay outside.
 #pragma once
 #include "IvyQueues.h"
 #include "WifiHtc.h"
@@ -7,7 +7,7 @@
 namespace ivy::wlan {
 
 struct Message {
-    enum State { Wait, Advanced, Credits, Payload, Invalid } state;
+    enum State { Wait, Advanced, Credits, Payload, Diagnostic, Invalid } state;
     uint16_t service = 0;
     const uint8_t *data = nullptr;
     uint32_t length = 0;
@@ -22,6 +22,8 @@ public:
     explicit Transport(Queues &fresh) : queues(fresh) {
         sm8750wifi::htcBegin(htc);
         if (!queues.layout().bytesUsed()) phase = Stopped;
+        // ce_main.c:1251–1299,4093–4102. Direct link moves the control service to the HTT uplink.
+        if (queues.layout().direct()) htc.ep[0].ulPipe = 4;
     }
     Transport(const Transport &) = delete;
     Transport &operator=(const Transport &) = delete;
@@ -29,7 +31,7 @@ public:
     const sm8750wifi::Htc &protocol() const { return htc; }
 
     Transfer reap(unsigned pipe) {
-        if (phase == Stopped || pipe >= pipeCount || pipes[pipe].receive) return {Transfer::Invalid, 0};
+        if (phase == Stopped || !queues.local(pipe) || pipes[pipe].receive) return {Transfer::Invalid, 0};
         Transfer t = queues.reap(pipe);
         if (t.state == Transfer::Invalid) phase = Stopped;
         return t;
@@ -47,10 +49,14 @@ public:
     // ends the exchange. A wait never advances a partial frame or requests a retry from the peer.
     Message receive(unsigned pipe) {
         using namespace sm8750wifi;
-        if (phase == Stopped || pipe >= pipeCount || !pipes[pipe].receive) return {Message::Invalid};
+        if (phase == Stopped || !queues.local(pipe) || !pipes[pipe].receive) return {Message::Invalid};
         const Transfer t = queues.receive(pipe, frame, sizeof frame);
         if (t.state == Transfer::Wait) return {Message::Wait};
-        if (t.state != Transfer::Done || t.count < kHtcHeaderBytes) return fail();
+        if (t.state != Transfer::Done) return fail();
+        // htc_services.h:62 and ce_main.c:6614–6626. CE7 is a receive-only diagnostic route.
+        // Return opaque bytes, never pass them through the control or credit state machine.
+        if (pipe == 7) return {Message::Diagnostic, 0x107, frame, t.count};
+        if (t.count < kHtcHeaderBytes) return fail();
         const uint8_t endpoint = frame[0], flags = frame[1];
         const uint32_t body = htcdetail::get32(frame) >> kHtcHdrLengthShift;
         if (body + kHtcHeaderBytes != t.count || endpoint >= kHtcEndpoints || !htc.ep[endpoint].used ||
@@ -117,7 +123,7 @@ private:
                 phase = Established;
             }
         }
-        // Three control messages fit even without a peer completion on the fresh CE0.
+        // Three control messages fit without a peer completion on either fresh uplink.
         if (!n || transmit(0, request, n).state != Transfer::Done) return false;
         htc.setupSent = phase == Established;
         return true;

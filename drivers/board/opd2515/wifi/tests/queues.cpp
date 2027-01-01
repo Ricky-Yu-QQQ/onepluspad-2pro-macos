@@ -184,5 +184,24 @@ int main() {
     transmit(*q, 4, 256, 256);
     receive(*q, 1, 512, 2048);
     receive(*q, 2, 256, 3520);
+    receive(*q, 7, 32, 2048);
+    q.reset();
+    auto direct = sample;
+    direct.firmwareCaps = 6;
+    q = std::make_unique<Queues>(slab + 8, size, direct);
+    for (unsigned i : {0u, 5u, 6u, 8u, ~0u}) {
+        assert(!q->local(i));
+        check(q->send(i, &byte, 1, 0), Transfer::Invalid);
+        check(q->reap(i), Transfer::Invalid);
+        check(q->receive(i, &byte, 1), Transfer::Invalid);
+    }
+    const Memory &m = q->layout();
+    assert(!m.channel(0)->queue.ours && !m.buffer(0, 0));
+    const auto &d = m.channel(5)->queue;
+    assert(d.ours == 30 && !d.taken);
+    for (unsigned i = 0; i < 30; ++i)
+        assert(word(d.va + 8 * i) == m.buffer(5, i)->bus && m.buffer(5, i)->busy);
+    transmit(*q, 4, 256, 256);
+    receive(*q, 7, 32, 2048);
     assert(slab[7] == 0x93 && slab[size + 8] == 0x93);
 }

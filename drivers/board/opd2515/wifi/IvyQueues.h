@@ -47,12 +47,16 @@ public:
     Queues(uint8_t *storage, size_t capacity, Windows windows) : memory(storage, capacity, windows) {
         if (!memory.bytesUsed()) return;
         for (unsigned i = 0; i < pipeCount; ++i) {
-            if (!pipes[i].receive) continue;
             auto &ch = memory.channels[i];
-            for (uint32_t b = 0; b < pipes[i].buffers(); ++b) post(ch.queue, memory.payload[ch.first + b]);
+            if (!ch.shape.receive) continue;
+            for (uint32_t b = 0; b < ch.shape.buffers(); ++b) post(ch.queue, memory.payload[ch.first + b]);
         }
     }
     const Memory &layout() const { return memory; }
+    bool local(unsigned i) const {
+        const auto *ch = memory.channel(i);
+        return ch && !ch->shape.delegated;
+    }
 
     Transfer send(unsigned i, const uint8_t *bytes, uint32_t length, uint16_t meta) {
         if (!bytes) return {Transfer::Invalid, 0};
@@ -66,12 +70,12 @@ public:
     // length bytes or reports a wait without spending credits. It must not retain the destination.
     template <class Fill>
     Transfer submit(unsigned i, uint32_t length, uint16_t meta, Fill fill) {
-        if (!memory.channel(i) || pipes[i].receive || !length || length > pipes[i].limit)
+        if (!local(i) || pipes[i].receive || !length || length > pipes[i].limit)
             return {Transfer::Invalid, 0};
         auto &ch = memory.channels[i];
         Ring &src = ch.queue;
         const uint32_t used = distance(src, src.taken, src.ours);
-        const uint32_t capacity = pipes[i].buffers();
+        const uint32_t capacity = ch.shape.buffers();
         if (used == capacity) return {Transfer::Wait, 0};
         // The N-1 buffers wrap independently of the N descriptors. The producer follows the oldest
         // unreaped buffer by exactly the number of outstanding sends, even across a partial reap.
@@ -86,7 +90,7 @@ public:
 
     // ce_service_srng.c:584–638. Linear transfers complete in source order.
     Transfer reap(unsigned i) {
-        if (!memory.channel(i) || pipes[i].receive) return {Transfer::Invalid, 0};
+        if (!local(i) || pipes[i].receive) return {Transfer::Invalid, 0};
         auto &ch = memory.channels[i];
         Ring &src = ch.queue;
         uint32_t n;
@@ -95,7 +99,7 @@ public:
             Buffer &out = memory.payload[ch.first + ch.oldest];
             out.busy = false;
             out.length = 0;
-            ch.oldest = next(ch.oldest, pipes[i].buffers());
+            ch.oldest = next(ch.oldest, ch.shape.buffers());
             src.taken = next(src.taken, src.entries);
         }
         return {n ? Transfer::Done : Transfer::Wait, n};
@@ -103,10 +107,10 @@ public:
 
     Transfer receive(unsigned i, uint8_t *out, uint32_t capacity) {
         using namespace sm8750wifi::cedetail;
-        if (!memory.channel(i) || !pipes[i].receive || !out) return {Transfer::Invalid, 0};
+        if (!local(i) || !pipes[i].receive || !out) return {Transfer::Invalid, 0};
         auto &ch = memory.channels[i];
         Ring &dst = ch.queue, &status = ch.status;
-        const uint32_t posted = pipes[i].buffers();
+        const uint32_t posted = ch.shape.buffers();
         uint32_t consumed, filled;
         // ce_service_srng.c:355–365,462–530. Consume and repost as a pair. Wait for the destination
         // TP as well as the status HP. Only N-2 buffers are out, so one confirmed consumption suffices.

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // ICNSS2 cold-start transcript. One serialized, offline session per fresh QRTR client port, never a live radio.
 #pragma once
-#include "IvyWpss.h"
-#include "IvyWlfw.h"
+#include "IvyMemory.h"
 
 namespace ivy::wlan {
 
@@ -26,6 +25,16 @@ public:
 
     Step step() const { return current; }
     bool waiting() const { return pending != 0; }
+
+    // Carry only the observed firmware inputs across the cold-start boundary. The host still
+    // supplies its CE and MSI windows, and Memory validates the complete layout before use.
+    bool handoff(Windows &windows) const {
+        if (current != Step::Complete) return false;
+        windows.firmwareCaps = capabilities;
+        windows.phy = phyAddress;
+        windows.aux = files.aux.size ? auxAddress : 0;
+        return true;
+    }
     // The owner cancels on service withdrawal, disconnect, failed send or an abandoned transcript.
     void cancel() { current = Step::Stopped; pending = 0; }
 
@@ -105,6 +114,7 @@ private:
     FatVolume &fat;
     Storage &ram;
     const uint64_t phyAddress, auxAddress;
+    uint64_t capabilities = 0;
     Step current = Step::Register;
     Files files{};
     uint32_t board = 0, part = 0;
@@ -163,6 +173,7 @@ private:
         uint64_t caps = 0, required = 0;
         if (!sm8750wifi::qmiReadU32(m, 0x11, &board) || !optional(m, 0x1a, 8, &caps) ||
             !optional(m, 0x23, 1, &required) || required > 1) return false;
+        capabilities = caps;
         mandatory = required != 0;
         if (!files.open(fat, board, caps & 4) || (mandatory && !files.regdb.size)) return false;
         if (phyAddress < iova || phyAddress > ipa - sizeof ram.phy) return false;

@@ -20,7 +20,7 @@ static void bad(Radio &r, unsigned pipe, const Bytes &msg) {
 
 static void handshake() {
     {
-        auto invalid = std::make_unique<Queues>(nullptr, Radio::size, Radio::windows);
+        auto invalid = std::make_unique<Queues>(nullptr, Radio::size, Radio::standard);
         Transport t(*invalid);
         assert(t.state() == Transport::Stopped);
         assert(t.receive(1).state == Message::Invalid);
@@ -168,7 +168,36 @@ static void malformed() {
     }
 }
 
+static void direct() {
+    auto w = Radio::standard;
+    w.firmwareCaps = 2;
+    auto x = std::make_unique<Radio>(w);
+    auto &r = *x;
+    assert(r.t.reap(0).state == Transfer::Invalid && r.t.receive(5).state == Message::Invalid);
+    for (unsigned i = 0; i < 70; ++i) {
+        const Bytes raw = i % 2 ? Bytes{14} : ready();
+        const auto diag = r.put(7, raw);
+        assert(diag.state == Message::Diagnostic && diag.service == 0x107);
+        assert(diag.length == raw.size() && !std::memcmp(diag.data, raw.data(), raw.size()));
+        assert(!r.t.protocol().rx && r.t.state() == Transport::AwaitReady);
+    }
+    r.connect();
+    assert(r.t.protocol().ep[0].ulPipe == 4 && !r.pipe(0).queue.ours && r.pipe(4).queue.ours == 3);
+    const Bytes data(248, 0xb5);
+    for (unsigned i = 0; i < 270; ++i) {
+        assert(send(r, htt, data).count == 256);
+        r.take(4, 1, data, uint8_t(i));
+        assert(r.t.reap(4).count == 1);
+    }
+    assert(send(r, wmi, {5, 6}).count == 10);
+    r.take(3, 8, {5, 6}, 0, 1);
+    const auto credit = frame(0, {}, report(8, 1));
+    assert(r.put(7, credit).state == Message::Diagnostic && r.t.protocol().ep[8].credits == 3);
+    assert(r.put(2, credit).state == Message::Credits && r.t.protocol().ep[8].credits == 4);
+}
+
 int main() {
+    direct();
     handshake();
     exchange();
     pressure();
