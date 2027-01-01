@@ -61,7 +61,7 @@ typedef struct {
 struct QcomGlinkChannel {
     char name[QCOM_GLINK_NAME];
     uint16_t lcid, rcid;
-    uint8_t used, initiator, open_sent, open_acked, remote_open, up, intent_asked;
+    uint8_t used, initiator, open_sent, open_acked, remote_open, up, closing, intent_asked;
     uint8_t ack_due;   /* the remote opened it before it was registered: our OPEN_ACK is still to go */
     QcomGlinkClient client;
     void *context;

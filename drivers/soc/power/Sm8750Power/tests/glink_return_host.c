@@ -150,6 +150,36 @@ static void close_reopen(void)
     CHECK(deliveries==before+2 && take(&f,QCOM_GLINK_RX_DONE_W_REUSE,1)==1);
     qcom_glink_poll(&f.g);CHECK(deliveries==before+2 && take(&f,QCOM_GLINK_RX_DONE_W_REUSE,1)==0);
 }
+static void data_then_close(void)
+{
+    Fixture f;
+    QcomGlinkChannel *c = setup(&f, 1, 1);
+    const unsigned before = deliveries;
+    c->initiator = 0;
+    f.th = sizeof f.tx - 24;
+    data(&f, QCOM_GLINK_TX_DATA, 1, "lux!", 4, 0);
+    remote(&f, QCOM_GLINK_CLOSE, 7, 0, NULL, 0);
+    qcom_glink_poll(&f.g);
+    CHECK(!c->up && c->local[0].done_due && f.g.retry_pending);
+    f.tt = f.th;
+    qcom_glink_poll(&f.g);
+    CHECK(!c->remote_open && !c->up && deliveries == before + 1);
+    const unsigned order[] = {QCOM_GLINK_RX_DONE_W_REUSE, QCOM_GLINK_CLOSE_ACK, QCOM_GLINK_CLOSE};
+    for (unsigned i = 0; i < 3; ++i) {
+        CHECK(f.tx[f.tt] == order[i]);
+        f.tt = (f.tt + 8) % sizeof f.tx;
+    }
+    CHECK(f.th == f.tt && !f.g.retry_pending);
+
+    /* Peer withdraws the OPEN in the same batch, before our own OPEN was issued. */
+    const char name[] = "IPCRTR";
+    remote(&f, QCOM_GLINK_OPEN, 9, sizeof name, (const uint8_t *)name, sizeof name);
+    remote(&f, QCOM_GLINK_CLOSE, 9, 0, NULL, 0);
+    qcom_glink_poll(&f.g);
+    CHECK(f.tx[f.tt] == QCOM_GLINK_OPEN_ACK && f.tx[(f.tt + 8) % sizeof f.tx] == QCOM_GLINK_CLOSE_ACK);
+    CHECK(f.th == (f.tt + 16) % sizeof f.tx && !c->remote_open);
+}
+
 static void shared_channel_returns(void)
 {
     Fixture f;QcomGlinkChannel *channels[3];channels[0]=setup(&f,1,1);
@@ -342,6 +372,7 @@ int main(void)
     intent_grant();
     multiple_returns();
     close_reopen();
+    data_then_close();
     shared_channel_returns();
     pmic_channel_returns(0);pmic_channel_returns(1);
     intent_counts();dynamic_pressure(0);dynamic_pressure(16);

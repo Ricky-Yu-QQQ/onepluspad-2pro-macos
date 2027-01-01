@@ -180,8 +180,7 @@ static int send_open(QcomGlink *g, QcomGlinkChannel *c)
     const uint32_t n = (uint32_t)name_length(c->name) + 1;
     m[0] = QCOM_GLINK_OPEN; m[1] = 0; m[2] = (uint8_t)c->lcid; m[3] = (uint8_t)(c->lcid >> 8);
     put32(m + 4, n);
-    if (align8(8 + n) > qcom_glink_tx_avail(&g->tx)) return QcomGlinkAgain;
-    tx_write(g, m, 8, (const uint8_t *)c->name, n);
+    if (tx(g, m, 8, (const uint8_t *)c->name, n)) return QcomGlinkAgain;
     c->open_sent = 1;
     return QcomGlinkOk;
 }
@@ -207,7 +206,7 @@ static void reset_channel(QcomGlink *g, QcomGlinkChannel *c)
         c->local[i].size = 0;
     }
     c->intent_count = c->fixed_intent_count;
-    c->open_acked = c->remote_open = c->up = c->intent_asked = c->ack_due = 0;
+    c->open_acked = c->remote_open = c->up = c->closing = c->intent_asked = c->ack_due = 0;
     c->open_sent = c->initiator ? 0 : 2;
     for (unsigned i = 0; i < QCOM_GLINK_MAX_LOCAL_INTENTS; ++i) c->local[i].advertised = c->local[i].busy = c->local[i].done_due = 0, c->local[i].fill = 0;
     for (unsigned i = 0; i < QCOM_GLINK_MAX_REMOTE_INTENTS; ++i) c->remote[i].valid = 0;
@@ -218,6 +217,18 @@ static void close_channel(QcomGlink *g, QcomGlinkChannel *c)
     const int was = c->up;
     reset_channel(g, c);
     if (was && c->client.state) c->client.state(c->context, c, 0);
+}
+
+/* The client stops sending immediately, but its receive intents still
+ * belong to the peer until DONE drains. Keep CLOSE at the RX tail. */
+static int defer_close(QcomGlinkChannel *c)
+{
+    c->closing = 1;
+    if (c->up) {
+        c->up = 0;
+        if (c->client.state) c->client.state(c->context, c, 0);
+    }
+    return 0;
 }
 
 void qcom_glink_disconnect(QcomGlink *g)
@@ -266,7 +277,7 @@ static void progress(QcomGlink *g)
     if (!g->version_agreed) return;
     for (unsigned i = 0; i < QCOM_GLINK_MAX_CHANNELS; ++i) {
         QcomGlinkChannel *c = &g->channel[i];
-        if (!c->used) continue;
+        if (!c->used || c->closing) continue;
         if (c->ack_due) {
             if (command(g, QCOM_GLINK_OPEN_ACK, c->rcid, 0)) return;
             c->ack_due = 0;
@@ -452,9 +463,20 @@ static int receive_one(QcomGlink *g)
         if ((c = by_lcid(g, param1)) && c->open_sent == 1) c->open_acked = 1;
         break;
     case QCOM_GLINK_CLOSE:
-        if (command(g, QCOM_GLINK_CLOSE_ACK, param1, 0)) return 0;
-        if ((c = by_rcid(g, param1))) {
-            if (c->open_sent == 1 && command(g, QCOM_GLINK_CLOSE, c->lcid, 0)) return 0;
+        c = by_rcid(g, param1);
+        if (c)
+            for (unsigned k = 0; k < c->intent_count; ++k)
+                if (c->local[k].done_due) return defer_close(c);
+        if (command(g, QCOM_GLINK_CLOSE_ACK, param1, 0)) return c ? defer_close(c) : 0;
+        if (c) {
+            if (c->open_sent == 1 && command(g, QCOM_GLINK_CLOSE, c->lcid, 0)) {
+                /* The ACK is on the wire. Only our reciprocal CLOSE is owed. */
+                g->reply_due = 1;
+                g->reply_cmd = QCOM_GLINK_CLOSE;
+                g->reply_cid = c->lcid;
+                g->reply_value = 0;
+                g->reply_deferred++;
+            }
             close_channel(g, c);
         } else {
             for (unsigned k = 0; k < QCOM_GLINK_MAX_PENDING_OPENS; ++k)   /* a pending open withdrawn */

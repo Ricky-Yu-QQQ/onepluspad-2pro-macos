@@ -48,6 +48,67 @@ static volatile uint32_t *coldDsp(GlinkFixture &f, AdspEdges &edges)
     return qcom_smem_words(&f.mem, &dsp, 478, 32);
 }
 
+static void pressuredPowerPeer(unsigned room)
+{
+    GlinkFixture f;
+    f.attach();
+    f.publish();
+    assert(!f.open());
+    Observer o;
+    auto &edges = o.edges;
+    edges.soccp = f.edge;
+    auto &bus = edges.soccp.bus;
+    o.queue.edge = &edges.soccp;
+    const QcomGlinkClient client = {Observer::event, nullptr};
+    auto *c = qcom_glink_channel(&bus, AdspEdges::power, 64, 4, f.storage, &client, &o, 0);
+    assert(c);
+    bus.version_agreed = bus.version_sent = 1;
+    auto &tx = bus.tx;
+    auto block = [&] {
+        *tx.tail = 0;
+        *tx.head = tx.length - 24 - room;
+        assert(qcom_glink_tx_avail(&tx) == room);
+    };
+    auto drain = [&] {
+        *tx.tail = *tx.head;
+        edges.poll(f.mem);
+        assert(!edges.retry());
+    };
+    const unsigned start = tx.length - 24 - room;
+    block();
+    f.message(QCOM_GLINK_OPEN, 7, AdspEdges::power);
+    edges.poll(f.mem);
+    assert(edges.retry() && !o.ups && *tx.head == start + room + 8);
+    if (room) assert(tx.data[start] == QCOM_GLINK_OPEN_ACK);
+    assert(tx.data[start + room] == QCOM_GLINK_READ_NOTIF);
+    drain();
+    if (!room) assert(tx.data[*tx.tail] == QCOM_GLINK_OPEN_ACK);
+    auto at = *tx.tail + (room ? 0 : 8);
+    assert(tx.data[at] == QCOM_GLINK_OPEN);
+    assert(*tx.head == (at + ((8 + strlen(AdspEdges::power) + 1 + 7) & ~7u)) % tx.length);
+    f.message(QCOM_GLINK_OPEN_ACK, c->lcid);
+    edges.poll(f.mem);
+    assert(o.ups == 1 && o.queue.connected && o.queue.count);
+
+    block();
+    f.message(QCOM_GLINK_CLOSE, 7);
+    edges.poll(f.mem);
+    assert(edges.retry() && !o.queue.connected && !o.queue.count && o.downs == 1);
+    if (room) assert(tx.data[start] == QCOM_GLINK_CLOSE_ACK);
+    assert(tx.data[start + room] == QCOM_GLINK_READ_NOTIF && *tx.head == start + room + 8);
+    drain();
+    if (!room) assert(tx.data[*tx.tail] == QCOM_GLINK_CLOSE_ACK);
+    at = *tx.tail + (room ? 0 : 8);
+    assert(tx.data[at] == QCOM_GLINK_CLOSE && tx.data[at + 2] == c->lcid);
+    assert(*tx.head == (at + 8) % tx.length);
+    assert(!c->remote_open && !o.queue.connected && o.downs == 1 && o.ups == 1);
+    f.message(QCOM_GLINK_OPEN, 9, AdspEdges::power);
+    edges.poll(f.mem);
+    f.message(QCOM_GLINK_OPEN_ACK, c->lcid);
+    edges.poll(f.mem);
+    assert(o.ups == 2 && o.queue.powerGeneration == 2);
+}
+
 static void independent()
 {
     GlinkFixture f;
@@ -110,6 +171,8 @@ int main()
     queue.edge = &edges.dsp;
     assert(queue.room(edges, 16, 15) && !queue.room(edges, 16, 16));
 #if defined(XNU_SOC_SM8845)
+    pressuredPowerPeer(8);
+    pressuredPowerPeer(0);
     independent();
 #else
     assert(!edges.route("PMIC_RTR_SOCCP_APPS"));
