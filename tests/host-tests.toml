@@ -105,6 +105,9 @@ c++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-
 "$OUT/goodix"
 c++ -std=c++20 -I"$src" -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all "$src/tests/diff.cpp" -o "$OUT/diff"
 "$OUT/diff"
+python3 drivers/common/touch/board-header.py boards/opd2515/board.toml "$OUT/TouchBoard.h"
+c++ -std=c++20 -I"$src" -Idrivers/common/touch -I"$OUT" -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all "$src/tests/contacts.cpp" -o "$OUT/contacts"
+"$OUT/contacts"
 '''
 
 [[test]]

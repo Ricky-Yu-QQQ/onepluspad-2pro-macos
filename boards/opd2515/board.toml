@@ -50,6 +50,7 @@ model = "XN254 P D A0040"
 # Display P3 working space. No factory calibration.
 chromaticity = { red = [0.680, 0.320], green = [0.265, 0.690], blue = [0.150, 0.060], white = [0.3127, 0.3290] }
 active = [1680, 2520]
+size_mm = [124, 186]
 links = 1
 mode = "command"
 dsc = { version = [1, 2], bpc = 10, bpp = 8, slice = [840, 24], slices_per_link = 2, block_prediction = true }
