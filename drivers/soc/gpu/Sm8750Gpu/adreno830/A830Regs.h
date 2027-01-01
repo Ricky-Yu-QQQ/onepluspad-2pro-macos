@@ -269,13 +269,6 @@ static inline uint32_t a830FaultReadSlice(uint32_t reg,uint32_t first)
 #define A8XX_CP_CONTEXT_SWITCH_CNTL_SKIP_SAVE_RESTORE (1u << 9)
 /* 级别 1、存 GMEM、跳过静态寄存器 [LNX a6xx_preempt_init][KGSL gen8_preemption_trigger] */
 #define A830_CP_CONTEXT_SWITCH_CNTL_VALUE 0x00000341u
-#if defined(XNU_SOC_SM8845)
-/* KGSL adreno-gpulist.h:4026 and adreno.c:159-172. SQE v0.2 supplies 1276 KiB plus
- * the full 2432 KiB GMEM. Keep this maximum even on ring 0 and reduced-slice parts. */
-#define A830_PREEMPT_RECORD_BYTES       (3708u * 1024u)
-#else
-#define A830_PREEMPT_RECORD_BYTES       (13536u * 1024u)   /* [LNX a8xx_catalog.c A830 preempt_record_size][KGSL GEN8_CP_CTXRECORD_SIZE_IN_BYTES] */
-#endif
 #define A830_PREEMPT_RECORD_MAGIC       0xAE399D6Eu    /* [LNX A6XX_PREEMPT_RECORD_MAGIC][KGSL GEN8_CP_CTXRECORD_MAGIC_REF] */
 #define A830_PREEMPT_SMMU_INFO_MAGIC    0x241350D5u    /* [LNX GEN7_CP_SMMU_INFO_MAGIC][KGSL GEN8_CP_SMMU_INFO_MAGIC_REF] */
 #define A830_PREEMPT_SMMU_INFO_ASID     0xDECAFBADu    /* CP 不看这一项 [LNX preempt_init_ring][KGSL gen8_preemption_start] */
@@ -423,41 +416,13 @@ static inline uint32_t a830FaultReadSlice(uint32_t reg,uint32_t first)
 #define A830_TPL1_BICUBIC_WEIGHTS_WRITTEN 20u
 
 #define A830_GMEM_BASE                  0x0000000004000000ull   /* uche_gmem_alignment 64 MiB；DeviceInfo.gmem_base */
-#if defined(XNU_SOC_SM8845)
-#define A830_GMEM_BYTES                 (2432u * 1024u)
-#else
-#define A830_GMEM_BYTES                 0x00C00000u    /* 12 MiB */
-#endif
 #define A830_UCHE_TRAP_ADDR             0x0001FFFFFFFFF000ull   /* 超出 32 位输入，天然不可映射 */
 #define A830_UCHE_CLIENT_PF_VALUE       0x00000081u    /* BIT(7) | 1 */
 #define A830_RB_CONTEXT_SWITCH_GMEM_SAVE_RESTORE_VALUE 0x00000001u
 
-/* KGSL gen8_start: UBWC mode and HBB must also match DeviceInfo. */
-#if defined(XNU_SOC_SM8845)
-#define A830_UBWC_VERSION               6u
-#define A830_UBWC_MODE_TAG              5u
-#define A830_UBWC_YUV_NOT_COMP_TO_FC    1u
-#define A830_UBWC_AMSBC                 0u
-#define A830_UBWC_RGB565_PREDICATOR     0u
-#define A830_RB_CCU_NC_MODE_CNTL_VALUE  0x00000046u
-#define A830_RB_CMP_NC_MODE_CNTL_VALUE  0x00028040u
-#else
-#define A830_UBWC_VERSION               5u
-#define A830_UBWC_MODE_TAG              4u
-#define A830_UBWC_YUV_NOT_COMP_TO_FC    0u
-#define A830_UBWC_AMSBC                 1u
-#define A830_UBWC_RGB565_PREDICATOR     1u
-#define A830_RB_CCU_NC_MODE_CNTL_VALUE  0x00000006u
-#define A830_RB_CMP_NC_MODE_CNTL_VALUE  0x00020006u
-#endif
 #define A830_HIGHEST_BANK_BIT           16u
 #define A830_MIN_ACCESS_LENGTH          32u            /* 所以 min_acc_len_64b = 0 */
 #define A830_UBWC_SWIZZLE               6u             /* 二级、三级 swizzle 都开（bit1|bit2） */
-#if defined(XNU_SOC_SM8845)
-#define A830_SHADER_PROCESSORS          4u  /* Mesa 41040220, A829 */
-#else
-#define A830_SHADER_PROCESSORS          6u             /* Mesa freedreno_devices.py: num_ccu */
-#endif
 #define A830_UBWC_MACROTILE_MODE        1u
 #define A830_UBWC_HBB                   (A830_HIGHEST_BANK_BIT - 13u)   /* 3 */
 #define A830_UBWC_HBB_LO                (A830_UBWC_HBB & 3u)
@@ -578,12 +543,6 @@ static inline uint32_t a830FaultReadSlice(uint32_t reg,uint32_t first)
 #define A830_GMU_HFI_QTBL_INFO_VALUE    0x00000001u
 #define A830_GMU_HFI_CTRL_INIT_VALUE    0x00000001u
 #define A830_GMU_CACHE_CONFIG_VALUE     0x00000001u     /* ICACHE、DCACHE、SYS_BUS_CONFIG 都写 1 */
-/* KGSL adreno_gen8_gmu.c: GENERAL_10 is ADRENO_GMU_REV(gpurev), distinct from the SMEM chip id. */
-#if defined(XNU_SOC_SM8845)
-#define A830_GMU_CHIPID                 0x08090000u
-#else
-#define A830_GMU_CHIPID                 0x08000100u     /* GENERAL_10：ADRENO_GMU_REV(8.0.1) [KGSL] = gmu_chipid [LNX] = [BIN] */
-#endif
 #define A830_GMU_LOG_CFG(va, bytes)     (((uint32_t)(va) & 0xFFFFF000u) | (((uint32_t)(bytes) / 0x1000u - 1u) & 0xFFu))
 #define A830_GMU_PWRCNT_XOCLK0_GPU_BUSY 0x00000020u     /* SELECT_XOCLK_0 [7:0] |= 0x20 */
 #define A830_GMU_PWRCNT_XOCLK1_IFPC     0x00000004u     /* SELECT_XOCLK_1 [7:0] = 0x04 */
@@ -992,11 +951,6 @@ static inline uint32_t a830FaultReadSlice(uint32_t reg,uint32_t first)
 #define A830_MEMPTRS_BV_FENCE           0x0Cu
 #define A830_MEMPTRS_STATS              0x10u
 /* Board stock image sizes for offline validation and tests. */
-#if defined(XNU_SOC_SM8845)
-#define A830_GMU_FW_FILE_BYTES          111686u                /* gen80900_gmu.bin */
-#else
-#define A830_GMU_FW_FILE_BYTES          88896u                 /* gen80000_gmu.bin */
-#endif
 #define A830_ZAP_FW_FILE_BYTES          12088u                 /* gen80000_zap.mbn = 0x2F38 */
 #define A830_ZAP_PAS_ID                 13u
 #define A830_ZAP_MEM_SETUP_BYTES        0x00001000u            /* PAS_MEM_SETUP(13, board->zap.phys, 0x1000) */
@@ -1022,13 +976,6 @@ static inline uint32_t a830FaultReadSlice(uint32_t reg,uint32_t first)
 #define A830_GMU_FW_PAD_VALUE           0xEFBEADDEu            /* 数据块的 type/value 填充值，忽略 */
 #define A830_GMU_ITCM_BOOT_WORD0        0x10007F80u            /* 引导桩初始 SP；ITCM 前 4 字 0x10007F80 0x105 0x145 0x159 */
 #define A830_GMU_ITCM_BOOT_WORD1        0x00000105u            /* 复位向量 */
-#if defined(XNU_SOC_SM8845)
-#define A830_GMU_CORE_FW_VERSION        0x50030019u
-#define A830_GMU_PWR_FW_VERSION         0x50000024u
-#else
-#define A830_GMU_CORE_FW_VERSION        0x50010019u            /* 5.1.25 */
-#define A830_GMU_PWR_FW_VERSION         0x50000112u
-#endif
 #define A830_GMU_HFI_VERSION            0x20070001u            /* HFI 2.7.1 */
 #define A830_GMU_VER_MAJOR(v)           (((uint32_t)(v) >> 28) & 0xFu)
 #define A830_GMU_VER_MINOR(v)           (((uint32_t)(v) >> 16) & 0xFFFu)
@@ -1095,7 +1042,6 @@ static inline uint32_t a830FaultReadSlice(uint32_t reg,uint32_t first)
 #define A830_HFI_BW_MAX_DDR_CMDS        8u
 #define A830_HFI_BW_MAX_LEVELS          16u
 #define A830_HFI_ACD_TABLE_DWORDS       (5u + 2u * A830_ACD_CAPACITY)
-#define A830_HFI_ACD_ENABLE_BY_LEVEL    0x00000FF0u     /* 11 档表：GMU 档 4..11 有 ACD 值 */
 #define A830_HFI_FEATURE_CTRL_DWORDS    4u
 #define A830_HFI_GET_VALUE_DWORDS       3u
 #define A830_HFI_CORE_FW_START_DWORDS   2u
@@ -1545,11 +1491,6 @@ A830_STATIC_ASSERT(A8XX_GMUCX_GFX_PWR_CLK_STATUS_GX_OFF == (A8XX_GMUCX_GFX_PWR_C
                    A8XX_GMUCX_GFX_PWR_CLK_STATUS_GX_CLK_OFF), "GX on = [1:0] == 0");
 A830_STATIC_ASSERT((A830_GMU_FW_INIT_READY & ~A830_GMU_FW_INIT_MASK) == 0u && (A830_GMU_FW_INIT_NMI_MASK & A830_GMU_FW_INIT_MASK) == 0u &&
                    (A830_GMU_CM3_CFG_VALUE & A830_GMU_CM3_CFG_NMI) == 0u, "init result fields; CM3_CFG NMI bit clear");
-#if defined(XNU_SOC_SM8845)
-A830_STATIC_ASSERT(A830_GMU_VER_MINOR(A830_GMU_CORE_FW_VERSION) == 3u, "Gen8.9 GMU core");
-#else
-A830_STATIC_ASSERT(A830_GMU_VER_MINOR(A830_GMU_CORE_FW_VERSION) == 1u, "Gen8.0 GMU core");
-#endif
 A830_STATIC_ASSERT(A830_GMU_VER_MAJOR(A830_GMU_HFI_VERSION) == 2u && A830_GMU_VER_MINOR(A830_GMU_HFI_VERSION) == 7u &&
                    A830_GMU_VER_STEP(A830_GMU_HFI_VERSION) == 1u && A830_GMU_VER_MAJOR(A830_GMU_CORE_FW_VERSION) == 5u &&
                    A830_GMU_VER_STEP(A830_GMU_CORE_FW_VERSION) == 25u &&
@@ -1572,8 +1513,7 @@ A830_STATIC_ASSERT((A830_HFI_HDR(A830_HFI_H2F_FEATURE_CTRL, 0u, A830_HFI_FEATURE
                    (A830_HFI_HDR(A830_HFI_H2F_START, 0u, A830_HFI_START_DWORDS, 0u) == 0x10Au) &&
                    (A830_HFI_HDR(A830_HFI_H2F_GX_BW_PERF_VOTE, 0u, A830_HFI_GX_BW_PERF_VOTE_DWORDS, 0u) == 0x41Eu),
                    "M5/M6/M7/M8/M9 headers");
-A830_STATIC_ASSERT(A830_HFI_ACD_TABLE_DWORDS <= 255u && A830_HFI_ACD_ENABLE_BY_LEVEL == (((1u << 12) - 1u) & ~((1u << 4) - 1u)),
-                   "ACD table 37 dwords, levels 4..11");
+A830_STATIC_ASSERT(A830_HFI_ACD_TABLE_DWORDS <= 255u, "ACD table size fits the HFI header");
 A830_STATIC_ASSERT(A830_HFI_QTBL_SIZE_BYTES == (A830_HFI_QTBL_HDR_DWORDS + A830_HFI_QUEUE_COUNT * A830_HFI_QHDR_DWORDS) * 4u &&
                    A830_HFI_QUEUE_TYPE(A830_HFI_QUEUE_PRIORITY, A830_HFI_QUEUE_ID_DBG) == 0xA02u &&
                    A830_HFI_QUEUE_OFFSET(A830_HFI_QUEUE_ID_DBG) + A830_HFI_QUEUE_DWORDS * 4u == A830_GMU_HFI_BYTES,
@@ -1708,26 +1648,23 @@ A830_STATIC_ASSERT(PKX110_PANEL_FRAME_BYTES == 0xC3F000u && PKX110_SCANOUT_BUF(2
 #define A8XX_SP_A2D_OUTPUT_INFO_VALUE(type, fmt) ((((uint32_t)(type) & 3u) << 1) | (((uint32_t)(fmt) & 0xFFu) << 3) | (0xFu << 12))
 #define A8XX_TPL1_A2D_BLT_CNTL_TYPE(t)  (((uint32_t)(t) & 7u) << 29)
 #define A8XX_REG_XY(x, y)               (((uint32_t)(x) & 0x3FFFu) | (((uint32_t)(y) & 0x3FFFu) << 16))
-/* Mesa 41040220 freedreno_devices.py, fd6_gmem_cache.h, a6xx.xml:
- * VPC, then color and depth, allocated from the end of GMEM per CCU. */
-#if defined(XNU_SOC_SM8845)
-#define A830_CCU_SYSMEM_COLOR_OFFSET (A830_GMEM_BYTES - A830_SHADER_PROCESSORS * (24u + 128u + 48u + 128u) * 1024u)
-#define A830_CCU_SYSMEM_DEPTH_OFFSET (A830_CCU_SYSMEM_COLOR_OFFSET - A830_SHADER_PROCESSORS * 192u * 1024u)
-#define A830_CCU_DEPTH_FRACTION 3u /* THREE_QUARTER */
-#else
-#define A830_CCU_DEPTH_FRACTION 0u
-#define A830_CCU_SYSMEM_DEPTH_OFFSET    0x00870000u
-#define A830_CCU_SYSMEM_COLOR_OFFSET    0x009F0000u
-#endif
 #define A830_RB_CCU_CACHE_CNTL_SYSMEM ((A830_CCU_SYSMEM_COLOR_OFFSET >> 12) | \
     ((A830_CCU_SYSMEM_DEPTH_OFFSET >> 12) << 16) | (A830_CCU_DEPTH_FRACTION << 30))
 
 A830_STATIC_ASSERT(A830_CCU_SYSMEM_DEPTH_OFFSET < A830_CCU_SYSMEM_COLOR_OFFSET &&
                    A830_CCU_SYSMEM_COLOR_OFFSET < A830_GMEM_BYTES, "cache offsets inside GMEM");
+/* Independent limits for each firmware ABI, in addition to common size and mapping checks. */
 #if defined(XNU_SOC_SM8845)
+A830_STATIC_ASSERT(A830_GMU_VER_MINOR(A830_GMU_CORE_FW_VERSION) == 3u, "Gen8.9 GMU core");
 A830_STATIC_ASSERT(A830_RB_CCU_CACHE_CNTL_SYSMEM == 0xc0580118u, "A829 sysmem CCU configuration");
+A830_STATIC_ASSERT(A830_HFI_ACD_TABLE_DWORDS == 69u, "Gen8.9 ACD table length");
+A830_STATIC_ASSERT(A830_SQE_IMAGE_BYTES == 0x1de50u && A830_AQE_IMAGE_BYTES == 0x6350u, "Gen8.9 microcode bytes");
 #else
+A830_STATIC_ASSERT(A830_GMU_VER_MINOR(A830_GMU_CORE_FW_VERSION) == 1u, "Gen8.0 GMU core");
 A830_STATIC_ASSERT(A830_RB_CCU_CACHE_CNTL_SYSMEM == 0x087009F0u, "A830 sysmem CCU configuration");
+A830_STATIC_ASSERT(A830_HFI_ACD_TABLE_DWORDS == 37u && A830_HFI_ACD_ENABLE_BY_LEVEL == (((1u << 12) - 1u) & ~((1u << 4) - 1u)),
+                   "Gen8.0 ACD table 37 dwords, levels 4..11");
+A830_STATIC_ASSERT(A830_SQE_IMAGE_BYTES == 0x1b510u && A830_AQE_IMAGE_BYTES == 0x62f8u, "Gen8.0 microcode bytes");
 #endif
 A830_STATIC_ASSERT(A8XX_A2D_BLT_CNTL(A8XX_FMT6_32_UINT, A8XX_R2D_INT32) == 0x07F04B80u, "A2D_BLT_CNTL: solid R32_UINT, mask 0xf");
 A830_STATIC_ASSERT(A830_HFI_BW_DDR_DATA + A830_HFI_BW_MAX_LEVELS * A830_HFI_BW_MAX_DDR_CMDS == A830_HFI_BW_TABLE_DWORDS,
