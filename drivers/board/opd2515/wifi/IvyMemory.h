@@ -70,7 +70,7 @@ class Memory {
 public:
     struct Channel {
         sm8750wifi::CeRing queue, status;
-        uint32_t first;
+        uint32_t first, oldest;  // contiguous pool base and oldest in-flight buffer within it
         uint64_t msi;
         uint32_t data;
     };
@@ -95,6 +95,7 @@ public:
     }
 
 private:
+    friend class Queues;
     static constexpr unsigned buffers = [] {
         unsigned n = 0;
         for (const Pipe &p : pipes) n += p.buffers();

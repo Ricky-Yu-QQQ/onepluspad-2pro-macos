@@ -216,9 +216,7 @@ inline unsigned cePostRx(Ce &ce, const ChipIo &io, unsigned index)
     if (buffer.busy || !buffer.va) continue;
     if (!freeEntries(pipe.dst)) break;
     uint8_t *desc = pipe.dst.va + pipe.dst.ours * pipe.dst.words * 4;
-    put32(desc, uint32_t(buffer.bus & kRingAddrLowMask));
-    put32(desc + 4, uint32_t((buffer.bus >> kRingAddrHiShift) & kCeDescAddrHiMask) |
-                        (pipe.dst.ringId & 0xffu) << kCeDescRingIdShift);
+    destination(desc, buffer.bus, pipe.dst.ringId);
     pipe.slot[pipe.dst.ours] = b;
     buffer.busy = true;
     buffer.length = 0;
@@ -266,10 +264,7 @@ inline bool ceSend(Ce &ce, const ChipIo &io, unsigned index, unsigned buffer, ui
     return false;
   }
   uint8_t *desc = pipe.src.va + pipe.src.ours * pipe.src.words * 4;
-  put32(desc, uint32_t(out.bus & kRingAddrLowMask));
-  put32(desc + 4, uint32_t((out.bus >> kRingAddrHiShift) & kCeDescAddrHiMask) | (length & kCeDescLenMask) << kCeDescLenShift);
-  put32(desc + 8, meta & kCeDescMetaMask);
-  put32(desc + 12, (pipe.src.ringId & 0xffu) << kCeDescRingIdShift);
+  source(desc, out.bus, length, meta, pipe.src.ringId);
   pipe.txSlot[pipe.src.ours] = buffer;
   out.length = length;
   pipe.src.ours = (pipe.src.ours + 1) % pipe.src.entries;
@@ -316,7 +311,7 @@ inline unsigned cePoll(Ce &ce, const ChipIo &io, Deliver deliver)
     while (pipe.status.ours != theirs) {
       const uint8_t *desc = pipe.status.va + pipe.status.ours * pipe.status.words * 4;
       const uint32_t flags = get32(desc), meta = get32(desc + 12);
-      const uint32_t length = (flags >> kCeStatusLenShift) & kCeStatusLenMask;
+      const uint32_t length = statusLength(flags);
       pipe.status.ours = (pipe.status.ours + 1) % pipe.status.entries;
       moved = true;
       ++seen;

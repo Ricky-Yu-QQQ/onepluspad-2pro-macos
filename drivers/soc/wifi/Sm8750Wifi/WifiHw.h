@@ -489,7 +489,6 @@ constexpr uint32_t kDpRxIrqEntries = 128, kDpRxIrqUs = 500, kDpTxIrqEntries = 25
 constexpr uint32_t kRingBaseMsbAddrHi = 0xffu, kRingBaseMsbSizeShift = 8, kRingBaseMsbSizeMask = 0xfffffu;
 constexpr uint32_t kRingIdEntrySizeMask = 0xffu, kRingIdRingIdShift = 8;
 constexpr uint32_t kRingMiscEnable = 1u << 6, kRingMiscLoopCountDisable = 1u << 1;
-constexpr uint32_t kRingAddrLowMask = 0xffffffffu, kRingAddrHiShift = 32;
 // The host's own ring sizes (ours, not the firmware's: the two sides of a pipe are sized independently; the firmware's are the
 // nine entries of kCePipes, which level 5 sends). Only the four pipes the host transport uses are created: 0 and 3 out, 1 and 2
 // in. Every ring is a power of two, as the chip's index arithmetic needs.

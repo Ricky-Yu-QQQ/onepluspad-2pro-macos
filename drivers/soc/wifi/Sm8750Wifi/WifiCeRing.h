@@ -19,6 +19,7 @@ constexpr uint32_t kRingIdCe0Src = 64, kRingIdCe0Dst = 81, kRingIdCe0DstStatus =
 constexpr uint32_t kCeSrcDescWords = 4, kCeDstDescWords = 2, kCeStatusDescWords = 4;
 // source: word0 address low, word1 address high (7:0) | byte swap (9) | gather (11) | length (31:16), word2 an identifier the
 // status entry carries back (15:0), word3 the ring identifier (27:20) and the loop count (31:28).
+constexpr uint32_t kRingAddrLowMask = 0xffffffffu, kRingAddrHiShift = 32;
 constexpr uint32_t kCeDescAddrHiMask = 0xffu, kCeDescLenShift = 16, kCeDescLenMask = 0xffffu;
 constexpr uint32_t kCeDescMetaMask = 0xffffu, kCeDescRingIdShift = 20;
 // status: word0 length (31:16) and the same flags, word3 the identifier (15:0) the source descriptor carried.
@@ -89,6 +90,25 @@ inline uint32_t get32(const uint8_t *at)
   for (unsigned i = 0; i < 4; ++i) v |= uint32_t(at[i]) << (8 * i);
   return v;
 }
+
+// Address, size and flags describe a contiguous little-endian buffer. The descriptor's optional ID is
+// written on Erhai. Ivy leaves it zero, independently of the hardware ring ID used for pointer storage.
+inline void destination(uint8_t *desc, uint64_t bus, uint32_t id)
+{
+  put32(desc, uint32_t(bus & kRingAddrLowMask));
+  put32(desc + 4, uint32_t((bus >> kRingAddrHiShift) & kCeDescAddrHiMask) |
+                    (id & 0xffu) << kCeDescRingIdShift);
+}
+
+inline void source(uint8_t *desc, uint64_t bus, uint32_t length, uint32_t meta, uint32_t id)
+{
+  put32(desc, uint32_t(bus & kRingAddrLowMask));
+  put32(desc + 4, uint32_t((bus >> kRingAddrHiShift) & kCeDescAddrHiMask) | (length & kCeDescLenMask) << kCeDescLenShift);
+  put32(desc + 8, meta & kCeDescMetaMask);
+  put32(desc + 12, (id & 0xffu) << kCeDescRingIdShift);
+}
+
+inline uint32_t statusLength(uint32_t flags) { return (flags >> kCeStatusLenShift) & kCeStatusLenMask; }
 
 // One ring of a pipe, out of the arena: its descriptors and the word the chip writes its pointer into.
 inline bool planRing(CeRing &r, Arena &arena, uint32_t entries, uint32_t words, uint32_t r0, uint32_t r2, uint32_t ringId,
