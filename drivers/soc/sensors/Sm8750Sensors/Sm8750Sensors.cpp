@@ -269,16 +269,16 @@ int applySmmu(char (&text)[sizeof gSmmuText])
   }
   // ARM SMMUv2 TLB sync timeout (100 ms, matching drivers/soc/audio/PcmDma.cpp and Sm8750Wifi/WifiSmmuWindow.h).
   const uint64_t deadline = nowMs() + 100u;
-  bool rolledBack = true;
+  bool cleanupOk = true;
   const char *failure = sm8750smmu::stage1::apply(
       p, gTablePa, kSensorsWindow.tableBytes(), smmuRead, smmuWrite,
-      [deadline] { return nowMs() >= deadline; }, &rolledBack);
+      [deadline] { return nowMs() >= deadline; }, &cleanupOk);
   if (failure) {
-    note("SMMU stage-1 apply failed (bank %u): %s (rolledBack=%u)", p.bank, failure, rolledBack ? 1u : 0u);
-    // A failed sync can leave all SMRs looking free. Keep the pages pinned,
-    // but withdraw the table from this worker before another attach.
-    if (!rolledBack) gTablePa = 0;
-    snprintf(text, sizeof text, "stage-1 apply failed: %s%s", failure, rolledBack ? "" : " (rollback failed)");
+    note("SMMU stage-1 apply failed (bank %u): %s (cleanupOk=%u)", p.bank, failure, cleanupOk ? 1u : 0u);
+    // Retry requires confirmed cleanup, not a byte-for-byte restore of old routes.
+    // A failed sync can leave all slots looking free. Keep pages pinned and withdraw the table.
+    if (!cleanupOk) gTablePa = 0;
+    snprintf(text, sizeof text, "stage-1 apply failed: %s%s", failure, cleanupOk ? "" : " (cleanup unconfirmed)");
     return -16;
   }
   note("SMMU stage-1 active: bank %u (ASID %u, %u groups) IOVA %#llx + %#x",

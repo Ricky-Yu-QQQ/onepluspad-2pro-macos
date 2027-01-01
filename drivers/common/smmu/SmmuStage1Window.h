@@ -266,7 +266,8 @@ inline bool syncGlobalTlb(Read rd, Write wr, Expired expired)
     return true;
 }
 
-// Restore `written` SMR/S2CR slots and disable the context bank. Safe only while the client DMA is idle/stopped.
+// Release the written slots and disable our context. The client DMA must be idle/stopped.
+// Successful release does not imply restoration of an unsupported old route.
 // Follows SmmuIdentity.h / VideoSmmu.h legal-release rules for Qualcomm trapped Apps SMMU MMIO:
 // never write an unsupported/out-of-range as-found S2CR word (e.g. reset 0x0300006e with CBNDX >= banks)
 // or probe FAULT/BYPASS on an unused slot; invalidate SMR first and retain the last legal S2CR.
@@ -314,6 +315,8 @@ inline bool teardown(const Plan &p, Read rd, Write wr, Expired expired)
     return rollback(p, p.matchCount, rd, wr, expired);
 }
 
+// On failure, rolledBackOut reports that cleanup succeeded or was unnecessary.
+// On success the new binding remains installed.
 template <class Read, class Write, class Expired>
 inline const char *apply(const Plan &p, uint64_t tablePa, uint32_t tableBytes, Read rd, Write wr, Expired expired,
                          bool *rolledBackOut = nullptr)
@@ -393,49 +396,6 @@ inline Fault readFault(const Plan &p, Read rd)
     f.gfsynr0 = rd(kGfsynr0);
     return f;
 }
-
-// First-fit contiguous 4 KiB IOVA allocator with 1 unmapped guard page after every allocation.
-template <uint32_t TotalPages>
-struct IovaPool {
-    static_assert(TotalPages >= 2u && (TotalPages % 32u) == 0u, "TotalPages must be a positive multiple of 32");
-    uint32_t bits[TotalPages / 32u]{};
-
-    void reset() { memset(bits, 0, sizeof(bits)); }
-    bool used(uint32_t page) const { return page < TotalPages && ((bits[page / 32u] >> (page % 32u)) & 1u) != 0u; }
-    void set(uint32_t page, bool on) {
-        if (page >= TotalPages) return;
-        if (on) bits[page / 32u] |= 1u << (page % 32u);
-        else bits[page / 32u] &= ~(1u << (page % 32u));
-    }
-
-    bool alloc(uint32_t pageCount, uint32_t *firstPageOut, uint32_t startSearch = 0u) {
-        if (!pageCount || !firstPageOut || pageCount >= TotalPages || startSearch >= TotalPages) return false;
-        const uint32_t need = pageCount + 1u;   // +1 unmapped trailing guard page
-        uint32_t run = 0u;
-        for (uint32_t i = startSearch; i < TotalPages; ++i) {
-            if (!used(i)) {
-                if (++run == need) {
-                    const uint32_t first = i + 1u - need;
-                    for (uint32_t j = 0; j < need; ++j) set(first + j, true);
-                    *firstPageOut = first;
-                    return true;
-                }
-            } else {
-                run = 0u;
-            }
-        }
-        return false;
-    }
-
-    bool release(uint32_t firstPage, uint32_t pageCount) {
-        if (!pageCount || firstPage >= TotalPages || pageCount + 1u > TotalPages - firstPage) return false;
-        const uint32_t span = pageCount + 1u;
-        for (uint32_t j = 0; j < span; ++j)
-            if (!used(firstPage + j)) return false;
-        for (uint32_t j = 0; j < span; ++j) set(firstPage + j, false);
-        return true;
-    }
-};
 
 }  // namespace stage1
 }  // namespace sm8750smmu

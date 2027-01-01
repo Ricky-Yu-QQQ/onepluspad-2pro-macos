@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // Host tests for SmmuStage1Window.h: page tables, multi-stream planning, ASID isolation,
-// rollback on partial apply failure, symmetric teardown/reapply, and IOVA guard-page pool.
+// partial bind failures, release and re-application of fixed windows.
 #include "SmmuStage1Window.h"
 #include <cassert>
 #include <cstdio>
@@ -277,19 +277,34 @@ void testAlorOwnership()
 }
 #endif
 
-void testIovaPool()
+// A release can disconnect a stream whose old routing word may not be written back.
+void testReleaseAfterPartialBind()
 {
-    IovaPool<64u> pool;
-    uint32_t a = 99u, b = 99u, c = 99u;
-    assert(pool.alloc(4u, &a) && a == 0u);       // pages 0..3 + guard 4
-    assert(pool.alloc(3u, &b) && b == 5u);       // pages 5..7 + guard 8
-    assert(!pool.release(20u, 2u));              // unallocated range rejected
-    assert(pool.release(0u, 4u));      // frees 0..3 + guard 4
-    assert(!pool.release(a, 4u));                // double release rejected
-    assert(pool.alloc(4u, &c) && c == 0u);       // reuses freed run
-    assert(pool.release(b, 3u));
-    assert(pool.release(c, 4u));
-    assert(!pool.alloc(64u, &c));                // needs +1 guard page
+    enum { OtherType, OtherStage, OtherWidth, Restorable, Unused };
+    const uint16_t ids[] = {0x1003u, 0x1083u, 0x1043u, 0x1063u};
+    for (auto initial : {OtherType, OtherStage, OtherWidth, Restorable, Unused}) {
+        FakeSmmu smmu;
+        auto rd = [&](uint32_t off) { return smmu.read(off); };
+        auto wr = [&](uint32_t off, uint32_t value) { smmu.write(off, value); };
+        const uint32_t original = 0x80000000u | ids[0];
+        if (initial != Unused) {
+            smmu.regs[smrOffset(5)] = original;
+            smmu.regs[s2crOffset(5)] = (initial == OtherType ? 1u << 16 : 0u) | 40u;
+            smmu.regs[cbarOffset(40)] = initial == OtherStage ? 0 : kCbarStage1;
+            smmu.regs[cba2rOffset(40)] = initial == OtherWidth ? 0 : 1;
+        }
+        const Plan p = plan(ids, 4, FakeSmmu::kWindowBytes, rd);
+        assert(!p.error && p.matchCount == 4);
+        const unsigned first = p.matches[0].slot;
+        const unsigned second = p.matches[1].slot;
+        smmu.failWriteOffset = smrOffset(second);
+        bool cleanupOk = false;
+        const auto *err = apply(p, 0x8c0020000ull, 6u * kPage, rd, wr, [] { return false; }, &cleanupOk);
+        assert(err && cleanupOk && !(rd(p.cb + kCbSctlr) & kSctlrM));
+        assert(!(rd(smrOffset(second)) & 0x80000000u) && rd(s2crOffset(second)) == p.bank);
+        assert(rd(smrOffset(first)) == (initial == Restorable ? original : 0u));
+        assert(rd(s2crOffset(first)) == (initial == Restorable ? 40u : p.bank));
+    }
 }
 
 }  // namespace
@@ -302,7 +317,7 @@ int main()
 #if defined(XNU_SOC_SM8845)
     testAlorOwnership();
 #endif
-    testIovaPool();
+    testReleaseAfterPartialBind();
     std::printf("PASS SmmuStage1Window host tests\n");
     return 0;
 }
