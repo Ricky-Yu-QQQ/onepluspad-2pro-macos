@@ -210,6 +210,16 @@ void testForeignMaskRejectedAndPartialRollback()
     assert(err != nullptr && rb);
     assert((smmu.read(p.cb + kCbSctlr) & kSctlrM) == 0u);
     assert((smmu.read(smrOffset(p.matches[0].slot)) & 0x80000000u) == 0u);
+
+    // Removal of the bindings alone cannot prove that the invalidation completed.
+    smmu.failWriteOffset = ~0u;
+    smmu.globalSyncTimeout = true;
+    auto expired = [] { return true; };
+    const Plan next = plan(sensorSids, 4u, FakeSmmu::kWindowBytes, rd);
+    assert(!next.error);
+    err = apply(next, 0x8c0020000ull, 6u * kPage, rd, wr, expired, &rb);
+    assert(err && !strcmp(err, "global TLB sync timeout") && !rb);
+    assert(!plan(sensorSids, 4u, FakeSmmu::kWindowBytes, rd).error);
 }
 
 #if defined(XNU_SOC_SM8845)

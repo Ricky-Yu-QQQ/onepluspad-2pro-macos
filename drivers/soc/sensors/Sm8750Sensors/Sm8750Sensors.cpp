@@ -274,7 +274,10 @@ int applySmmu()
       [deadline] { return nowMs() >= deadline; }, &rolledBack);
   if (failure) {
     note("SMMU stage-1 apply failed (bank %u): %s (rolledBack=%u)", p.bank, failure, rolledBack ? 1u : 0u);
-    snprintf(gSmmuText, sizeof gSmmuText, "stage-1 apply failed: %s", failure);
+    // A failed sync can leave all SMRs looking free. Keep the pages pinned,
+    // but withdraw the table from this worker before another attach.
+    if (!rolledBack) gTablePa = 0;
+    snprintf(gSmmuText, sizeof gSmmuText, "stage-1 apply failed: %s%s", failure, rolledBack ? "" : " (rollback failed)");
     return -16;
   }
   note("SMMU stage-1 active: bank %u (ASID %u, %u groups) IOVA %#llx + %#x",
@@ -1251,6 +1254,7 @@ void Sm8750Sensors::runRpc()
     const uint32_t attaches = gCore->status.attaches;
     if (!ssr_core_step(gCore)) {
       fileServiceStopped();
+      if (!gTablePa) return;
       continue;
     }
     if (gCore->status.attaches != attaches) guardResult(gCore->status.stage >= SsrStAttach);
