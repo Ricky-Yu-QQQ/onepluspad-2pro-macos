@@ -15,7 +15,7 @@ D3 gate unchanged.
 Co-Authored-By: GPT-6 <noreply@openai.com>
 
 diff --git a/osfmk/arm64/sm8750_pm.c b/osfmk/arm64/sm8750_pm.c
-index 8bbbc5f..4f58f33 100644
+index 99d5489..2441644 100644
 --- a/osfmk/arm64/sm8750_pm.c
 +++ b/osfmk/arm64/sm8750_pm.c
 @@ -194,7 +194,9 @@ uint32_t sm8750_rpmh_drv2_owner = 0;
@@ -56,7 +56,7 @@ index 8bbbc5f..4f58f33 100644
  
  void
  sm8750_rpmh_adsp_handover(void)
-@@ -2846,7 +2852,9 @@ sm8750_s2idle_enter(void (*quiesce)(void), void (*active)(void))
+@@ -2854,7 +2860,9 @@ sm8750_s2idle_enter(void (*quiesce)(void), void (*active)(void))
  		printf("sm8750-sleep: automatic wake after %u s (%s)\n", sm8750_sleep_timer_s,
  		    sm8750_sleep_timer_s == sm8750_sleep_max_s ? "erhai-reset-after" : "scheduled");
  	}
@@ -66,7 +66,7 @@ index 8bbbc5f..4f58f33 100644
  	sm8750_rpmh_log("entry", n);
  
  	/* 1. park the others */
-@@ -3028,8 +3036,10 @@ sm8750_s2idle_enter(void (*quiesce)(void), void (*active)(void))
+@@ -3036,8 +3044,10 @@ sm8750_s2idle_enter(void (*quiesce)(void), void (*active)(void))
  		sm8750_wake_sources_log(n, &base, reason, cnt0 / (frq / 1000));
  	}
  	sm8750_rpmh_log("wake", n);

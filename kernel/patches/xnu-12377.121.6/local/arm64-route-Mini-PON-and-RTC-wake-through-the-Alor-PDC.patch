@@ -144,7 +144,7 @@ index c1484b8..83f7685 100644
  
  #endif /* _ARM64_SM8750_PDC_H_ */
 diff --git a/osfmk/arm64/sm8750_pm.c b/osfmk/arm64/sm8750_pm.c
-index 753adbc..e9bcc69 100644
+index 86155c6..a37439e 100644
 --- a/osfmk/arm64/sm8750_pm.c
 +++ b/osfmk/arm64/sm8750_pm.c
 @@ -57,6 +57,7 @@
@@ -155,7 +155,7 @@ index 753adbc..e9bcc69 100644
  #include <IOKit/IOReturn.h>
  #include <arm64/sm8750_ipcc.h>
  #include <arm64/erhai_reset_cause.h>   /* the wake-reason byte's high half */
-@@ -1420,9 +1421,6 @@ STARTUP(EARLY_BOOT, STARTUP_RANK_LAST, sm8750_cpuidle_init);
+@@ -1428,9 +1429,6 @@ STARTUP(EARLY_BOOT, STARTUP_RANK_LAST, sm8750_cpuidle_init);
  #define SM8750_INTID_VTIMER      27
  #define SM8750_INTID_SPI_IPI     1008       /* ArmCpu's armcpu-spi-ipi: SPI 1008 + core */
  
@@ -165,7 +165,7 @@ index 753adbc..e9bcc69 100644
  #define SM8750_PON_RT_STS        0x10
  #define SM8750_TLMM              0x0F100000ULL
  
-@@ -1432,7 +1430,7 @@ static uint32_t sm8750_sleep_alarm_utc;            /* the scheduled wake, a seco
+@@ -1440,7 +1438,7 @@ static uint32_t sm8750_sleep_alarm_utc;            /* the scheduled wake, a seco
  static uint32_t sm8750_sleep_timer_s;              /* this suspend: the earlier of the two, from its start (0 never) */
  static uint32_t sm8750_gpio_hall, sm8750_gpio_kbd_status;     /* sm8750-sleep-{hall,kbd}-gpio (0: the board has none) */
  
@@ -174,7 +174,7 @@ index 753adbc..e9bcc69 100644
  static volatile uint32_t *sm8750_spmi_intr, *sm8750_pon_chnl, *sm8750_rtc_alarm_chnl, *sm8750_ipcc;
  static volatile uint8_t *sm8750_pdc_base;
  static volatile uint32_t *sm8750_pdc_spicfg;
-@@ -1544,7 +1542,7 @@ sm8750_spmi_read(int apid, uint8_t reg, uint8_t *value, unsigned n)
+@@ -1552,7 +1550,7 @@ sm8750_spmi_read(int apid, uint8_t reg, uint8_t *value, unsigned n)
  	if (apid < 0 || sm8750_spmi_obsv == NULL || n == 0 || n > 8) {
  		return -1;
  	}
@@ -183,7 +183,7 @@ index 753adbc..e9bcc69 100644
  	/* A command another reader (ErhaiButtons, Sm8750Power) had in flight when its thread stopped finishes first. */
  	(void)sm8750_spmi_done(&ch[2], 2000);
  	ch[0] = (1u << 27) | ((uint32_t)reg << 4) | (n - 1);
-@@ -1584,16 +1582,6 @@ sm8750_spmi_write(volatile uint32_t *chnl, uint8_t reg, const uint8_t *value, un
+@@ -1592,16 +1590,6 @@ sm8750_spmi_write(volatile uint32_t *chnl, uint8_t reg, const uint8_t *value, un
  	return sm8750_spmi_done(&chnl[2], 100000) ? 0 : -1;
  }
  
@@ -200,7 +200,7 @@ index 753adbc..e9bcc69 100644
  static bool
  sm8750_rtc_read_raw(uint32_t *secs_out)
  {
-@@ -1676,37 +1664,18 @@ sm8750_pdc_set_spi_level(uint32_t intid, bool level)
+@@ -1684,37 +1672,18 @@ sm8750_pdc_set_spi_level(uint32_t intid, bool level)
  	__builtin_arm_dsb(DSB_SY);
  }
  
@@ -243,7 +243,7 @@ index 753adbc..e9bcc69 100644
  		if (map == 0 || (ppid >> 8) != 7) {
  			continue;
  		}
-@@ -1726,8 +1695,9 @@ sm8750_typec_find(void)
+@@ -1734,8 +1703,9 @@ sm8750_typec_find(void)
  		return -1;
  	}
  	uint16_t typec = sm8750_pm_typec_address(best, subtype);
@@ -254,7 +254,7 @@ index 753adbc..e9bcc69 100644
  
  /*
   * A driver's handler may have the line while the system is awake (ErhaiButtons: the PMIC arbiter's). A suspend enables the line
-@@ -1751,24 +1721,25 @@ sm8750_sleep_hw_setup(void)
+@@ -1759,24 +1729,25 @@ sm8750_sleep_hw_setup(void)
  		return;
  	}
  	sm8750_sleep_hw_ready = true;
@@ -295,7 +295,7 @@ index 753adbc..e9bcc69 100644
  	}
  	/* A pin without a line of its own to the PDC cannot wake. */
  	if (sm8750_tlmm_gpio_to_pdc_pin(sm8750_gpio_hall) != 0u) {
-@@ -1779,7 +1750,7 @@ sm8750_sleep_hw_setup(void)
+@@ -1787,7 +1758,7 @@ sm8750_sleep_hw_setup(void)
  	}
  	sm8750_pdc_base = (volatile uint8_t *)ml_io_map(SM8750_PDC_BASE_PA, SM8750_PDC_SIZE);
  	sm8750_pdc_spicfg = (volatile uint32_t *)ml_io_map(SM8750_PDC_SPI_CFG_PAGE_PA, 0x1000);
@@ -304,7 +304,7 @@ index 753adbc..e9bcc69 100644
  	sm8750_ipcc = (volatile uint32_t *)ml_io_map(SM8750_IPCC_PHYS, SM8750_IPCC_SIZE);
  	if (sm8750_pdc_base != NULL) {
  		sm8750_pdc_version = sm8750_pdc_rd32(SM8750_PDC_VERSION_REG);
-@@ -2437,20 +2408,12 @@ sm8750_handle_hall_irq(struct sm8750_pm_wake *b)
+@@ -2445,20 +2416,12 @@ sm8750_handle_hall_irq(struct sm8750_pm_wake *b)
  static int
  sm8750_handle_spmi_irq(void)
  {

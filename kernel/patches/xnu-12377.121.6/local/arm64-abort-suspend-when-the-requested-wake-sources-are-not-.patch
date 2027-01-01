@@ -50,10 +50,10 @@ index 357495e..c1484b8 100644
  static inline bool
  sm8750_rtc_needs_retry(const uint8_t first_read[4], uint8_t verify_lsb)
 diff --git a/osfmk/arm64/sm8750_pm.c b/osfmk/arm64/sm8750_pm.c
-index e24887c..753adbc 100644
+index 140d023..86155c6 100644
 --- a/osfmk/arm64/sm8750_pm.c
 +++ b/osfmk/arm64/sm8750_pm.c
-@@ -1597,17 +1597,19 @@ sm8750_spmi_map_ee0_chnl(int apid)
+@@ -1605,17 +1605,19 @@ sm8750_spmi_map_ee0_chnl(int apid)
  static bool
  sm8750_rtc_read_raw(uint32_t *secs_out)
  {
@@ -77,7 +77,7 @@ index e24887c..753adbc 100644
  			return false;
  		}
  	}
-@@ -1631,22 +1633,18 @@ sm8750_qpnpint_config_edge_rising(int apid, volatile uint32_t *chnl, uint8_t irq
+@@ -1639,22 +1641,18 @@ sm8750_qpnpint_config_edge_rising(int apid, volatile uint32_t *chnl, uint8_t irq
  	return sm8750_spmi_write(chnl, SM8750_QPNPINT_SET_TYPE, t, 3u);
  }
  
@@ -106,7 +106,7 @@ index e24887c..753adbc 100644
  }
  
  static void
-@@ -1761,7 +1759,7 @@ sm8750_sleep_hw_setup(void)
+@@ -1769,7 +1767,7 @@ sm8750_sleep_hw_setup(void)
  		if ((version >> 28) == 7 && count != 0 && count <= 1024) {
  			sm8750_spmi_count = count;
  			sm8750_pon_apid = sm8750_spmi_apid(SM8750_PPID_PON);
@@ -115,7 +115,7 @@ index e24887c..753adbc 100644
  			sm8750_rtc_alarm_apid = sm8750_spmi_apid(SM8750_PPID_RTC_ALARM);
  			sm8750_pon_chnl = sm8750_spmi_map_ee0_chnl(sm8750_pon_apid);
  			sm8750_rtc_alarm_chnl = sm8750_spmi_map_ee0_chnl(sm8750_rtc_alarm_apid);
-@@ -1827,6 +1825,8 @@ static uint32_t sm8750_rtc_final_s;   /* the RTC second of the timed wake; 0: no
+@@ -1835,6 +1833,8 @@ static uint32_t sm8750_rtc_final_s;   /* the RTC second of the timed wake; 0: no
  #define SM8750_RTC_FEED_S 10u          /* the Gunyah watchdog's feed (bark 30 s, bite 32 s): as the loop's vtimer feed */
  #define SM8750_RTC_FEED   (-1)         /* sm8750_handle_spmi_irq: a feed alarm, the suspend goes on */
  
@@ -124,7 +124,7 @@ index e24887c..753adbc 100644
  /* Program the alarm for the next feed or the final wake, whichever is first; true when armed. */
  static bool
  sm8750_rtc_alarm_next(uint32_t now_s)
-@@ -1850,11 +1850,12 @@ sm8750_rtc_alarm_next(uint32_t now_s)
+@@ -1858,11 +1858,12 @@ sm8750_rtc_alarm_next(uint32_t now_s)
  	}
  	ctrl2 &= (uint8_t)~SM8750_RTC_ALARM_CLR_BIT;
  	ctrl |= SM8750_RTC_ALARM_EN_BIT;
@@ -140,7 +140,7 @@ index e24887c..753adbc 100644
  	return true;
  }
  
-@@ -1893,40 +1894,38 @@ sm8750_pdc_arm_s2idle(const struct sm8750_pm_wake *b)
+@@ -1901,40 +1902,38 @@ sm8750_pdc_arm_s2idle(const struct sm8750_pm_wake *b)
  			sm8750_pdc_hall_armed = true;
  		}
  	}

@@ -28,7 +28,21 @@ test_probe(void)
 			sm8845_llcc_configure(any, i, 4);
 			uint32_t *attr = any + 16 * id;
 			assert(attr[0] == 0 && attr[2] == 0xffffff && attr[4] == attr2[i] && attr[5] == kib[i] * 4);
+			memcpy(every, any, sizeof(any));
+			const uint32_t own = 1u << (id % 32);
+			assert(sm8845_llcc_controls_match(any, every, id, UINT32_MAX));
 			for (unsigned j = 0; j < sizeof(controls) / sizeof(controls[0]); ++j) {
+				const unsigned word = controls[j] / 4 + id / 32;
+				every[word] ^= own;
+				assert(!sm8845_llcc_controls_match(any, every, id, UINT32_MAX));
+				assert(sm8845_llcc_controls_match(any, every, id, ~own));
+				every[word] ^= own;
+				every[word] ^= 1u << 7; /* unrelated slice in the same word */
+				assert(!sm8845_llcc_controls_match(any, every, id, ~own));
+				every[word] ^= 1u << 7;
+				every[word ^ 1u] ^= own;
+				assert(sm8845_llcc_controls_match(any, every, id, UINT32_MAX));
+				every[word ^ 1u] ^= own;
 				const bool set = controls[j] == 0x1018 || controls[j] == 0x1040 ||
 				    (controls[j] == 0x1080 && (id == 1 || id == 17 || id == 32)) ||
 				    (controls[j] == 0x1008 && (id == 1 || id == 17)) || (controls[j] == 0x1028 && id == 30);

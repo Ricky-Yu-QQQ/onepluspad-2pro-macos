@@ -10,13 +10,15 @@ Match the six boot clients and per-SCID controls in OPPO bff9b447
 drivers/soc/qcom/llcc-qcom.c and ffca9066 qcom/alor.dtsi.
 
 Test active on the OR view so a single active bank prevents writes.
+Before writing, require matching OR and AND values for every bit a
+broadcast must preserve or restore, including other SCIDs in the word.
 Check both views and all four attributes on Alor before either of
 the existing deep idle decisions. No new sleep path or policy.
 
 Co-Authored-By: GPT-6 <noreply@openai.com>
 
 diff --git a/osfmk/arm64/sm8750_pm.c b/osfmk/arm64/sm8750_pm.c
-index 2f09ca7..0f2fa46 100644
+index 2f09ca7..7ae5b41 100644
 --- a/osfmk/arm64/sm8750_pm.c
 +++ b/osfmk/arm64/sm8750_pm.c
 @@ -775,24 +775,27 @@ sm8750_smem_sleep_line(char *buf, size_t len)
@@ -62,7 +64,7 @@ index 2f09ca7..0f2fa46 100644
  	const volatile uint32_t *bank0_page = (const volatile uint32_t *)io_map(
  	    SM8750_LLCC_BANK0_PA + (SM8750_LLCC_V6_STATUS0_OFF & ~0xfffu), 0x1000, VM_WIMG_IO, VM_PROT_READ, true);
  	if (hw_page == NULL || stat_page == NULL || bank0_page == NULL) {
-@@ -818,18 +821,32 @@ sm8750_llcc_reserve_island(volatile uint32_t *trp)
+@@ -818,18 +821,38 @@ sm8750_llcc_reserve_island(volatile uint32_t *trp)
  	const struct sm8750_llcc_plan plan = sm8750_llcc_plan_island1(
  	    hw_info, status0, trp_stat, or_attr0, or_attr1, or_attr2, or_attr3);
  	printf("sm8750-pm: LLCC ISLAND1 (SCID 12) at boot: pre-ADSP hw-info %#x, status0 %#x (%u banks), "
@@ -92,13 +94,19 @@ index 2f09ca7..0f2fa46 100644
  		goto out_unmap;
  	}
 +#if defined(XNU_SOC_SM8845)
++	/* A single broadcast cannot restore different values on different banks. */
++	if (or_attr0 != sm8845_llcc_every[attr_base + 0u] || or_attr1 != sm8845_llcc_every[attr_base + 2u] ||
++	    or_attr2 != sm8845_llcc_every[attr_base + 4u] || or_attr3 != sm8845_llcc_every[attr_base + 5u] ||
++	    !sm8845_llcc_controls_match(trp, sm8845_llcc_every, SM8750_LLCC_ISLAND1, UINT32_MAX)) {
++		goto out_unmap;
++	}
 +	const uint32_t flags = sm8845_llcc_flags(trp, SM8750_LLCC_ISLAND1);
 +	sm8845_llcc_set_flags(trp, SM8750_LLCC_ISLAND1, SM8845_LLCC_COMMON);
 +#endif
  	trp[attr_base + 0u] = plan.attr0_want;
  	__builtin_arm_dsb(DSB_SY);
  	trp[attr_base + 2u] = plan.attr1_want;
-@@ -846,7 +863,12 @@ sm8750_llcc_reserve_island(volatile uint32_t *trp)
+@@ -846,7 +869,12 @@ sm8750_llcc_reserve_island(volatile uint32_t *trp)
  	const uint32_t rb_or1 = trp[attr_base + 2u];
  	const uint32_t rb_or2 = trp[attr_base + 4u];
  	const uint32_t rb_or3 = trp[attr_base + 5u];
@@ -111,7 +119,7 @@ index 2f09ca7..0f2fa46 100644
  		printf("sm8750-pm: LLCC ISLAND1 (SCID 12) at boot: programmed and verified: "
  		    "ATTR0 %#x, ATTR1 %#x, ATTR2 %#x, ATTR3 %#x\n",
  		    rb_or0, rb_or1, rb_or2, rb_or3);
-@@ -866,6 +888,9 @@ sm8750_llcc_reserve_island(volatile uint32_t *trp)
+@@ -866,6 +894,9 @@ sm8750_llcc_reserve_island(volatile uint32_t *trp)
  	trp[attr_base + 2u] = or_attr1;
  	__builtin_arm_dsb(DSB_SY);
  	trp[attr_base + 0u] = or_attr0;
@@ -121,7 +129,7 @@ index 2f09ca7..0f2fa46 100644
  	__builtin_arm_dsb(DSB_SY);
  out_unmap:
  	if (bank0_page != NULL) {
-@@ -879,6 +904,11 @@ out_unmap:
+@@ -879,6 +910,11 @@ out_unmap:
  	}
  }
  
@@ -133,7 +141,7 @@ index 2f09ca7..0f2fa46 100644
  /*
   * The slices of llcc-qcom.c sm8750_data that something here uses: those Linux activates at probe, and the GPU's two. Until a
   * slice is active its traffic goes to the DRAM uncached, and nothing before the kernel activates one.
-@@ -894,6 +924,7 @@ static const struct {
+@@ -894,6 +930,7 @@ static const struct {
  	{ "MMUHWT", 18, 768, .fixed = true },
  	{ "WRCACHE", 31, 512, .fixed = true },
  };
@@ -141,7 +149,7 @@ index 2f09ca7..0f2fa46 100644
  
  static void
  sm8750_llcc_activate(void)
-@@ -901,17 +932,32 @@ sm8750_llcc_activate(void)
+@@ -901,17 +938,34 @@ sm8750_llcc_activate(void)
  	const volatile uint32_t *bank0 = (const volatile uint32_t *)io_map(
  	    SM8750_LLCC_BANK0_PA + (SM8750_LLCC_V6_STATUS0_OFF & ~0xfffu), 0x1000, VM_WIMG_IO, VM_PROT_READ, true);
  	const volatile uint32_t *every = (const volatile uint32_t *)io_map(
@@ -167,16 +175,18 @@ index 2f09ca7..0f2fa46 100644
  		uint32_t us = 0;
  
 +#if defined(XNU_SOC_SM8845)
-+		if (found & 1u) {
++		volatile uint32_t *trp = any + SM8750_LLCC_TRP_ATTR / 4;
++		/* The inactive boot slice owns its bit, but no other bit in each word. */
++		if ((found & 1u) || !sm8845_llcc_controls_match(trp, sm8845_llcc_every, id, ~(1u << (id % 32)))) {
 +			continue;
 +		}
-+		sm8845_llcc_configure(any + SM8750_LLCC_TRP_ATTR / 4, (unsigned)i, banks);
++		sm8845_llcc_configure(trp, (unsigned)i, banks);
 +#else
 +		volatile uint32_t *attr = any + (SM8750_LLCC_TRP_ATTR + 64u * id) / 4u;
  		attr[0] = 0;                                                    /* reserved ways */
  		attr[2] = 0xffffffffu;                                          /* bonus ways */
  		attr[4] = (sm8750_llcc_slices[i].fixed ? 1u << 8 : 0u) | 1u << 12;      /* fixed size, priority 1 */
-@@ -922,6 +968,7 @@ sm8750_llcc_activate(void)
+@@ -922,6 +976,7 @@ sm8750_llcc_activate(void)
  		if (sm8750_llcc_slices[i].write_cacheable) {
  			any[0x42088u / 4u] |= 1u << id;
  		}
@@ -184,7 +194,7 @@ index 2f09ca7..0f2fa46 100644
  		__builtin_arm_dsb(DSB_SY);
  		control[0] = 1u << 1 | 1u << 0;                                 /* activate, trigger */
  		__builtin_arm_dsb(DSB_SY);
-@@ -936,25 +983,46 @@ sm8750_llcc_activate(void)
+@@ -936,25 +991,46 @@ sm8750_llcc_activate(void)
  		control[2] = 1;                                                 /* clear the completion */
  		__builtin_arm_dsb(DSB_SY);
  	}
@@ -237,7 +247,7 @@ index 2f09ca7..0f2fa46 100644
  	if (trp == NULL) {
  		printf("sm8750-pm: the LLCC broadcast window does not map: ss3 stays off\n");
  		return;
-@@ -964,8 +1032,8 @@ sm8750_llcc_init(void)
+@@ -964,8 +1040,8 @@ sm8750_llcc_init(void)
  	sm8750_llcc_trp = trp;
  	uint32_t reserved_ways, bonus_ways;
  	const bool ok = sm8750_llcc_island(&reserved_ways, &bonus_ways);
@@ -248,7 +258,7 @@ index 2f09ca7..0f2fa46 100644
  }
  
  static size_t
-@@ -973,7 +1041,7 @@ sm8750_llcc_line(char *buf, size_t len)
+@@ -973,7 +1049,7 @@ sm8750_llcc_line(char *buf, size_t len)
  {
  	uint32_t reserved_ways, bonus_ways;
  	const bool ok = sm8750_llcc_island(&reserved_ways, &bonus_ways);
@@ -327,10 +337,10 @@ index d9ebf66..5076e7c 100644
  #define SM8750_SRC_POWER         0x01
 diff --git a/osfmk/arm64/sm8845_llcc.h b/osfmk/arm64/sm8845_llcc.h
 new file mode 100644
-index 0000000..60436c4
+index 0000000..a66b0f1
 --- /dev/null
 +++ b/osfmk/arm64/sm8845_llcc.h
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,120 @@
 +/* SPDX-License-Identifier: APSL-2.0
 + * OPPO alor.dtsi:934-943 (ffca9066). See drivers/soc/qcom/llcc-qcom.c
 + * (android_kernel_oppo_sm8845 bff9b447) lines 130-154, 736-790, 926-943,
@@ -382,6 +392,19 @@ index 0000000..60436c4
 +	{ "CPUSS_OPP", 32, 0, 0, true, SM8845_LLCC_WR },
 +	{ "CPUSS_MPAM1", 17, 2048, 1, true, SM8845_LLCC_WR | SM8845_LLCC_STALE },
 +};
++
++/* A broadcast read-modify-write preserves only bits that agree across banks. */
++static inline bool
++sm8845_llcc_controls_match(const volatile uint32_t *any, const volatile uint32_t *every, uint32_t id, uint32_t keep)
++{
++	for (unsigned i = 0; i < SM8845_LLCC_CONTROLS; i++) {
++		const unsigned word = sm8845_llcc_controls[i] / 4 + id / 32;
++		if ((any[word] ^ every[word]) & keep) {
++			return false;
++		}
++	}
++	return true;
++}
 +
 +static inline uint32_t
 +sm8845_llcc_flags(const volatile uint32_t *trp, uint32_t id)

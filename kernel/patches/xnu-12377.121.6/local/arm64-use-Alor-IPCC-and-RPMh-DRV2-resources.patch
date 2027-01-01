@@ -42,7 +42,7 @@ index abaace9..7c06fd0 100644
  /* Linux drivers/mailbox/qcom-ipcc.c */
  #define SM8750_IPCC_RECV_ID              0x10u
 diff --git a/osfmk/arm64/sm8750_pm.c b/osfmk/arm64/sm8750_pm.c
-index f997bea..e24887c 100644
+index 764d3da..140d023 100644
 --- a/osfmk/arm64/sm8750_pm.c
 +++ b/osfmk/arm64/sm8750_pm.c
 @@ -183,7 +183,6 @@ static int64_t sm8750_psci_version = -1, sm8750_psci_suspend_features = -1, sm87

@@ -11,7 +11,7 @@ coordination and the last-CPU rules for both clusters.
 Co-Authored-By: GPT-6 <noreply@openai.com>
 
 diff --git a/osfmk/arm64/sm8750_pm.c b/osfmk/arm64/sm8750_pm.c
-index 0f2fa46..f997bea 100644
+index 7ae5b41..764d3da 100644
 --- a/osfmk/arm64/sm8750_pm.c
 +++ b/osfmk/arm64/sm8750_pm.c
 @@ -10,21 +10,20 @@

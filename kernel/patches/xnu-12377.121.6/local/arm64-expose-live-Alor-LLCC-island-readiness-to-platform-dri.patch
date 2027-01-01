@@ -11,10 +11,10 @@ write is needed. Return false if the power code is not built.
 Co-Authored-By: GPT-6 <noreply@openai.com>
 
 diff --git a/osfmk/arm64/sm8750_pm.c b/osfmk/arm64/sm8750_pm.c
-index e9bcc69..8bbbc5f 100644
+index a37439e..99d5489 100644
 --- a/osfmk/arm64/sm8750_pm.c
 +++ b/osfmk/arm64/sm8750_pm.c
-@@ -1003,12 +1003,20 @@ sm8750_llcc_island(uint32_t *reserved_ways, uint32_t *bonus_ways)
+@@ -1011,12 +1011,20 @@ sm8750_llcc_island(uint32_t *reserved_ways, uint32_t *bonus_ways)
  	*reserved_ways = sm8750_llcc_trp ? sm8750_llcc_trp[(SM8750_LLCC_ISLAND1 * 64) / 4] : 0;
  	*bonus_ways = sm8750_llcc_trp ? sm8750_llcc_trp[(SM8750_LLCC_ISLAND1 * 64 + 8) / 4] : 0;
  #if defined(XNU_SOC_SM8845)
@@ -36,7 +36,7 @@ index e9bcc69..8bbbc5f 100644
  /* EARLY_BOOT, before the ADSP starts. */
  static void
  sm8750_llcc_init(void)
-@@ -3199,6 +3207,14 @@ sm8750_sleep_alarm(uint32_t utc __unused)
+@@ -3207,6 +3215,14 @@ sm8750_sleep_alarm(uint32_t utc __unused)
  {
  }
  
