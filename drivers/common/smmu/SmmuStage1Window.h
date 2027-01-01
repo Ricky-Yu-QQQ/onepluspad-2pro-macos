@@ -175,7 +175,17 @@ inline Plan plan(const uint16_t *streams, unsigned streamCount, uint64_t windowB
         return p;
     }
     p.groups = id0 & 255u;
+#if defined(XNU_SOC_SM8845)
+    // Alor uses qsmmuv500_cfg_probe, which keeps all ID0.NUMSMRG entries.
+    // Check high entries for conflicting streams and banks, but never write one.
+    constexpr uint32_t kScr0ClientPd = 1u, kIdr0Sms = 1u << 27;
+    if ((scr0 & kScr0ClientPd) || !(id0 & kIdr0Sms)) {
+        p.error = "clients disabled or stream matching unavailable";
+        return p;
+    }
+#else
     if (p.groups > 128u) p.groups = 128u;   // Qualcomm SMMU-500: groups >= 128 are non-architectural
+#endif
     p.banks = id1 & 255u;
     p.pages = 1u << (((id1 >> 28) & 7u) + 1u);
     const unsigned oas = (id2 >> 4) & 0xfu;
@@ -189,11 +199,12 @@ inline Plan plan(const uint16_t *streams, unsigned streamCount, uint64_t windowB
     bool covered[kMaxStreams] = {};
     unsigned freeSlots[kMaxStreams] = {}, nFree = 0;
     for (unsigned i = 0; i < p.groups; ++i) {
-        const uint32_t smr = rd(smrOffset(i)), s2cr = rd(s2crOffset(i));
+        const uint32_t smr = rd(smrOffset(i));
         if (!(smr & 0x80000000u)) {
-            if (nFree < streamCount) freeSlots[nFree++] = i;
+            if (i < 128u && nFree < streamCount) freeSlots[nFree++] = i;
             continue;
         }
+        const uint32_t s2cr = rd(s2crOffset(i));
         const unsigned type = (s2cr >> 16) & 3u, assigned = s2cr & 255u, mask = (smr >> 16) & 0x7fffu;
         if (type == 0u && assigned < p.banks) used[assigned] = true;
         unsigned hit = 0;
@@ -204,6 +215,12 @@ inline Plan plan(const uint16_t *streams, unsigned streamCount, uint64_t windowB
             ++hit;
         }
         if (!hit) continue;
+#if defined(XNU_SOC_SM8845)
+        if (i >= 128u || type >= 2u) {
+            p.error = "stream reserved or outside ordinary slots";
+            return p;
+        }
+#endif
         const unsigned bits = unsigned(__builtin_popcount(mask));
         if (bits >= 15u || hit != (1u << bits) || p.matchCount >= kMaxStreams ||
             (type == 0u && (assigned >= p.banks || (rd((p.pages + assigned) * kPage + kCbSctlr) & kSctlrM)))) {

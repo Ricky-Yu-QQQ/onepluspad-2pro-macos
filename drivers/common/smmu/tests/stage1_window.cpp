@@ -23,7 +23,7 @@ struct FakeSmmu {
 
     FakeSmmu() {
         regs[kScr0] = 0u;
-        regs[kIdr0] = kIdr0S1ts | kGroups;
+        regs[kIdr0] = kIdr0S1ts | (1u << 27) | kGroups;   // stream matching
         regs[kIdr1] = (6u << 28) | (kFirstS1 << 16) | kBanks;   // pages = 1 << (6 + 1) = 128
         regs[kIdr2] = kIdr2Ptfs4k | (2u << 4) | 1u;             // OAS = 40-bit (idx 2), IAS = 36-bit
         // Mirror Qualcomm SM8750 QHEE unused S2CR reset word (CBNDX=0x6e=110 >= kBanks=96).
@@ -212,6 +212,61 @@ void testForeignMaskRejectedAndPartialRollback()
     assert((smmu.read(smrOffset(p.matches[0].slot)) & 0x80000000u) == 0u);
 }
 
+#if defined(XNU_SOC_SM8845)
+void testAlorOwnership()
+{
+    FakeSmmu smmu;
+    constexpr unsigned groups = 132, high = groups - 1;
+    const uint16_t ids[] = {0x1005, 0x1085, 0x1045, 0x1065};
+    auto rd = [&](uint32_t off) {
+        if (off >= s2crOffset(128) && off < s2crOffset(256)) {
+            const unsigned slot = (off - s2crOffset(0)) / 4;
+            assert(slot < groups && (smmu.read(smrOffset(slot)) >> 31));
+        }
+        return smmu.read(off);
+    };
+    auto inspect = [&] { return plan(ids, 4, FakeSmmu::kWindowBytes, rd); };
+    smmu.regs[kIdr0] = kIdr0S1ts | (1u << 27) | groups;
+    smmu.regs[smrOffset(high)] = 0x80000000u | ids[0];
+    smmu.regs[s2crOffset(high)] = 42;
+    assert(inspect().error);
+    smmu.regs[smrOffset(high)] = 0;
+
+    smmu.regs[kScr0] = 1;
+    assert(inspect().error);
+    smmu.regs[kScr0] = 0;
+    smmu.regs[kIdr0] &= ~(1u << 27);
+    assert(inspect().error);
+    smmu.regs[kIdr0] |= 1u << 27;
+    for (unsigned type : {2u, 3u}) {
+        smmu.regs[smrOffset(7)] = 0x80000000u | ids[0];
+        smmu.regs[s2crOffset(7)] = type << 16;
+        assert(inspect().error);
+    }
+    smmu.regs[smrOffset(7)] = 0;
+    smmu.regs[smrOffset(high)] = 0x80001401u;
+    smmu.regs[s2crOffset(high)] = FakeSmmu::kBanks - 1;
+    const Plan p = inspect();
+    assert(!p.error && p.groups == groups && p.bank == FakeSmmu::kBanks - 2);
+    for (unsigned i = 0; i < p.matchCount; ++i) assert(p.matches[i].slot < 128);
+
+    auto wr = [&](uint32_t off, uint32_t value) {
+        assert(off < smrOffset(128) || off >= smrOffset(256));
+        assert(off < s2crOffset(128) || off >= s2crOffset(256));
+        smmu.write(off, value);
+    };
+    auto never = [] { return false; };
+    const WindowConfig cfg{0x40000000u, 4u};
+    assert(!apply(p, 0x8c0010000ull, cfg.tableBytes(), rd, wr, never));
+    // A new owner appeared after installation. Do not disable its bank.
+    smmu.regs[s2crOffset(high)] = p.bank;
+    assert(!teardown(p, rd, wr, never));
+    assert(smmu.read(p.cb + kCbSctlr) & kSctlrM);
+    for (unsigned i = 0; i < 128; ++i) smmu.regs[smrOffset(i)] = 0x80002000u + i;
+    assert(inspect().error);
+}
+#endif
+
 void testIovaPool()
 {
     IovaPool<64u> pool;
@@ -234,6 +289,9 @@ int main()
     testPageTablesAndWalk();
     testPlanApplyTeardownAndMaskedSmr();
     testForeignMaskRejectedAndPartialRollback();
+#if defined(XNU_SOC_SM8845)
+    testAlorOwnership();
+#endif
     testIovaPool();
     std::printf("PASS SmmuStage1Window host tests\n");
     return 0;
