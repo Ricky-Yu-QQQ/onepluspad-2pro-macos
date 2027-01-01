@@ -13,14 +13,14 @@ enum {
 enum {
     Pll0Mode = 0x0, Pll0Opmode = 0x4, Pll0L = 0x10, Pll0Alpha = 0x14, Pll0UserCtl = 0x18, Pll0UserCtlU = 0x1c,
     Pll0ConfigCtl = 0x20, Pll0ConfigCtlU = 0x24, Pll0ConfigCtlU1 = 0x28,
-    CxBcr = 0x907c, CxGdscr = 0x9080, CxCfgGdscr = 0x9084, CxGdsHwCtrl = 0x9094, GmuBcr = 0x9314,
+    CxBcr = 0x907c, CxGdscr = 0x9080, GmuBcr = 0x9314,
     GmuRcg = 0x9318, AhbCbcr = 0x90bc,
 };
 
 enum {
     CbcrEnable = 1u << 0, CbcrHwCtl = 1u << 1, CbcrNocFsm = 7u << 28, CbcrNocFsmOn = 2u << 28, CbcrClkOff = 1u << 31,
     PllOutctrl = 1u << 0, PllResetN = 1u << 2, PllLockDet = 1u << 31, PllStandby = 0, PllRun = 1, PllOutputs = 7,
-    GdscSwCollapse = 1u << 0, GdscRetainFf = 1u << 11, GdscPowerUpComplete = 1u << 16, GdscPowerDownComplete = 1u << 15,
+    GdscSwCollapse = 1u << 0, GdscRetainFf = 1u << 11, GdscPowerDownComplete = 1u << 15,
     RcgUpdate = 1u << 0, RcgRootEn = 1u << 1, RcgRootOff = 1u << 31,
     RcgCfgMask = 0x10371f,                  /* SRC_DIV, SRC_SEL, MODE, HW_CLK_CTRL */
     Gpll0Votes = 0x18000,
@@ -34,14 +34,13 @@ enum {
     HubRcg = 0x93f0, Pll0LVal = 0x44440031, Pll0AlphaVal = 0x7aaa,
     Pll0ConfigVal = 0x25c400e7, Pll0ConfigUVal = 0x0a8060e0, Pll0ConfigU1Val = 0xf51dea20,
     Pll0UserCtlVal = 0x408 | PllOutputs, Pll0UserCtlUVal = 2, PllNeedsCal = 1u << 8,
-    /* Alor sets gds_hw_ctrl without POLL_CFG_GDSCR (gdsc.c:gdsc_check_status). */
-    GdscStatus = CxGdsHwCtrl, GdscOnMask = 1u << 31, GdscOffMask = 1u << 31, GdscOffValue = 0,
+    GdscOffMask = Sm8750GpuCxOnMask, GdscOffValue = 0,
     GccDdrssGpuAxi = 0, BranchOnUs = 200, KeptLMask = ~0u, RcgHwCtl = 1u << 20,
 };
 #else
 enum {
-    GdscStatus = CxCfgGdscr, GdscOnMask = GdscPowerUpComplete, GdscOffMask = GdscPowerDownComplete,
-    GdscOffValue = GdscPowerDownComplete, GccDdrssGpuAxi = 0x71150, BranchOnUs = 500, HubRcg = 0x93ec,
+    GdscOffMask = GdscPowerDownComplete, GdscOffValue = GdscPowerDownComplete,
+    GccDdrssGpuAxi = 0x71150, BranchOnUs = 500, HubRcg = 0x93ec,
     KeptLMask = 0xffffff, RcgHwCtl = 0,
 };
 /* Linux gpucc-sm8750.c: gpu_cc_pll0_config (Taycan ELU), cal_l 0x44 in L[23:16]. */
@@ -397,7 +396,7 @@ Sm8750GpuPowerStatus Sm8750GpuPowerOn(const Sm8750GpuPowerIo *io, Sm8750GpuPower
      * GDS_HW_CTRL PWR_ON that Linux's gdsc.c polls instead stayed clear after a CX collapse of the SoC (0x2e000002). */
     trace->step = Sm8750GpuStepCxGdsc;
     if ((s = update(c, Sm8750GpuGpuCc, CxGdscr, 0xfff007, 0x228000)) || (s = wait_us(c, 1)) ||
-        (s = poll(c, Sm8750GpuGpuCc, GdscStatus, GdscOnMask, GdscOnMask, 2000)) || (s = wait_us(c, 1)) ||
+        (s = poll(c, Sm8750GpuGpuCc, Sm8750GpuCxStatus, Sm8750GpuCxOnMask, Sm8750GpuCxOnMask, 2000)) || (s = wait_us(c, 1)) ||
         (s = update(c, Sm8750GpuGpuCc, CxGdscr, GdscRetainFf, GdscRetainFf)))
         return s;
 
@@ -462,7 +461,7 @@ Sm8750GpuPowerStatus Sm8750GpuPowerReadKept(const Sm8750GpuPowerIo *io, uint32_t
     return Sm8750GpuPowerOk;
 }
 
-const uint32_t Sm8750GpuGdscOffsets[Sm8750GpuGdscWords] = {CxGdscr, CxCfgGdscr, CxGdsHwCtrl};
+const uint32_t Sm8750GpuGdscOffsets[Sm8750GpuGdscWords] = {CxGdscr, Sm8750GpuCxCfgGdscr, Sm8750GpuCxGdsHwCtrl};
 
 Sm8750GpuPowerStatus Sm8750GpuPowerReadGdsc(const Sm8750GpuPowerIo *io, uint32_t words[Sm8750GpuGdscWords])
 {
@@ -543,7 +542,7 @@ Sm8750GpuPowerStatus Sm8750GpuPowerOff(const Sm8750GpuPowerIo *io, Sm8750GpuPowe
     /* VOTABLE: the GMU may still need CX. Sample the vote result once after 500 us. */
     trace->step = Sm8750GpuStepOffGdsc;
     if ((s = update(c, Sm8750GpuGpuCc, CxGdscr, GdscSwCollapse, GdscSwCollapse)) || (s = wait_us(c, 500)) ||
-        (s = rd(c, Sm8750GpuGpuCc, GdscStatus, &value)))
+        (s = rd(c, Sm8750GpuGpuCc, Sm8750GpuCxStatus, &value)))
         return s;
     if (value == UINT32_MAX || (value & GdscOffMask) != GdscOffValue)
         trace->warnings |= Sm8750GpuOffCxStillOn;

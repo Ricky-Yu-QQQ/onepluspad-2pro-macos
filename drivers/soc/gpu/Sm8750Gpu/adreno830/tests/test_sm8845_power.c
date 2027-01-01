@@ -11,6 +11,8 @@
 #error Compile the Alor path
 #endif
 
+_Static_assert(Sm8750GpuCxStatus == 0x9094 && Sm8750GpuCxOnMask == (1u << 31), "Alor CX PWR_ON");
+
 enum { Lock = 1u << 31, Gmu = 0x9318, Hub = 0x93f0, CfgMask = 0x10371f, Preserve = 0x80000080 };
 
 typedef struct {

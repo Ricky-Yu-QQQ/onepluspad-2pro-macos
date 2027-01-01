@@ -26,6 +26,19 @@ extern "C" {
 
 enum {Sm8750GpuGcc, Sm8750GpuGpuCc, Sm8750GpuBlocks};
 
+/* CX power status for sequencing, recovery access and collapse. Keep both
+ * addresses for diagnostic snapshots, in the original CFG / HW order. */
+enum {
+    Sm8750GpuCxCfgGdscr = 0x9084, Sm8750GpuCxGdsHwCtrl = 0x9094,
+#if defined(XNU_SOC_SM8845)
+    /* gpucc-canoe.c: CX uses gds_hw_ctrl without POLL_CFG_GDSCR. */
+    Sm8750GpuCxStatus = Sm8750GpuCxGdsHwCtrl, Sm8750GpuCxOnMask = 1u << 31,
+#else
+    /* Erhai's qcom,support-cfg-gdscr uses POWER_UP_COMPLETE. */
+    Sm8750GpuCxStatus = Sm8750GpuCxCfgGdscr, Sm8750GpuCxOnMask = 1u << 16,
+#endif
+};
+
 typedef struct {
     void *cookie;
     int (*read32)(void *cookie, unsigned block, uint32_t offset, uint32_t *value);

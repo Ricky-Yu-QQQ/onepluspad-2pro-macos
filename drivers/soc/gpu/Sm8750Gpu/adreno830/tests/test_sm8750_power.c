@@ -10,6 +10,8 @@
 #include <stdio.h>
 #include <string.h>
 
+_Static_assert(Sm8750GpuCxStatus == 0x9084 && Sm8750GpuCxOnMask == (1u << 16), "Erhai CX POWER_UP_COMPLETE");
+
 enum {GdscDelay = 5, PllDelay = 40, RcgMask = 0x10371f};
 
 typedef struct {

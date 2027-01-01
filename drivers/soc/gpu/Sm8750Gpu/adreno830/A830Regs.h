@@ -680,8 +680,6 @@ static inline uint32_t a830FaultReadSlice(uint32_t reg,uint32_t first)
 #define SM8750_GPUCC_GX_AHB_FF_CBCR     0x9064u        /* 关键：只置位 */
 #define SM8750_GPUCC_CX_BCR             0x907Cu        /* bit0=1 表示处于复位 */
 #define SM8750_GPUCC_CX_GDSCR           0x9080u
-#define SM8750_GPUCC_CX_CFG_GDSCR       0x9084u        /* bit16 POWER_UP_COMPLETE，bit15 POWER_DOWN_COMPLETE */
-#define SM8750_GPUCC_CX_GDS_HW_CTRL     0x9094u        /* bit31 PWR_ON：只作读数；SoC 的 CX 塌缩后它不再反映上电，开关状态看 CFG_GDSCR（原厂 qcom,support-cfg-gdscr） */
 #define SM8750_GPUCC_AHB_CBCR           0x90BCu        /* HALT_DELAY：置位后延时 10 µs，不轮询 */
 #define SM8750_GPUCC_SLEEP_CBCR         0x90CCu        /* 关键：只置位 */
 #define SM8750_GPUCC_CX_GMU_CBCR        0x90D4u
@@ -723,7 +721,6 @@ static inline uint32_t a830FaultReadSlice(uint32_t reg,uint32_t first)
 #define SM8750_GDSC_CX_WAIT_VALUES      0x00228000u    /* EN_REST=2、EN_FEW=2、CLK_DIS=8（gpu_cc_cx_gdsc）[CLK][HW] */
 #define SM8750_GDSC_CX_WRITE_MASK       0x00FFF007u    /* 写 CX GDSCR 时的掩码（ARCH 4.2.1 第 4 步） */
 #define SM8750_GDSC_PWR_ON              (1u << 31)
-#define SM8750_GDSC_CFG_POWER_UP_COMPLETE (1u << 16)
 #define SM8750_GDSC_CFG_POWER_DOWN_COMPLETE (1u << 15)   /* GX 强制关断时轮询 CFG_GDSCR 的这一位（ARCH 4.7.9 第 6 步） */
 #define SM8750_PLL_MODE_OUTCTRL         (1u << 0)
 #define SM8750_PLL_MODE_RESET_N         (1u << 2)
