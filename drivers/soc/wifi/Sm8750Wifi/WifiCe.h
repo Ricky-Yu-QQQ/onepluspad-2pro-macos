@@ -34,29 +34,10 @@ struct ChipIo {
 
 enum CeEvent : uint32_t { kCeNothing = 0, kCeReceived, kCeSent };
 
-struct CeRing {
-  uint8_t *va = nullptr;
-  uint64_t bus = 0;
-  uint32_t entries = 0, words = 0;        // descriptors in the ring, 32-bit words per descriptor
-  uint32_t r0 = 0, r2 = 0;                // the chip's register blocks of this ring
-  uint32_t ringId = 0;
-  uint32_t ours = 0;                      // our own pointer: the next slot we write (producer) or read (the status ring)
-  uint32_t taken = 0;                     // producer rings: the next slot whose completion we have not taken yet
-  volatile uint32_t *theirs = nullptr;    // where the chip writes its own pointer (a byte offset into the ring)
-  uint64_t theirsBus = 0;
-};
-
 // A ring's MSI: vector `vector` written to `address` (0: the ring sends none).
 struct RingIrq {
   uint64_t address = 0;
   uint32_t vector = 0, batch = 0, timerUs = 0;
-};
-
-struct CeBuffer {
-  uint8_t *va = nullptr;
-  uint64_t bus = 0;
-  uint32_t bytes = 0, length = 0;
-  bool busy = false;
 };
 
 constexpr unsigned kCeRxBuffersMax = 64;          // the largest destination ring of kCeHostPipes, less the elements left free
@@ -83,16 +64,6 @@ struct Ce {
 
 namespace cedetail {
 
-inline void put32(uint8_t *at, uint32_t v)
-{
-  for (unsigned i = 0; i < 4; ++i) at[i] = uint8_t(v >> (8 * i));
-}
-inline uint32_t get32(const uint8_t *at)
-{
-  uint32_t v = 0;
-  for (unsigned i = 0; i < 4; ++i) v |= uint32_t(at[i]) << (8 * i);
-  return v;
-}
 // The chip's own pointer, and then the descriptors it points past: the two loads must not be reordered, or a descriptor could
 // be read before the write that filled it (Linux ath12k/hal.c:513 dma_rmb()).
 inline uint32_t load(const volatile uint32_t *at)
@@ -107,30 +78,6 @@ inline void chipWrite(Ce &ce, const ChipIo &io, uint32_t address, uint32_t value
 {
   ++ce.writes;
   io.write(io.ctx, address, value);
-}
-
-// One ring of a pipe, out of the arena: its descriptors and the word the chip writes its pointer into.
-inline bool planRing(CeRing &r, Arena &arena, uint32_t entries, uint32_t words, uint32_t r0, uint32_t r2, uint32_t ringId,
-                     uint8_t *pointers, uint64_t pointersBus, uint32_t &pointerIndex)
-{
-  const uint32_t bytes = entries * words * 4;
-  if (!entries || (entries & (entries - 1)) || entries * words > kCeRingSizeMaxWords) return false;
-  uint64_t bus = 0;
-  uint8_t *va = arenaAlloc(arena, bytes, &bus);
-  if (!va) return false;
-  r.va = va;
-  r.bus = bus;
-  r.entries = entries;
-  r.words = words;
-  r.r0 = r0;
-  r.r2 = r2;
-  r.ringId = ringId;
-  r.ours = 0;
-  r.taken = 0;
-  r.theirs = reinterpret_cast<volatile uint32_t *>(pointers + 4 * pointerIndex);
-  r.theirsBus = pointersBus + 4 * pointerIndex;
-  ++pointerIndex;
-  return true;
 }
 
 // The registers of one ring. A ring the host produces into (the source and the destination rings) tells the chip where to write
@@ -173,15 +120,6 @@ inline void programRing(uint32_t &writes, const ChipIo &io, CeRing &r, bool host
   write(r.r2 + 4, 0);
   write(r.r0 + kRingMisc,
         kRingMiscEnable | (hostProduces ? kRingMiscLoopCountDisable : 0u) | (idleLink ? kRingMiscNoRingId : 0u));
-}
-
-// Both pointers of a ring count 32-bit words, not bytes and not descriptors (the ring's size register counts words too): the
-// slot an index stands for begins at `slot * words` words into the ring. These two turn one into the other.
-inline uint32_t pointerOf(const CeRing &r, uint32_t slot) { return slot * r.words; }
-inline uint32_t slotOf(const CeRing &r, uint32_t pointer)
-{
-  const uint32_t size = r.entries * r.words;
-  return size ? (pointer % size) / r.words : 0;
 }
 
 // How many descriptors the host may still write into a ring it produces into (one element always stays free, as the chip tells

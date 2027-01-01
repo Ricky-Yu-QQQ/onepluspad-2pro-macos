@@ -17,6 +17,7 @@
 #include <stdint.h>
 #include "ErhaiWifiBoard.h"
 #include "WifiWlfwIds.h"
+#include "WifiCeRing.h"
 #if __has_include(<new>)
 #include <new>
 #else
@@ -448,7 +449,6 @@ constexpr CeServiceConfig kCeServices[] = {
 constexpr unsigned kCeServiceCount = sizeof kCeServices / sizeof kCeServices[0];
 // The bases of the ring units in this chip's register map.
 constexpr uint32_t kUnitReo = 0x00a38000, kUnitTcl = 0x00a44000, kUnitWbm = 0x00a34000;
-constexpr uint32_t kUnitCe0Src = 0x01b80000, kUnitCe0Dst = 0x01b81000;
 
 // Level 5's own sizes: the IPC router's buffers, the firmware's memory regions and the QMI message buffer all come out of the same
 // arena as level 4's image, and so do level 8's rings and buffers.
@@ -467,10 +467,6 @@ constexpr uint32_t kDmaWindowBytes = 64u << 20;
 // Each ring has two pointers. The host's own pointer lives in the chip's register space (the R2 group below); the chip's lives in
 // host memory, at an address the host programs into the ring (so no register has to be read to poll).
 // Both pointers of every ring count 32-bit words (so does the size field of its base register), not bytes and not descriptors.
-constexpr uint32_t kCeUnitStride = 0x2000;        // between pipe n's and pipe n+1's source (and destination) unit
-constexpr uint32_t kCeStatusRingBase = 0x58;      // the destination-status ring's register block, in the destination unit
-constexpr uint32_t kCeR2Hp = 0x400, kCeR2Tp = 0x404;             // the host's pointer, in the unit's register block
-constexpr uint32_t kCeStatusR2Hp = 0x408, kCeStatusR2Tp = 0x40c;  // the destination-status ring's, in the destination unit
 constexpr uint32_t kCeDstRingCtrl = 0xb0;         // in the destination unit: the largest buffer the chip may fill (bits 15:0)
 constexpr uint32_t kCeDstRingCtrlMaxLen = 0xffffu;
 // The register block of one ring (R0): base address low at +0, then these offsets. A source-direction ring (the source ring and
@@ -491,20 +487,9 @@ constexpr uint32_t kDpRxIrqEntries = 128, kDpRxIrqUs = 500, kDpTxIrqEntries = 25
 // base_msb: the address's high bits (7:0) and the ring's size in 32-bit words (27:8). id: the ring's identifier (15:8) and the
 // descriptor's size in words (7:0). misc: bit 6 enables the ring, bit 1 switches the loop count off (source rings).
 constexpr uint32_t kRingBaseMsbAddrHi = 0xffu, kRingBaseMsbSizeShift = 8, kRingBaseMsbSizeMask = 0xfffffu;
-constexpr uint32_t kCeRingSizeMaxWords = 0xffffu;   // what a copy-engine ring's size field takes, narrower than the field
 constexpr uint32_t kRingIdEntrySizeMask = 0xffu, kRingIdRingIdShift = 8;
 constexpr uint32_t kRingMiscEnable = 1u << 6, kRingMiscLoopCountDisable = 1u << 1;
 constexpr uint32_t kRingAddrLowMask = 0xffffffffu, kRingAddrHiShift = 32;
-// The ring identifiers this chip gives its copy-engine rings (a destination-direction ring carries its own in its register).
-constexpr uint32_t kRingIdCe0Src = 64, kRingIdCe0Dst = 81, kRingIdCe0DstStatus = 100;
-// A source descriptor is four words, a destination descriptor two, a destination-status descriptor four.
-constexpr uint32_t kCeSrcDescWords = 4, kCeDstDescWords = 2, kCeStatusDescWords = 4;
-// source: word0 address low, word1 address high (7:0) | byte swap (9) | gather (11) | length (31:16), word2 an identifier the
-// status entry carries back (15:0), word3 the ring identifier (27:20) and the loop count (31:28).
-constexpr uint32_t kCeDescAddrHiMask = 0xffu, kCeDescLenShift = 16, kCeDescLenMask = 0xffffu;
-constexpr uint32_t kCeDescMetaMask = 0xffffu, kCeDescRingIdShift = 20;
-// status: word0 length (31:16) and the same flags, word3 the identifier (15:0) the source descriptor carried.
-constexpr uint32_t kCeStatusLenShift = 16, kCeStatusLenMask = 0xffffu;
 // The host's own ring sizes (ours, not the firmware's: the two sides of a pipe are sized independently; the firmware's are the
 // nine entries of kCePipes, which level 5 sends). Only the four pipes the host transport uses are created: 0 and 3 out, 1 and 2
 // in. Every ring is a power of two, as the chip's index arithmetic needs.

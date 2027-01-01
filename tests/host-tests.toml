@@ -358,6 +358,15 @@ c++ -std=c++20 "${flags[@]}" -I"$src" -I"$wifi" -I"$bus" -Idrivers/common/fat -I
 '''
 
 [[test]]
+name = "wifi-ivy-rings"
+paths = ["drivers/board/opd2515/wifi/tests/rings.cpp", "drivers/soc/wifi/Sm8750Wifi/WifiCeRing.h"]
+run = '''
+c++ -std=c++20 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+  -Idrivers/soc/wifi/Sm8750Wifi drivers/board/opd2515/wifi/tests/rings.cpp -o "$OUT/rings"
+"$OUT/rings"
+'''
+
+[[test]]
 name = "wifi-model-firmware"
 paths = ["drivers/soc/wifi/", "tools/build-support/wifi.py", "boards/erhai/board.toml"]
 run = "python3 drivers/soc/wifi/tests/model_firmware.py"
