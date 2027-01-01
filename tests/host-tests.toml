@@ -1412,6 +1412,14 @@ paths = ["tests/build/test_kc_hooks.py", "tools/build-support/kc/kc-hooks.py", "
 run = "python3 tests/build/test_kc_hooks.py"
 
 [[test]]
+name = "board-stock-inputs"
+paths = ["tests/build/test_stock_inputs.py", "tools/stock-inputs.py", "tools/fw-extract-stock-uefi.py",
+         "tools/build", "tools/board.py", "tools/build-support/desktop.py", "tools/build-support/graphics.py",
+         "boards/erhai/board.toml", "boards/erhai/modules.toml", "boards/opd2515/board.toml", "boards/opd2515/modules.toml",
+         "drivers/board/erhai/gpu/StockFirmware.h", "drivers/board/opd2515/gpu/StockFirmware.h", "userland/firmware-loader/"]
+run = "python3 -m unittest tests/build/test_stock_inputs.py"
+
+[[test]]
 name = "board-kernel-platform"
 paths = ["tests/build/test_soc.py", "drivers/soc/adsp/compile.py", "drivers/board/opd2515/touch/compile.py", "tools/build", "tools/board.py", "tools/build-support/drivers.py", "tools/build-support/kernel.py", "tools/build-support/audio.py", "tools/build-support/rotate.py", "drivers/soc/sensors/board-header.py", "drivers/soc/sensors/Sm8750Sensors/SensorsPolicy.h", "boards/opd2515/", "boards/erhai/board.toml"]
 run = "python3 tests/build/test_soc.py"
