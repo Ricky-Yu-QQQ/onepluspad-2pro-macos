@@ -1277,7 +1277,32 @@ def graphics_version(*, image=''):
                        REPO / 'tools/build-support/graphics.py', REPO / 'userland/firmware-loader', REPO / 'userland/metal-probe')
 
 
+def check_graphics_target():
+    """TurnipMetal builds a single GPU. Check the source before accepting even a cached bundle."""
+    # Erhai GpuInputs.h and alorMesaProfile. This is the literal declaration format of the
+    # pinned shader_abi.h. The compiler, built-ins and kernel client all use shader::chipID.
+    soc = board_files()['SOC']
+    required = {'sm8750': 0x44050001, 'sm8845': 0x44030a20}.get(soc)
+    if required is None:
+        sys.exit(f'No Metal target for {soc}')
+    local = turnipmetal()['LOCAL']
+    if not local:
+        if soc == 'sm8750':
+            return  # The shared lock pins the original 830 sources.
+        sys.exit(f'{soc} graphics requires --turnipmetal DIR targeting {required:#x}')
+    header = Path(local) / 'shader_abi.h'
+    if not header.is_file():
+        sys.exit(f'--turnipmetal: missing {header}')
+    body = re.sub(r'/\*.*?\*/|//[^\n]*', '', header.read_text(), flags=re.S)
+    ids = re.findall(r'^\s*constexpr\s+uint32_t\s+chipID\s*=\s*(0[xX][\da-fA-F]+)[uU]?\s*;', body, re.M)
+    if len(ids) != 1 or re.search(r'^\s*#\s*if', body, re.M):
+        sys.exit(f'Expected a single unconditional chipID in {header}')
+    if int(ids[0], 16) != required:
+        sys.exit(f'{soc} graphics requires {required:#x}, but {header} targets {ids[0]}')
+
+
 def graphics(output, inputs):
+    check_graphics_target()
     directory = output / 'graphics'
     items = [(name, directory / name) for name in ('TurnipMetal.bundle', 'adreno-firmware', 'erhai-metal-probe')]
     stamp = output / 'graphics.inputs.sha256'
@@ -1584,7 +1609,7 @@ def main():
     parser.add_argument('--dist', type=Path, help='prebuilt: output directory for prebuilt release archives and manifest')
     parser.add_argument('--dry-run', action='store_true', help='bundle: print the steps without running them')
     args = parser.parse_args()
-    offline = ('hardware', 'kernel', 'kernel-update', 'drivers', 'collection', 'firmware')
+    offline = ('hardware', 'kernel', 'kernel-update', 'drivers', 'collection', 'firmware', 'graphics')
     if layout_mod is None and (args.target not in offline or args.persistent_data or args.esp):
         parser.error(f'{args.target} needs a board with an installer layout')
     if args.target != 'hardware' and args.inputs is None:

@@ -242,6 +242,54 @@ class PlatformBuild(unittest.TestCase):
             gop.write_text(gop.read_text().replace('framebuffer-stride = 13568', 'framebuffer-stride = 13632'))
             self.assertNotEqual(key(), original)
 
+    def test_graphics_checks_chip_before_accepting_cached_products(self):
+        source = self.root / 'metal'
+        subprocess.run(['git', 'init', '-q', source], check=True)
+        (source / 'gpu_abi.h').touch()
+        header = source / 'shader_abi.h'
+        out = self.root / 'out'
+        (out / 'graphics/TurnipMetal.bundle').mkdir(parents=True)
+        for name in ('adreno-firmware', 'erhai-metal-probe'):
+            (out / 'graphics' / name).write_bytes(b'fixture')
+        stamp = out / 'graphics.inputs.sha256'
+        main = self.build['main']
+
+        def invoke(board, local=True, cached=True):
+            cli = ['build', 'graphics', '--board-dir', str(board), '--inputs', str(self.root), '--output', str(out)]
+            with patch.dict(os.environ, BOARD_DIR=str(board)), patch.object(sys, 'argv', cli), \
+                    patch.object(sys, 'platform', 'linux'), patch.dict(main.__globals__, graphics_image=self.fail):
+                os.environ.pop('TURNIPMETAL_DIR', None)
+                if local:
+                    cli.extend(['--turnipmetal', str(source)])
+                    os.environ['TURNIPMETAL_DIR'] = str(source)
+                if cached:
+                    stamp.write_text(self.build['graphics_version']() + '\nprebuilt')
+                else:
+                    stamp.unlink(missing_ok=True)
+                # Only the CLI should select the sources.
+                os.environ.pop('TURNIPMETAL_DIR', None)
+                os.environ.pop('BOARD_DIR', None)
+                main()
+
+        erhai = ROOT / 'boards/erhai'
+        invoke(erhai, local=False)
+        for cached in (True, False):
+            with self.assertRaisesRegex(SystemExit, '--turnipmetal.*0x44030a20'):
+                invoke(IVY, local=False, cached=cached)
+        with self.assertRaisesRegex(SystemExit, 'shader_abi.h'):
+            invoke(IVY)
+        for board, other, chip, wrong in ((IVY, erhai, '0x44030a20', '0x44050001'),
+                                          (erhai, IVY, '0x44050001', '0x44030a20')):
+            literal = f'constexpr uint32_t chipID = {chip};\n'
+            header.write_text(f'namespace shader {{\n{literal}}}\n')
+            invoke(board)
+            with self.assertRaisesRegex(SystemExit, f'{wrong}.*{chip}'):
+                invoke(other)
+            for bad in ('', literal * 2, f'/*\n{literal}*/', f'#if 0\n{literal}#endif'):
+                header.write_text(bad)
+                with self.assertRaisesRegex(SystemExit, 'chipID'):
+                    invoke(board)
+
     def test_compile_only_cli(self):
         cli = [sys.executable, ROOT / 'tools/build', '--board-dir', IVY, '--output', self.root]
         inputs = ['--inputs', self.root]
@@ -249,10 +297,13 @@ class PlatformBuild(unittest.TestCase):
                                (['collection', *inputs, '--persistent-data'], 'installer'),
                                (['firmware', *inputs, '--esp'], 'installer'), (['firmware'], '--inputs'),
                                (['prebuilt', *inputs], 'installer'), (['bundle', *inputs], 'installer'),
+                               (['desktop', *inputs], 'installer'), (['graphics'], '--inputs'),
+                               (['graphics', *inputs, '--esp'], 'installer'),
+                               (['graphics', *inputs, '--persistent-data'], 'installer'),
                                (['hardware', '--output', ROOT], 'outside')]:
             result = subprocess.run([*cli, *argv], text=True, capture_output=True)
             self.assertEqual(result.returncode, 2, result.stderr)
-            self.assertIn(expected, result.stderr)
+            self.assertIn(expected, result.stderr.splitlines()[-1])
         subprocess.run([*cli, 'kernel', '--help'], stdout=subprocess.DEVNULL, check=True)
         main = self.build['main']
         for target, function, extra in [('kernel', 'build_kernel_fresh', ()), ('kernel-update', 'update_kernel', ()),
