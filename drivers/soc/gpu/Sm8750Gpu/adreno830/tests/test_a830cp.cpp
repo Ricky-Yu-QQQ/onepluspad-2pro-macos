@@ -581,7 +581,10 @@ int main()
         CHECK(cp.readPipe(2,0x84f,&value)==kIOReturnSuccess && value==0x8e09 && m.aperture==0);
         for(auto offset:{0x8b3u,0x8b7u,0x8b9u,0x84fu,0x900u,0x901u,0x902u,0x904u,0x905u,0x906u})
             CHECK(cp.readPipe(1,offset,&value)==kIOReturnSuccess && m.aperture==0);
+        m.writes.clear();
         cp.writePipe(1,0x8e09,expectedGmem);
+        const auto writes=withoutAperture();
+        CHECK(sameSequence(writes,{{0x8e09,expectedGmem,1}}) && writes[0].secure);
         CHECK(m.piped.count({1u,0x8e09u})==0 && m.aperture==0 && m.locks==m.unlocks);
         ++cases;
     }
