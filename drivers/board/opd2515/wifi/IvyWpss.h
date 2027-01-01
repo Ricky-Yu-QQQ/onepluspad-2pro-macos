@@ -50,7 +50,8 @@ struct Wpss {
 // alor-wcn7750.dtsi:143 and OPPO ICNSS2 main.c:94,1454–1490,6267–6269,6756, qmi.c:839–842,894–896,1206–1222.
 // A.32 modem FAT file names and byte counts. These checks select files, they do not authenticate their contents.
 struct Files {
-    FatFile regdb, bdf, phy, aux;
+    static constexpr uint32_t phyBytes = 283276, auxBytes = 53672;
+    FatFile regdb, bdf, phy, aux, trace;
 
     bool open(FatVolume &volume, uint32_t board, bool needsAux) {
         *this = {};
@@ -68,8 +69,10 @@ struct Files {
         };
         if (!file(path, files.bdf, 125420) ||
             !file("image/wcn7750/regdb.bin", files.regdb, 24278, true) ||
-            !file("image/wcn7750/phy_ucode.elf", files.phy, 283276) ||
-            (needsAux && !file("image/wcn7750/aux_ucode.elf", files.aux, 53672))) return false;
+            !file("image/wcn7750/phy_ucode.elf", files.phy, phyBytes) ||
+            (needsAux && !file("image/wcn7750/aux_ucode.elf", files.aux, auxBytes)) ||
+            // Non-debug ICNSS2 qmi.c:55–65,1536–1550. No debug config fallback.
+            !file("image/wcn7750/qdss_trace_config_perf_v1.cfg", files.trace, 4702, true)) return false;
         *this = files;
         return true;
     }
