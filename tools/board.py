@@ -2,9 +2,9 @@
 """The board a build is for: boards/erhai, or the directory tools/build --board-dir names. All other code takes the
 paths of the board's files, its parameters and its driver modules from here.
 
-A board directory holds board.toml, gop.toml, one device tree source (.dts), status-profile.json5 and modules.toml,
-which says where the board's drivers, vendor firmware and pins are and which drivers it has. A uefi.patch there is
-applied over firmware/erhai/uefi-erhai.patch."""
+A board directory holds board.toml, gop.toml (omitted for [display.survey]), one device tree source (.dts),
+status-profile.json5 for the status app and modules.toml, which says where the board's drivers, vendor firmware
+and pins are and which drivers it has. A uefi.patch there is applied over firmware/erhai/uefi-erhai.patch."""
 import os
 import re
 from pathlib import Path

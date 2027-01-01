@@ -314,8 +314,14 @@ def board_driver_version(group):
 
 
 def display_version():
-    spec = [board()['display'], board()['adt']['product']['string']['product-name'], display_abi_version(), turnipmetal()['version']()]
-    return driver_key('display', spec, REPO / 'drivers/soc/display', REPO / 'userland/gop-shot/GopShot.h', board_files()['GOP'],
+    profile = board_files()
+    cfg, gop = profile['CONFIG'], profile['GOP']
+    display = cfg['display']
+    if 'survey' in display and gop.exists():
+        raise ValueError('[display.survey] requires a board without gop.toml')
+    inputs = () if 'survey' in display else (gop,)
+    spec = [display, cfg['adt']['product']['string']['product-name'], display_abi_version(), turnipmetal()['version']()]
+    return driver_key('display', spec, REPO / 'drivers/soc/display', REPO / 'userland/gop-shot/GopShot.h', *inputs,
                       REPO / 'drivers/soc/frametrace/FrameTrace.h', REPO / 'drivers/soc/gpu/GpuFrame.h')
 
 

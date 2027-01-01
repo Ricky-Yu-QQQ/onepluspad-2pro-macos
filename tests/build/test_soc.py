@@ -222,6 +222,26 @@ class PlatformBuild(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'display.survey'):
             generate(board)
 
+    def test_external_display_key_tracks_the_scanout_source(self):
+        key = self.build['display_version']
+        with patch.dict(os.environ, BOARD_DIR=str(self.board)):
+            board = self.board / 'board.toml'
+            original = key()
+            board.write_text(board.read_text().replace('stride = 6720', 'stride = 6784'))
+            self.assertNotEqual(key(), original)
+            gop = self.board / 'gop.toml'
+            gop.touch()
+            with self.assertRaisesRegex(ValueError, 'display.survey'):
+                key()
+
+        erhai = self.root / 'erhai'
+        shutil.copytree(ROOT / 'boards/erhai', erhai)
+        with patch.dict(os.environ, BOARD_DIR=str(erhai)):
+            gop = erhai / 'gop.toml'
+            original = key()
+            gop.write_text(gop.read_text().replace('framebuffer-stride = 13568', 'framebuffer-stride = 13632'))
+            self.assertNotEqual(key(), original)
+
     def test_compile_only_cli(self):
         cli = [sys.executable, ROOT / 'tools/build', '--board-dir', IVY, '--output', self.root]
         inputs = ['--inputs', self.root]
