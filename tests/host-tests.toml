@@ -1593,7 +1593,10 @@ paths = ["drivers/soc/display/", "pins/turnipmetal.lock.toml", "tools/build-supp
 needs = ["TURNIPMETAL"]
 run = '''
 t=$(tools/build-support/turnipmetal.py "$OUT")
-TURNIPMETAL_SOURCE="$t" bash drivers/soc/display/tests/run-host.sh
+# A root -I can shadow libc++ <version> with TurnipMetal's VERSION on case-insensitive hosts.
+mkdir -p "$OUT/gop-include"
+cp "$t/SurfacePixels.h" "$OUT/gop-include/"
+TURNIPMETAL_SOURCE="$OUT/gop-include" bash drivers/soc/display/tests/run-host.sh
 '''
 
 [[test]]
