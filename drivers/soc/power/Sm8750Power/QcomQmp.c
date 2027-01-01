@@ -17,6 +17,7 @@
 #define D_MCORE_SIZE 13
 #define D_MCORE_OFFSET 14
 #define UP 0x0000ffffu
+#define DOWN 0xffff0000u
 
 static void barrier(void)
 {
@@ -89,14 +90,21 @@ int qcom_qmp_send(QcomQmp *q, const char *text)
     for (unsigned i = 0; i < QCOM_QMP_MESSAGE / 4; ++i) r[q->box / 4 + 1 + i] = words[i];
     barrier();
     r[q->box / 4] = QCOM_QMP_MESSAGE;
+    (void)r[q->box / 4];  /* qcom_aoss.c: read back the length before the doorbell */
     kick(q);
     return q->state = QcomQmpSending;
 }
 
 void qcom_qmp_abandon(QcomQmp *q)
 {
-    if (q->state != QcomQmpSending) return;
-    q->ram[q->box / 4] = 0;
-    barrier();
-    q->state = QcomQmpOpen;
+    if (q->state == QcomQmpSending) {
+        q->ram[q->box / 4] = 0;
+        barrier();
+        q->state = QcomQmpOpen;
+    } else if (q->state >= QcomQmpLinkWait && q->state <= QcomQmpAckWait) {
+        if (q->state != QcomQmpLinkWait) q->ram[D_MCORE_CH] = DOWN;
+        q->ram[D_MCORE_LINK] = DOWN;
+        kick(q);
+        q->state = QcomQmpIdle;
+    }
 }

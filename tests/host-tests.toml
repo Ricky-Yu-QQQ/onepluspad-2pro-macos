@@ -896,6 +896,17 @@ paths = ["drivers/soc/power/Sm8750Power/ChargeContract.h", "drivers/soc/power/Sm
 run = "c++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Idrivers/soc/power/Sm8750Power -Idrivers/common/include drivers/soc/power/Sm8750Power/tests/contract_init_host.cpp -o $OUT/t && $OUT/t"
 
 [[test]]
+name = "adsp-qmp"
+paths = ["drivers/soc/power/Sm8750Power/", "drivers/common/include/Sm8750ScmLock.h"]
+run = '''
+src=drivers/soc/power/Sm8750Power
+flags=(-Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I"$src" -Idrivers/common/include)
+cc -std=c17 "${flags[@]}" -c "$src/QcomQmp.c" -o "$OUT/q.o"
+c++ -std=c++17 "${flags[@]}" "$src/tests/qmp_host.cpp" "$OUT/q.o" -o "$OUT/t"
+"$OUT/t"
+'''
+
+[[test]]
 name = "adsp-edges"
 paths = ["drivers/soc/power/Sm8750Power/"]
 run = '''

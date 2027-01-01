@@ -38,7 +38,7 @@ void qcom_qmp_init(QcomQmp *q, volatile uint32_t *ram, uint32_t ram_bytes, void 
 int qcom_qmp_step(QcomQmp *q);
 /* Puts a message in the mailbox once the channel is open (QcomQmpSending), QcomQmpBusy otherwise. */
 int qcom_qmp_send(QcomQmp *q, const char *text);
-/* Gives up a send the AOP did not take before the owner's deadline: the mailbox is cleared. */
+/* Withdraw only the current handshake or pending send at its deadline. */
 void qcom_qmp_abandon(QcomQmp *q);
 
 #ifdef __cplusplus

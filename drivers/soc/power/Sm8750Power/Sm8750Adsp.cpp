@@ -46,6 +46,7 @@ IOReturn armcpu_spi_attach(uint32_t intid, bool edge, void (*handler)(void *), v
                            uint32_t *readback, uint64_t *router);
 IOReturn armcpu_spi_set_enabled(uint32_t intid, bool enabled);
 void sm8750_rpmh_adsp_handover(void);
+extern volatile uint32_t sm8750_aoss_qmp_owner;
 uint32_t sm8750_soccp_dstate(void);
 int sm8750_sdam_read8(uint16_t ppid, uint8_t reg, uint8_t *val);
 int sm8750_sdam_write8(uint16_t ppid, uint8_t reg, uint8_t val);
@@ -63,6 +64,7 @@ kern_return_t sm8750_rpmh_proxy_arc(uint32_t voter, uint32_t addr, uint32_t leve
 #include <arm64/sm8750_ipcc.h>
 }
 
+#include "AdspQmp.h"
 #include "AdspDoorbells.h"
 #include "AdspEdges.h"
 #if defined(XNU_SOC_SM8845)
@@ -137,7 +139,6 @@ Window gSmemW, gMutex, gIpcc, gAoss;
 QcomSmem gSmem;
 QcomSmemPartition gPart;
 QcomSmp2p gP2p;
-QcomQmp gQmp;
 AdspEdges gEdges;
 volatile uint32_t gPending;
 bool gDoorbellsOn;
@@ -726,7 +727,6 @@ void serviceGlink() {
     if (gEdges.dspChannelUp() && gStage >= Sm8750AdspGlink && gStage < Sm8750AdspChannelUp) stage(Sm8750AdspChannelUp);
 }
 void service(uint32_t bits) {
-    if ((bits & kEvAop) && gQmp.ram) qcom_qmp_step(&gQmp);
     if (bits & (kEvSmp2p | kEvGlink | kEvSend)) {
         serviceSmp2p();
         watchSoccp();
@@ -746,6 +746,19 @@ template <typename F> bool waitUntil(uint32_t ms, F done) {
         service(waitEvents((uint32_t)(left / 1000000) + 1));
     }
     return true;
+}
+
+int loadState(const char *message) {
+    QcomQmp q;
+    qcom_qmp_init(&q, reinterpret_cast<volatile uint32_t *>(gAoss.va), 0x400, kickAop, nullptr);
+    const auto waitFree = [](volatile uint32_t *owner) {
+        if (assert_wait((event_t)(uintptr_t)owner, THREAD_UNINT) != THREAD_WAITING) return;
+        if (!__atomic_load_n(owner, __ATOMIC_ACQUIRE)) clear_wait(current_thread(), THREAD_AWAKENED);
+        else thread_block(THREAD_CONTINUE_NULL);
+    };
+    return adspQmpMessage(q, message, &sm8750_aoss_qmp_owner, waitFree,
+        [](volatile uint32_t *owner) { thread_wakeup_prim((event_t)(uintptr_t)owner, FALSE, THREAD_AWAKENED); },
+        [](uint32_t ms, auto done) { return waitUntil(ms, done); });
 }
 
 // ---- client glue (DSP thread side) ----
@@ -916,18 +929,8 @@ bool start() {
     stage(Sm8750AdspDoorbells);
 
     begin(Sm8750AdspLoadState, "AOSS QMP 0xc300000: open, then {class: image, res: load_state, name: adsp, val: on}");
-    qcom_qmp_init(&gQmp, reinterpret_cast<volatile uint32_t *>(gAoss.va), 0x400, kickAop, nullptr);
-    for (int phase = 0; phase < 4 && qcom_qmp_step(&gQmp) > 0 && gQmp.state != QcomQmpOpen; ++phase) {
-        waitUntil(1000, [] {return qcom_qmp_step(&gQmp) == QcomQmpOpen || gQmp.state < 0;});
-        say("qmp: state %d after phase %d", gQmp.state, phase);
-    }
-    if (gQmp.state != QcomQmpOpen) {fail(Sm8750AdspLoadState, gQmp.state); release(dtb); release(adsp); return false;}
-    say("qmp: open; sending load_state");
-    qcom_qmp_send(&gQmp, "{class: image, res: load_state, name: adsp, val: on}");
-    if (!waitUntil(1000, [] {return qcom_qmp_step(&gQmp) == QcomQmpOpen;})) {
-        qcom_qmp_abandon(&gQmp);
-        fail(Sm8750AdspLoadState, -60); release(dtb); release(adsp); return false;
-    }
+    rc = loadState("{class: image, res: load_state, name: adsp, val: on}");
+    if (rc) {fail(Sm8750AdspLoadState, rc); release(dtb); release(adsp); return false;}
     say("qmp: the AOP took the message");
     stage(Sm8750AdspLoadState);
 
