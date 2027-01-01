@@ -906,7 +906,7 @@ def firmware_version(esp):
         paths += ['tools/uefi-ufs-stage.py', 'drivers/soc/ufs/Erhai.h', 'drivers/soc/ufs/SmmuTakeover.h',
                   'drivers/common/smmu/SmmuAsid.h', 'drivers/common/smmu/AlorSmmu.h', 'firmware/ufs-loader']
     touch_firmware = board['GROUPS']['touch']['firmware'] if 'touch' in board_cfg else []
-    return product_key([esp, PIN['container'], fw_board], board['FIRMWARE'] / 'SecParti.cfg', board['DTS'],
+    return product_key([esp, PIN['container'], fw_board], board['SECPART'], board['DTS'],
                        *(board['FIRMWARE'] / name for name in touch_firmware),
                        *board['UEFI_PATCHES'], *(REPO / path for path in paths))
 
@@ -928,6 +928,10 @@ def build_firmware(output, inputs, src, esp):
         [(output / 'UniXNU.efi', 'AARCH64/UniXNU.efi'),
          (output / 'Ext4Dxe.efi', 'AARCH64/Ext4Dxe.efi')] if esp else []
     )
+    board = board_files()
+    secpart = board['SECPART']
+    if not secpart.is_file() or digest(secpart) != board['CONFIG']['boot']['firmware']['secpart_sha256']:
+        sys.exit(f'Bundled UEFI configuration differs from the board configuration: {secpart}')
     version = firmware_version(esp)
     stamp = fd.with_suffix('.inputs.sha256')
     if all(path.is_file() for path, _ in products) and stamp.is_file() and stamp.read_text() == version:
@@ -942,10 +946,6 @@ def build_firmware(output, inputs, src, esp):
         print(*(path for path, _ in products), sep='\n')
         return
     lock = tomllib.loads((REPO / 'pins/firmware.lock.toml').read_text())
-    board = board_files()
-    secpart = board['FIRMWARE'] / 'SecParti.cfg'
-    if digest(secpart) != board['CONFIG']['boot']['firmware']['secpart_sha256']:
-        sys.exit(f'Bundled UEFI configuration differs from the board configuration: {secpart}')
     uefi = inputs / 'git/uefi'
     if not uefi.is_dir() or any(
             subprocess.run(['git', '-C', uefi / tree['path'], 'cat-file', '-e', tree['commit'] + '^{commit}'],
@@ -1578,8 +1578,8 @@ def main():
     parser.add_argument('--dist', type=Path, help='prebuilt: output directory for prebuilt release archives and manifest')
     parser.add_argument('--dry-run', action='store_true', help='bundle: print the steps without running them')
     args = parser.parse_args()
-    if layout_mod is None and (args.target not in ('hardware', 'kernel', 'kernel-update', 'drivers', 'collection')
-                               or args.persistent_data):
+    offline = ('hardware', 'kernel', 'kernel-update', 'drivers', 'collection', 'firmware')
+    if layout_mod is None and (args.target not in offline or args.persistent_data or args.esp):
         parser.error(f'{args.target} needs a board with an installer layout')
     if args.target != 'hardware' and args.inputs is None:
         parser.error('--inputs is required except for hardware')

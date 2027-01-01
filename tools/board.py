@@ -22,6 +22,7 @@ ESP_NAME = 'macos_esp'
 LINUX_ROOTFS_NAME = 'linux_rootfs'
 _manifest = tomllib.loads((DIR / 'modules.toml').read_text())
 DRIVERS, FIRMWARE, PINS = (Path(os.path.normpath(DIR / _manifest[name])) for name in ('drivers', 'firmware', 'pins'))
+SECPART = Path(os.path.normpath(DIR / _manifest['secpart'])) if 'secpart' in _manifest else FIRMWARE / 'SecParti.cfg'
 MODULES = tuple(_manifest['modules'])   # what the kernel collection links, in this order
 GROUPS = _manifest['group']             # {directory of DRIVERS: what its compile.py builds and what it includes}
 

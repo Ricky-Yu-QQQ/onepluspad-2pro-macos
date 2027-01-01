@@ -2,6 +2,8 @@
 # For local link checks only. Storage imports thermal, which in turn imports the GPU.
 drivers = "../../drivers/board/opd2515"
 firmware = "../../firmware/vendor/opd2515"
+# Byte-identical to OPD2515 CN01 16.0.8.310. Only this input is shared, subject to our board's SHA-256.
+secpart = "../../firmware/vendor/erhai/SecParti.cfg"
 pins = "../../pins"
 modules = [
     "ARMPlatformStandIn", "Sm8750Gpu", "Sm8750Thermal", "NativeUfs", "NativeRamBlock",

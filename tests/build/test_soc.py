@@ -31,13 +31,43 @@ class PlatformBuild(unittest.TestCase):
         self.kernel.write_bytes(b'other build')
         self.stamp = self.kernel.with_name('kernel.inputs.sha256')
 
+    def local_secpart(self):
+        modules = self.board / 'modules.toml'
+        modules.write_text(modules.read_text().replace('../../firmware/vendor/erhai/SecParti.cfg', './stock.cfg'))
+        return self.board / 'stock.cfg'
+
+    def test_verified_secpart_precedes_firmware_cache(self):
+        with patch.dict(os.environ, BOARD_DIR=str(IVY)):
+            board = self.build['board_files']()
+            self.assertEqual(board['SECPART'], ROOT / 'firmware/vendor/erhai/SecParti.cfg')
+            self.assertEqual(self.build['digest'](board['SECPART']), board['CONFIG']['boot']['firmware']['secpart_sha256'])
+            self.assertEqual(board['FIRMWARE'], ROOT / 'firmware/vendor/opd2515')
+        local = self.local_secpart()
+        output = self.root / 'output'
+        output.mkdir()
+        fd = output / 'erhai.fd'
+        fd.write_bytes(b'cached')
+        stamp = fd.with_suffix('.inputs.sha256')
+        pc = self.build['product_cache_tools']()
+        with patch.dict(os.environ, BOARD_DIR=str(self.board)):
+            for remove in (True, False):
+                local.write_bytes(board['SECPART'].read_bytes() if remove else b'modified')
+                key = self.build['firmware_version'](False)
+                if remove:
+                    local.unlink()
+                stamp.write_text(key)
+                pc['store_tree'](pc['resolve'](self.root), 'firmware', key, [(fd.name, fd)])
+                for stamped in (True, False):
+                    if not stamped:
+                        stamp.unlink()
+                    with self.assertRaisesRegex(SystemExit, 'stock.cfg'):
+                        self.build['firmware'](output, self.root)
+                    self.assertEqual(fd.read_bytes(), b'cached')
+
     def test_menu_inputs_are_from_one_board(self):
         toml = self.board / 'board.toml'
         source = toml.read_text()
-        modules = self.board / 'modules.toml'
-        modules.write_text(modules.read_text().replace('../../firmware/vendor/opd2515', './vendor'))
-        (self.board / 'vendor').mkdir()
-        (self.board / 'vendor/SecParti.cfg').write_bytes(b'fixture')
+        self.local_secpart().write_bytes(b'fixture')
         stage = ROOT / 'tools/boot-stage-darwin.py'
         render = runpy.run_path(str(stage))['render_boot_board_header']
         firmware = self.build['firmware_version']
@@ -184,6 +214,7 @@ class PlatformBuild(unittest.TestCase):
         inputs = ['--inputs', self.root]
         for argv, expected in [(['kernel'], '--inputs'), (['boot', *inputs], 'installer'),
                                (['collection', *inputs, '--persistent-data'], 'installer'),
+                               (['firmware', *inputs, '--esp'], 'installer'), (['firmware'], '--inputs'),
                                (['prebuilt', *inputs], 'installer'), (['bundle', *inputs], 'installer'),
                                (['hardware', '--output', ROOT], 'outside')]:
             result = subprocess.run([*cli, *argv], text=True, capture_output=True)
@@ -191,7 +222,8 @@ class PlatformBuild(unittest.TestCase):
             self.assertIn(expected, result.stderr)
         subprocess.run([*cli, 'kernel', '--help'], stdout=subprocess.DEVNULL, check=True)
         main = self.build['main']
-        for target, function in [('kernel', 'build_kernel_fresh'), ('kernel-update', 'update_kernel')]:
+        for target, function, extra in [('kernel', 'build_kernel_fresh', ()), ('kernel-update', 'update_kernel', ()),
+                                        ('firmware', 'firmware', (False,))]:
             destination = self.root / target
             cmd = ['build', target, '--board-dir', str(IVY), '--output', str(destination), '--inputs', str(self.root)]
             run = unittest.mock.Mock()
@@ -199,7 +231,7 @@ class PlatformBuild(unittest.TestCase):
                     patch.dict(main.__globals__, {function: run}):
                 main()
                 self.assertEqual(self.build['board_files']()['DIR'], IVY)
-                run.assert_called_once_with(destination, self.root)
+                run.assert_called_once_with(destination, self.root, *extra)
 
     def test_same_sdam_different_soc(self):
         with patch.dict(os.environ, BOARD_DIR=str(self.board)):
