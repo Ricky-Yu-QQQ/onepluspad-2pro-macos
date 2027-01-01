@@ -448,7 +448,7 @@ bool rails(const char *first, Sm8750CmdDbArc &a, const char *second, Sm8750CmdDb
     return found;
 }
 Sm8750CmdDbArc gLcx, gLmx;
-bool gVoted;
+AdspProxy gProxy;
 
 // Apps RSC DRV-2 writes go through XNU's unified RPMh transport (sm8750_rpmh_write_batch).
 int writeBatch(const uint32_t *addresses, const uint32_t *values, unsigned count, const char *why) {
@@ -494,10 +494,10 @@ template <typename F> bool secure(const char *what, F call) {
         r.busy, (unsigned long long)us);
     return status == Sm8750ScmOk;
 }
-void shutdownPas(uint32_t pas) {
+bool shutdownPas(uint32_t pas) {
     char what[32];
     snprintf(what, sizeof what, "PAS %u shutdown", pas);
-    secure(what, [&](Sm8750SmcResult *out) { return Sm8750ScmPasShutdown(&gScm, pas, out); });
+    return secure(what, [&](Sm8750SmcResult *out) { return Sm8750ScmPasShutdown(&gScm, pas, out); });
 }
 
 void cleanToPoc(const void *start, size_t length) {
@@ -515,13 +515,14 @@ struct Image {  // plain data, zero at start: the two live in static storage (a 
     uint64_t size;
     QcomMdtImage mdt;
     IOBufferMemoryDescriptor *meta;
+    uint32_t pas;  // set only after PAS init_image succeeds
 };
 Image gDtbImage, gAdspImage;
 int fileRead(void *context, uint64_t offset, void *to, size_t length) {return sm8750_fw_read(context, offset, to, length);}
 void release(Image &image) {
     if (image.file) sm8750_fw_close(image.file);
     if (image.meta) image.meta->release();
-    image.file = nullptr; image.meta = nullptr;
+    image.file = nullptr; image.meta = nullptr; image.pas = 0;
 }
 int openImage(Image &image, const char *name) {
     int rc = sm8750_fw_open(name, &image.file, &image.size);
@@ -600,19 +601,20 @@ int startImageHeld(Image &image, const char *name, uint32_t pas, uint64_t base, 
     char what[64];
     uint64_t phys = 0;
     int rc;
+    beginOf(firstStep, 0, name);
     if (!size || base % 4096 || size % 4096 || qcom_mdt_span(&image.mdt) > size) return -22;
     for (uint64_t off = 0; off < size; off += 4096) {
         if (!pmap_valid_address(base + off)) continue;
         say("refusing firmware write to XNU-managed page %#llx", (unsigned long long)(base + off));
         return -22;
     }
-    beginOf(firstStep, 0, name);
     if ((rc = prepareMetadata(image, &phys))) return rc;
 
     stageOf(firstStep, 0);
     beginOf(firstStep, 1, name);
     snprintf(what, sizeof what, "PAS init_image (%s, PAS %u)", name, pas);
     if (!secure(what, [&](Sm8750SmcResult *r) {return Sm8750ScmPasInitImage(&gScm, pas, phys, r);})) return -1;
+    image.pas = pas;
     stageOf(firstStep, 1);
     if (image.mdt.relocatable) {
         beginOf(firstStep, 2, name);
@@ -641,7 +643,6 @@ int startImage(Image &image, const char *name, uint32_t pas, uint64_t base, uint
 
 // ---- events ----
 uint32_t gSlave;
-bool gHandedOver;
 uint32_t gSlaveChanges, gHandoverAgain;
 void serviceSmp2p() {
     if (!gP2p.out) return;
@@ -663,13 +664,12 @@ void serviceSmp2p() {
         noteCrash();
     }
     if ((changed & ~value & kReady) && gStage >= Sm8750AdspReady) say("the DSP is no longer ready (slave-kernel %#x)", value);
-    if ((changed & value & kHandover) && gHandedOver && ++gHandoverAgain <= 3)
+    if ((changed & value & kHandover) && gProxy.phase == AdspProxy::HandedOver && ++gHandoverAgain <= 3)
         say("handover raised again (%u; a DSP power collapse): ignored, it is one-shot per DSP boot", gHandoverAgain);
-    if ((value & kHandover) && !gHandedOver) {
-        gHandedOver = true;
+    if ((value & kHandover) && gProxy.handover()) {
         sm8750_rpmh_adsp_handover();
         say("handover: the DSP holds its own votes now");
-        if (gVoted) {vote(0, 0, "proxy votes off at handover"); gVoted = false;}
+        vote(0, 0, "proxy votes off at handover");
     }
 }
 void logReplyExpiredDiag(uint32_t opcode, uint32_t token, uint32_t port) {
@@ -745,7 +745,7 @@ template <typename F> bool waitUntil(uint32_t ms, F done) {
     return true;
 }
 
-int loadState(const char *message) {
+int loadState(bool on) {
     QcomQmp q;
     qcom_qmp_init(&q, reinterpret_cast<volatile uint32_t *>(gAoss.va), 0x400, kickAop, nullptr);
     const auto waitFree = [](volatile uint32_t *owner) {
@@ -753,7 +753,7 @@ int loadState(const char *message) {
         if (!__atomic_load_n(owner, __ATOMIC_ACQUIRE)) clear_wait(current_thread(), THREAD_AWAKENED);
         else thread_block(THREAD_CONTINUE_NULL);
     };
-    return adspQmpMessage(q, message, &sm8750_aoss_qmp_owner, waitFree,
+    return adspQmpMessage(q, adspLoadMessage(on), &sm8750_aoss_qmp_owner, waitFree,
         [](volatile uint32_t *owner) { thread_wakeup_prim((event_t)(uintptr_t)owner, FALSE, THREAD_AWAKENED); },
         [](uint32_t ms, auto done) { return waitUntil(ms, done); });
 }
@@ -893,15 +893,6 @@ int openFirmware(Image &dtb, Image &adsp, const char *&name) {
     }
 }
 
-void shutdownDsp(bool dtb, bool adsp) {
-    if (adsp) shutdownPas(kPasAdsp);
-    if (dtb) shutdownPas(kPasDtb);
-}
-
-void dropVotes() {
-    if (gVoted) {vote(0, 0, "proxy votes off after a failure"); gVoted = false;}
-}
-
 bool start() {
     const char *name = "";
     Image &dtb = gDtbImage, &adsp = gAdspImage;
@@ -926,52 +917,47 @@ bool start() {
     stage(Sm8750AdspDoorbells);
 
     begin(Sm8750AdspLoadState, "AOSS QMP 0xc300000: open, then {class: image, res: load_state, name: adsp, val: on}");
-    rc = loadState("{class: image, res: load_state, name: adsp, val: on}");
+    rc = loadState(true);
     if (rc) {fail(Sm8750AdspLoadState, rc); release(dtb); release(adsp); return false;}
     say("qmp: the AOP took the message");
     stage(Sm8750AdspLoadState);
 
+    const auto abortStart = [&](int step, int error) {
+        fail(step, error);
+        gProxy.abortStart(dtb, adsp, shutdownPas, release, [] {
+            vote(0, 0, "proxy votes off after a failure");
+        }, [] {
+            if (int result = loadState(false)) say("qmp: ADSP load_state off failed (%d)", result);
+        });
+        return false;
+    };
+
     begin(Sm8750AdspRails, "cmd-db lcx.lvl/lmx.lvl via the kernel's RPMh transport");
     uint32_t lcx, lmx;
     if (!rails("lcx.lvl", gLcx, "lmx.lvl", gLmx) || !adspStartLevel(gLcx, lcx) || !adspStartLevel(gLmx, lmx)) {
-        fail(Sm8750AdspRails, -2); release(dtb); release(adsp); return false;
+        return abortStart(Sm8750AdspRails, -2);
     }
     say("cmd-db: lcx.lvl at %#x (%u levels, request %u), lmx.lvl at %#x (%u levels, request %u)", gLcx.addr, gLcx.count,
         gLcx.vlvl[lcx], gLmx.addr, gLmx.count, gLmx.vlvl[lmx]);
-    gVoted = true;   // a vote that did not complete may still take effect: it is taken back at handover or on a failure
-    if ((rc = vote(lcx, lmx, "proxy votes for the DSP start"))) {
-        fail(Sm8750AdspRails, rc); dropVotes(); release(dtb); release(adsp); return false;
-    }
+    gProxy.phase = AdspProxy::Held;  // even a timed-out vote may take effect
+    if ((rc = vote(lcx, lmx, "proxy votes for the DSP start"))) return abortStart(Sm8750AdspRails, rc);
     stage(Sm8750AdspRails);
 
     // The DSP's devicetree image first, as its own authenticated image, then the DSP image.
     rc = startImage(dtb, "DTB", kPasDtb, kDtbBase, kDtbSize, Sm8750AdspDtbMeta);
-    if (rc) {
-        const int step = gCurrent;
-        fail(step, rc);
-        if (step > Sm8750AdspDtbInit) shutdownDsp(true, false);
-        dropVotes(); release(dtb); release(adsp); return false;
-    }
+    if (rc) return abortStart(gCurrent, rc);
     rc = startImage(adsp, "DSP", kPasAdsp, kAdspBase, kAdspSize, Sm8750AdspMeta);
-    if (rc) {
-        const int step = gCurrent;
-        fail(step, rc);
-        shutdownDsp(true, step > Sm8750AdspInit);
-        dropVotes(); release(dtb); release(adsp); return false;
-    }
+    if (rc) return abortStart(gCurrent, rc);
     begin(Sm8750AdspReady, "SMP2P slave-kernel ready (bit 1) or fatal (bit 0), at most 5 s");
     const uint64_t began = nowMs();
     const bool ready = waitUntil(5000, [] {return (gSlave & (kReady | kFatal)) != 0;});
     const uint64_t took = nowMs() - began;
-    release(dtb);
-    release(adsp);  // the metadata may go once the images are authenticated
     if (!ready || (gSlave & kFatal)) {
         noteCrash();
-        fail(Sm8750AdspReady, ready ? -5 : -60);
-        shutdownDsp(true, true);
-        if (!gHandedOver) dropVotes();
-        return false;
+        return abortStart(Sm8750AdspReady, ready ? -5 : -60);
     }
+    release(dtb);
+    release(adsp);
     say("ready after %llu ms", (unsigned long long)took);
     stage(Sm8750AdspReady);
     return true;

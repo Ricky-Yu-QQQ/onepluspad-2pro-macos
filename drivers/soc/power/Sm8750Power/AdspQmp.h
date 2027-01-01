@@ -3,6 +3,36 @@
 #include "QcomQmp.h"
 #include <Sm8750ScmLock.h>
 
+inline const char *adspLoadMessage(bool on) {
+    return on ? "{class: image, res: load_state, name: adsp, val: on}"
+              : "{class: image, res: load_state, name: adsp, val: off}";
+}
+
+// Only the ADSP worker can process handover, including while it waits for
+// the AOP reply or services SoCCP after an ADSP failure.
+struct AdspProxy {
+    enum { Idle, Held, HandedOver } phase;
+
+    bool handover() {
+        if (phase != Held) return false;
+        phase = HandedOver;
+        return true;
+    }
+
+    template <class Image, class Shutdown, class Release, class Drop, class Off>
+    void abortStart(Image &dtb, Image &dsp, Shutdown shutdown, Release release, Drop drop, Off off) {
+        const bool held = phase == Held;
+        phase = Idle;   // retire late handover even when shutdown fails
+        const bool stopped = (!dsp.pas || shutdown(dsp.pas)) && (!dtb.pas || shutdown(dtb.pas));
+        release(dtb);
+        release(dsp);
+        if (!stopped) return;   // the DSP may still require power
+        // qcom_q6v5_pas.c failed start: release proxies, then unprepare.
+        if (held) drop();
+        off();
+    }
+};
+
 // Adreno830Start.cpp owns the shared AOSS word. Take it before the first
 // descriptor access and give it back after the answer or withdrawal.
 // qcom_aoss.c waits HZ for each of link, remote channel, ack and send.
