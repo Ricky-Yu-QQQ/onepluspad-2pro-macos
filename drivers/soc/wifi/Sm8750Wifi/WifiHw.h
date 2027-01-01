@@ -20,6 +20,7 @@
 #include "WifiCeRing.h"
 #include "WifiValue.h"
 #include "WifiHtcIds.h"
+#include "WifiHttVersion.h"
 #include "WifiWmiIds.h"
 
 namespace sm8750wifi {
@@ -570,9 +571,8 @@ constexpr uint8_t kLocalMac[6] = {0x02, 0x50, 0x49, 0x41, 0x4e, 0x04};
 // before that. The rings are announced through the firmware's data interface (HTT, transport service 0x0300 on pipes 4 out /
 // 1 in, connected before the message interface, no credit flow control and no receive credits), with a version request after
 // the firmware's ready event. Facts of the Ubuntu tree of §3 (dp_htt, dp_rx, hal): behaviour, message layouts and values only.
-constexpr uint32_t kHttMsgVersionReq = 0x00, kHttMsgSrngSetup = 0x0b, kHttMsgRxRingSelectionCfg = 0x0c;
-constexpr uint32_t kHttT2hVersionConf = 0x00, kHttT2hPeerMap = 0x03;
-constexpr uint32_t kHttVersionMajor = 3;          // the major version this host speaks
+constexpr uint32_t kHttMsgSrngSetup = 0x0b, kHttMsgRxRingSelectionCfg = 0x0c;
+constexpr uint32_t kHttT2hPeerMap = 0x03;
 // The version request: word 0 the message type (7:0); word 1 one option — tag (7:0) 5 "TCL metadata version", length (15:8) 4,
 // value (31:16) 2. Its answer: word 0 type (7:0), minor (15:8), major (23:16).
 constexpr uint32_t kHttOptionTclMetadataVersion = 5, kHttOptionTclMetadataLength = 4, kHttTclMetadataV2 = 2;

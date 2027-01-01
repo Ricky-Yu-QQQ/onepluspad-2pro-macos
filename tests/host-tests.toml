@@ -428,6 +428,16 @@ c++ -std=c++20 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanit
 '''
 
 [[test]]
+name = "wifi-ivy-version"
+paths = ["drivers/board/opd2515/wifi/", "drivers/soc/wifi/Sm8750Wifi/", "drivers/common/mdt/", "drivers/common/fat/"]
+run = '''
+src=drivers/board/opd2515/wifi
+c++ -std=c++20 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+  -I"$src" -Idrivers/soc/wifi/Sm8750Wifi -Idrivers/common/fat -Idrivers/common/mdt "$src/tests/version.cpp" -o "$OUT/version"
+"$OUT/version"
+'''
+
+[[test]]
 name = "wifi-wmi-reader"
 paths = ["drivers/soc/wifi/Sm8750Wifi/"]
 run = '''

@@ -242,8 +242,8 @@ inline void httReceive(HttRx &rx, const uint8_t *payload, uint32_t length)
   if (!known && rx.t2hTypeCount < sizeof rx.t2hTypes / sizeof rx.t2hTypes[0]) rx.t2hTypes[rx.t2hTypeCount++] = type;
   if (type == kHttT2hVersionConf) {
     rx.versionSeen = true;
-    rx.versionMinor = (word0 >> 8) & 0xffu;
-    rx.versionMajor = (word0 >> 16) & 0xffu;
+    rx.versionMinor = httVersionMinor(word0);
+    rx.versionMajor = httVersionMajor(word0);
   } else if (type == kHttT2hPeerMap || type == kHttT2hPeerMap2 || type == kHttT2hPeerMap3 || type == kHttT2hPeerUnmap ||
              type == kHttT2hPeerUnmap2) {
     if (length < 12) return;
