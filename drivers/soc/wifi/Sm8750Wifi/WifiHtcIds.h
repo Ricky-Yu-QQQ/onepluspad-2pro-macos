@@ -9,6 +9,9 @@ namespace sm8750wifi {
 // pipe direction: 1 into the host, 2 out of the host, 3 both ways, 4 host to host.
 enum CePipeDir : uint32_t { kCeDirNone = 0, kCeDirIn = 1, kCeDirOut = 2, kCeDirInOut = 3, kCeDirHostToHost = 4 };
 
+constexpr uint32_t kCeFlagsDefault = 0, kCeFlagNoInterrupt = 8;
+struct CePipeConfig { uint32_t pipe, dir, entries, bytesMax, flags; };
+
 // The host transport's services and the pipes they use. A service identifier is group << 8 | index: group 0 reserved (control),
 // 1 the firmware's message interface, 3 the host's data messages.
 struct CeServiceConfig { uint32_t service, dir, pipe; };

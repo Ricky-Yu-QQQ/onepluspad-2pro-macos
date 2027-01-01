@@ -23,7 +23,7 @@ public:
         sm8750wifi::htcBegin(htc);
         if (!queues.layout().bytesUsed()) phase = Stopped;
         // ce_main.c:1251–1299,4093–4102. Direct link moves the control service to the HTT uplink.
-        if (queues.layout().direct()) htc.ep[0].ulPipe = 4;
+        htc.ep[0].ulPipe = controlPipe(queues.layout().direct());
     }
     Transport(const Transport &) = delete;
     Transport &operator=(const Transport &) = delete;

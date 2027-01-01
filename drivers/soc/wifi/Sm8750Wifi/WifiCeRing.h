@@ -7,6 +7,17 @@
 
 namespace sm8750wifi {
 
+// UMAC ring pointer offsets shared with the two data paths. WCN7750 hal_wcn7750.c:2677–2974,
+// wcss_seq_hwioreg_umac.h and wcss_seq_hwiobase.h. A destination's tail is four bytes above its head.
+constexpr uint32_t kUnitReo = 0x00a38000, kUnitTcl = 0x00a44000, kUnitWbm = 0x00a34000;
+constexpr uint32_t kDpTcl1R2 = kUnitTcl + 0x2000;
+constexpr uint32_t kDpWbm2Sw0R2 = kUnitWbm + 0x30c8;
+constexpr uint32_t kDpWbm2SwR2Stride = 8;
+constexpr uint32_t kDpReo2Sw1R2 = kUnitReo + 0x3048;
+constexpr uint32_t kDpReo2Sw0R2 = kUnitReo + 0x3088;
+constexpr uint32_t kDpIdleLinkR2 = kUnitWbm + 0x30b8;
+constexpr uint32_t kDpSw2Wbm0R2 = kUnitWbm + 0x3010;
+
 constexpr uint32_t kUnitCe0Src = 0x01b80000, kUnitCe0Dst = 0x01b81000;
 constexpr uint32_t kCeUnitStride = 0x2000;        // between pipe n's and pipe n+1's source (and destination) unit
 constexpr uint32_t kCeStatusRingBase = 0x58;      // the destination-status ring's register block, in the destination unit

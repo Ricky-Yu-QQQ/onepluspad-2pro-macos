@@ -78,6 +78,8 @@ constexpr Pipe hostPipe(unsigned i, bool direct) {
     return i < pipeCount ? pipes[i] : Pipe{};
 }
 
+constexpr unsigned controlPipe(bool direct) { return direct ? 4 : 0; }
+
 class Memory {
 public:
     struct Channel {

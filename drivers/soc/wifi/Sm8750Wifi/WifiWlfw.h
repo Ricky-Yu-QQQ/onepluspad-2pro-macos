@@ -326,25 +326,7 @@ inline bool byAddress(WlfwClient &c, uint16_t message, const char *name)
 // nine copy-engine pipes and the fourteen service-to-pipe entries.
 inline void wlfwBuildCfg(QmiWriter &w)
 {
-  qmiString(w, 0x10, kHostVersionString, 16);
-  qmiTlvBegin(w, 0x11);
-  qmiLe(w, kCePipeCount, 1);
-  for (const CePipeConfig &pipe : kCePipes) {
-    qmiLe(w, pipe.pipe, 4);
-    qmiLe(w, pipe.dir, 4);
-    qmiLe(w, pipe.entries, 4);
-    qmiLe(w, pipe.bytesMax, 4);
-    qmiLe(w, pipe.flags, 4);
-  }
-  qmiTlvEnd(w);
-  qmiTlvBegin(w, 0x12);
-  qmiLe(w, kCeServiceCount, 1);
-  for (const CeServiceConfig &service : kCeServices) {
-    qmiLe(w, service.service, 4);
-    qmiLe(w, service.dir, 4);
-    qmiLe(w, service.pipe, 4);
-  }
-  qmiTlvEnd(w);
+  wlfwConfig(w, kHostVersionString, kCePipes, kCeServices);
 }
 
 // The answer to the firmware's memory request: one entry per region with the address it was given.

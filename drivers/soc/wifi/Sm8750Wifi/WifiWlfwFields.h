@@ -1,10 +1,39 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
-// WLFW file fields shared by the PCIe and integrated clients. Each caller owns its size convention and source.
+// WLFW request fields shared by the PCIe and integrated clients. Each caller owns its size convention and source.
 #pragma once
+#include "WifiHtcIds.h"
 #include "WifiQmi.h"
 #include "WifiWlfwIds.h"
 
 namespace sm8750wifi {
+
+// Firmware tables, independent of the host's local ring sizes. WLFW upper bounds from
+// wlan_firmware_service_v01.h:146,162. Integrated clients can append shadow pointers.
+template <unsigned NP, unsigned NS>
+inline void wlfwConfig(QmiWriter &w, const char *version, const CePipeConfig (&pipes)[NP],
+                       const CeServiceConfig (&services)[NS])
+{
+  static_assert(NP <= 12 && NS <= 24);
+  qmiString(w, 0x10, version, 16);
+  qmiTlvBegin(w, 0x11);
+  qmiLe(w, NP, 1);
+  for (const CePipeConfig &pipe : pipes) {
+    qmiLe(w, pipe.pipe, 4);
+    qmiLe(w, pipe.dir, 4);
+    qmiLe(w, pipe.entries, 4);
+    qmiLe(w, pipe.bytesMax, 4);
+    qmiLe(w, pipe.flags, 4);
+  }
+  qmiTlvEnd(w);
+  qmiTlvBegin(w, 0x12);
+  qmiLe(w, NS, 1);
+  for (const CeServiceConfig &service : services) {
+    qmiLe(w, service.service, 4);
+    qmiLe(w, service.dir, 4);
+    qmiLe(w, service.pipe, 4);
+  }
+  qmiTlvEnd(w);
+}
 
 // Fill the TLV directly in the writer's buffer, after its 16-bit byte count.
 template <class Fill>

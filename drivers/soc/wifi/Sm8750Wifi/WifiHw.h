@@ -398,8 +398,6 @@ constexpr const char *kAuxUcName = "aux_ucode20.elf";     // the auxiliary micro
 constexpr const char *kQdssName = "qdss_trace_config_v2.cfg";   // the trace configuration, downloaded in segments
 
 // The copy engine configuration level 5 sends the firmware (the chip's own pipes, which the data path of level 6 then uses).
-constexpr uint32_t kCeFlagsDefault = 0, kCeFlagNoInterrupt = 8;
-struct CePipeConfig { uint32_t pipe, dir, entries, bytesMax, flags; };
 // This chip family's nine pipes: 0 control out, 1 control/data in, 2 the firmware's messages in, 3 the host's messages out,
 // 4 the host's data out, 5 packet log in, 6 the firmware's own copies, 7 host to host, 8 reserved for the data accelerator.
 constexpr CePipeConfig kCePipes[] = {
@@ -414,9 +412,6 @@ constexpr CePipeConfig kCePipes[] = {
   {8, kCeDirInOut, 32, 16384, kCeFlagsDefault},
 };
 constexpr unsigned kCePipeCount = sizeof kCePipes / sizeof kCePipes[0];
-
-// The bases of the ring units in this chip's register map.
-constexpr uint32_t kUnitReo = 0x00a38000, kUnitTcl = 0x00a44000, kUnitWbm = 0x00a34000;
 
 // Level 5's own sizes: the IPC router's buffers, the firmware's memory regions and the QMI message buffer all come out of the same
 // arena as level 4's image, and so do level 8's rings and buffers.
@@ -925,13 +920,13 @@ constexpr uint32_t kStaListenInterval = kAssocListenInterval;   // what the asso
 //   SW2WBM0 (host -> WBM: returns owned REO exception / RXDMA error MSDU link descriptors to the idle list), 8-word entries
 //   Linux ath12k: wifi7/hal_wcn7850.c:205, hal_qcc2072.c:40, wifi7/hal.h:39 (wbm_sw_release_ring_base_lsb = 0x37c),
 //   hal.h:986-990,1013-1017,1266-1267, wifi7/hal_rx.c:535-546.
-constexpr uint32_t kDpTcl1R0 = kUnitTcl + 0x918, kDpTcl1R2 = kUnitTcl + 0x2000;
-constexpr uint32_t kDpWbm2Sw0R0 = kUnitWbm + 0xe08, kDpWbm2Sw0R2 = kUnitWbm + 0x30c8;
-constexpr uint32_t kDpWbm2SwR0Stride = 0xe80 - 0xe08, kDpWbm2SwR2Stride = 8;
-constexpr uint32_t kDpReo2Sw1R0 = kUnitReo + 0x500, kDpReo2Sw1R2 = kUnitReo + 0x3048;
-constexpr uint32_t kDpReo2Sw0R0 = kUnitReo + 0x8c0, kDpReo2Sw0R2 = kUnitReo + 0x3088;
-constexpr uint32_t kDpIdleLinkR0 = kUnitWbm + 0xd3c, kDpIdleLinkR2 = kUnitWbm + 0x30b8;
-constexpr uint32_t kDpSw2Wbm0R0 = kUnitWbm + 0x37c, kDpSw2Wbm0R2 = kUnitWbm + 0x3010;
+constexpr uint32_t kDpTcl1R0 = kUnitTcl + 0x918;
+constexpr uint32_t kDpWbm2Sw0R0 = kUnitWbm + 0xe08;
+constexpr uint32_t kDpWbm2SwR0Stride = 0xe80 - 0xe08;
+constexpr uint32_t kDpReo2Sw1R0 = kUnitReo + 0x500;
+constexpr uint32_t kDpReo2Sw0R0 = kUnitReo + 0x8c0;
+constexpr uint32_t kDpIdleLinkR0 = kUnitWbm + 0xd3c;
+constexpr uint32_t kDpSw2Wbm0R0 = kUnitWbm + 0x37c;
 constexpr uint32_t kDpRingIdReo2Sw0 = 0, kDpRingIdReo2Sw1 = 1, kDpRingIdWbm2Sw0 = 128;
 constexpr uint32_t kDpTclEntryWords = 8, kDpWbmEntryWords = 8, kDpReoEntryWords = 8, kDpIdleEntryWords = 2;
 constexpr uint32_t kRingMiscNoRingId = 1u << 0;
