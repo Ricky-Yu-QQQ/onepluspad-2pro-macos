@@ -120,19 +120,29 @@ static void remote_server(QcomQrtr *q, const uint8_t *w, int add)
  * (port 0xffff is the control port), and the optional words; a remote may use it on a link where this side sends version 1.
  * Returns the header's length, 0 when it is not a header. */
 static uint32_t header(const uint8_t *p, uint32_t length, uint32_t *type, uint32_t *src_node, uint32_t *src_port,
-                       uint32_t *confirm, uint32_t *size, uint32_t *dst_port)
+                       uint32_t *confirm, uint32_t *size, uint32_t *dst_port, uint32_t *ipcrtr_node)
 {
     if (length >= QCOM_QRTR_HEADER && le32(p) == 1) {
         *type = le32(p + 4); *src_node = le32(p + 8); *src_port = le32(p + 12);
         *confirm = le32(p + 16); *size = le32(p + 20); *dst_port = le32(p + 28);
+        if (ipcrtr_node) {
+            *ipcrtr_node = le32(p + 24);
+            if (*dst_port == 0xffffu) *dst_port = QCOM_QRTR_PORT_CTRL;
+        }
         return QCOM_QRTR_HEADER;
     }
     if (length < 16 || p[0] != 3) return 0;
-    const uint32_t bytes = 16u + 4u * p[3];
+    /* Android af_qrtr.c:32,40,1083–1112. IPCRTR counts optional bytes, MHI keeps its original word count. */
+    const uint32_t bytes = 16u + (ipcrtr_node ? 1u : 4u) * p[3];
     if (length < bytes) return 0;
     *type = p[1]; *confirm = p[2] & 1u; *size = le32(p + 4);
     *src_node = le16(p + 8); *src_port = le16(p + 10); *dst_port = le16(p + 14);
-    if (*src_port == 0xffffu) *src_port = QCOM_QRTR_PORT_CTRL;
+    if (ipcrtr_node) {
+        *ipcrtr_node = le16(p + 12);
+        if (*ipcrtr_node == 0xffffu) *ipcrtr_node = QCOM_QRTR_NODE_BROADCAST;
+        if (*src_port == (uint16_t)QCOM_QRTR_PORT_CTRL) *src_port = QCOM_QRTR_PORT_CTRL;
+        if (*dst_port == (uint16_t)QCOM_QRTR_PORT_CTRL) *dst_port = QCOM_QRTR_PORT_CTRL;
+    } else if (*src_port == 0xffffu) *src_port = QCOM_QRTR_PORT_CTRL;
     if (*dst_port == 0xffffu) *dst_port = QCOM_QRTR_PORT_CTRL;
     return bytes;
 }
@@ -163,13 +173,48 @@ static int resume_tx(QcomQrtr *q, uint32_t node, uint32_t port, uint32_t our_por
     return -1;
 }
 
-int qcom_qrtr_receive(QcomQrtr *q, const uint8_t *packet, uint32_t length)
+/* Direct GLINK peer, no forwarding. af_qrtr.c:1067–1132. Keep unrelated endpoints out of route discovery
+ * and RESUME_TX. Return 1 for this link, 0 to ignore, -1 for a broken envelope or incomplete inventory. */
+static int direct_packet(const QcomQrtr *q, uint32_t client, uint32_t server, uint32_t type, uint32_t node,
+                         uint32_t from, uint32_t dst, uint32_t port, const uint8_t *data, uint32_t size)
 {
-    uint32_t type = 0, src_node = 0, src_port = 0, confirm = 0, size = 0, dst_port = 0;
-    const uint32_t bytes = header(packet, length, &type, &src_node, &src_port, &confirm, &size, &dst_port);
+    if (!node || node == q->local_node || node == QCOM_QRTR_NODE_BROADCAST) return 0;
+    if (q->hello_received ? node != q->remote_node : type != QCOM_QRTR_HELLO) return 0;
+    if (type == QCOM_QRTR_DATA)
+        return server && from == server && dst == q->local_node && port == client;
+    if (dst != q->local_node && dst != QCOM_QRTR_NODE_BROADCAST) return 0;
+    if (from != QCOM_QRTR_PORT_CTRL || port != QCOM_QRTR_PORT_CTRL) return 0;
+    if (type != QCOM_QRTR_HELLO && type != QCOM_QRTR_BYE &&
+        type != QCOM_QRTR_NEW_SERVER && type != QCOM_QRTR_DEL_SERVER) return 0;
+    if (size < 4 || le32(data) != type) return -1;
+    if (type == QCOM_QRTR_NEW_SERVER || type == QCOM_QRTR_DEL_SERVER) {
+        if (size < CTRL_BYTES) return -1;
+        if (le32(data + 12) != node) return 0;
+        const uint32_t service_port = le32(data + 16);
+        if (!qcom_qrtr_ipcrtr_port(service_port)) return -1;
+        if (type == QCOM_QRTR_NEW_SERVER && q->remote_count == QCOM_QRTR_MAX_REMOTE) {
+            for (uint32_t i = 0; i < q->remote_count; ++i)
+                if (q->remote[i].node == node && q->remote[i].port == service_port) return 1;
+            return -1;  /* do not silently miss a competing service */
+        }
+    }
+    return 1;
+}
+
+static int receive_packet(QcomQrtr *q, const uint8_t *packet, uint32_t length, uint32_t client, uint32_t server)
+{
+    uint32_t type = 0, src_node = 0, src_port = 0, confirm = 0, size = 0, dst_port = 0, dst_node = 0;
+    const uint32_t bytes = header(packet, length, &type, &src_node, &src_port, &confirm, &size, &dst_port,
+                                  client ? &dst_node : 0);
     if (!bytes) {q->rx_bad++; return -1;}
     if (size > length - bytes) {q->rx_bad++; return -1;}
     const uint8_t *data = packet + bytes;
+    if (client) {
+        if (!size || length - bytes - size != ((0u - size) & 3u)) {q->rx_bad++; return -1;}
+        const int rc = direct_packet(q, client, server, type, src_node, src_port, dst_node, dst_port, data, size);
+        if (rc < 0) {q->rx_bad++; return -1;}
+        if (!rc) {q->rx_unrouted++; return 0;}
+    }
     q->rx_packets++;
     if (type == QCOM_QRTR_DATA) {
         q->rx_data++;
@@ -204,6 +249,18 @@ int qcom_qrtr_receive(QcomQrtr *q, const uint8_t *packet, uint32_t length)
         break;
     }
     return 0;
+}
+
+int qcom_qrtr_receive(QcomQrtr *q, const uint8_t *packet, uint32_t length)
+{
+    return receive_packet(q, packet, length, 0, 0);
+}
+
+int qcom_qrtr_receive_ipcrtr(QcomQrtr *q, const uint8_t *packet, uint32_t length, uint32_t client, uint32_t server)
+{
+    if (!q || !packet || !qcom_qrtr_ipcrtr_port(client) || (server && !qcom_qrtr_ipcrtr_port(server))) return -1;
+    if (length & 3u) {q->rx_bad++; return -1;}  /* af_qrtr.c:1048, including optional bytes */
+    return receive_packet(q, packet, length, client, server);
 }
 
 int qcom_qrtr_send_data(QcomQrtr *q, uint32_t from_port, uint32_t node, uint32_t port, const uint8_t *data, uint32_t length)

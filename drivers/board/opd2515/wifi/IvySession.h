@@ -99,6 +99,7 @@ public:
     }
 
 private:
+    friend class Link;  // binds the exact peer and transmits the caller's packet in place
     const Peer endpoint;
     const Host inputs;
     FatVolume &fat;

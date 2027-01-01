@@ -67,6 +67,14 @@ int qcom_qrtr_del_client(QcomQrtr *q, uint32_t port);
 void qcom_qrtr_start(QcomQrtr *q);
 /* One received packet. Returns 0, or -1 when it was not a valid packet. */
 int qcom_qrtr_receive(QcomQrtr *q, const uint8_t *packet, uint32_t length);
+/* Ordinary IPCRTR ports must not alias a full, truncated or legacy QRTR control port. */
+static inline int qcom_qrtr_ipcrtr_port(uint32_t port)
+{
+    return port && port < QCOM_QRTR_PORT_CTRL && port != (uint16_t)QCOM_QRTR_PORT_CTRL && port != 0xffffu;
+}
+/* Direct IPCRTR, one peer and one local client. Android compact byte lengths, aligned payloads and no routing via
+ * third parties. server = 0 until attached. Unrelated traffic is ignored. Malformed packets or inventory overflow fail. */
+int qcom_qrtr_receive_ipcrtr(QcomQrtr *q, const uint8_t *packet, uint32_t length, uint32_t client, uint32_t server);
 /* A data packet from our port to the remote's node:port. capacity bounds the packet built on the stack. Returns 0 when queued. */
 int qcom_qrtr_send_data(QcomQrtr *q, uint32_t from_port, uint32_t node, uint32_t port, const uint8_t *data, uint32_t length);
 /* Index of a remote service in the list, -1 when not announced. */
