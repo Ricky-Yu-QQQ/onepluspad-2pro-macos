@@ -1061,16 +1061,18 @@ class ScopedKeysAndInputVerificationTest(unittest.TestCase):
             self.assertNotEqual(build_mod['firmware_version'](True), fw0_esp, f'{rel} missed in ESP firmware key')
             p.write_bytes(orig)
 
-        # Partition label changes in tools/installer/layout.py invalidate the corresponding firmware and utilities keys.
-        layout_file = repo / 'tools/installer/layout.py'
-        orig_layout = layout_file.read_text()
-        self.assertIn("LINUX_ROOTFS_NAME = 'linux_rootfs'", orig_layout)
-        layout_file.write_text(orig_layout.replace("LINUX_ROOTFS_NAME = 'linux_rootfs'", "LINUX_ROOTFS_NAME = 'linux_alt'"))
+        # Partition label changes in tools/board.py invalidate the corresponding firmware and utilities keys.
+        labels_file = repo / 'tools/board.py'
+        orig_labels = labels_file.read_text()
+        self.assertIn("LINUX_ROOTFS_NAME = 'linux_rootfs'", orig_labels)
+        labels_file.write_text(orig_labels.replace("LINUX_ROOTFS_NAME = 'linux_rootfs'", "LINUX_ROOTFS_NAME = 'linux_alt'"))
         self.assertEqual(build_mod['firmware_version'](False), fw0_ram)
         self.assertNotEqual(build_mod['firmware_version'](True), fw0_esp)
-        layout_file.write_text(orig_layout.replace("ESP_NAME = 'macos_esp'", "ESP_NAME = 'alt_esp'"))
+        labels_file.write_text(orig_labels.replace("ESP_NAME = 'macos_esp'", "ESP_NAME = 'alt_esp'"))
+        self.assertNotEqual(build_mod['firmware_version'](False), fw0_ram)
+        self.assertNotEqual(build_mod['firmware_version'](True), fw0_esp)
         self.assertNotEqual(util_mod['version'](), u0)
-        layout_file.write_text(orig_layout)
+        labels_file.write_text(orig_labels)
 
         # Scoped board.toml: [boot.stage0] sdam_offset invalidates firmware + utilities and feeds ADT /chosen/erhai-boot;
         # unrelated [thermal] invalidates neither.

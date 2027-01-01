@@ -882,7 +882,6 @@ def _layout_names():
 def firmware_version(esp):
     board = board_files()
     board_cfg = board['CONFIG']
-    layout = _layout_names()
     fw_board = {
         'adsp_image': [board_cfg['adsp']['image_base'], board_cfg['adsp']['image_size']],
         'spmi': board['boot_spmi'](board_cfg),
@@ -891,8 +890,8 @@ def firmware_version(esp):
         'touch': [board_cfg.get('touch'), board_cfg['display']['panel']['active']],
         'display_scale': board_cfg['adt']['chosen']['u32']['display-scale'],
         'product_name': board_cfg['adt']['product']['string']['product-name'],
-        'esp_name': layout['ESP_NAME'],
-        'linux_rootfs_name': layout.get('LINUX_ROOTFS_NAME') if esp else None,
+        'esp_name': board['ESP_NAME'],
+        'linux_rootfs_name': board['LINUX_ROOTFS_NAME'] if esp else None,
     }
     paths = ['pins/firmware.lock.toml',
              'tools/fw-prepare-diagnostic.py', 'tools/fw-stage-profile.py', 'tools/boot-stage-darwin.py',
@@ -971,7 +970,6 @@ def build_firmware(output, inputs, src, esp):
     build = output / f'firmware{variant}' / version
     build.parent.mkdir(exist_ok=True)
     if not build.exists():
-        layout = _layout_names()
         # Publish only a complete source tree; an interrupted compiler can then resume.
         with tempfile.TemporaryDirectory(dir=output) as preparation:
             staged = Path(preparation) / 'source'
@@ -980,10 +978,10 @@ def build_firmware(output, inputs, src, esp):
             if ext4:
                 prep_cmd += ['--ext4', ext4]
             run(*prep_cmd)
-            run(sys.executable, REPO / 'tools/boot-stage-darwin.py', staged, '--esp-name', layout['ESP_NAME'])
+            run(sys.executable, REPO / 'tools/boot-stage-darwin.py', staged, '--esp-name', board['ESP_NAME'])
             if esp:
-                run(sys.executable, REPO / 'tools/uefi-ufs-stage.py', '--tree', staged, '--esp-name', layout['ESP_NAME'],
-                    '--linux-rootfs-name', layout['LINUX_ROOTFS_NAME'])
+                run(sys.executable, REPO / 'tools/uefi-ufs-stage.py', '--tree', staged, '--esp-name', board['ESP_NAME'],
+                    '--linux-rootfs-name', board['LINUX_ROOTFS_NAME'])
             staged.rename(build)
     image = container_image(inputs, src)
     jobs = build_jobs()

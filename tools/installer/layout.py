@@ -9,7 +9,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-BOARD = runpy.run_path(str(REPO / 'tools/board.py'))['CONFIG']
+_board = runpy.run_path(str(REPO / 'tools/board.py'))
+BOARD = _board['CONFIG']
 CFG = BOARD['installer']
 VARIANTS = {v['name']: v for v in BOARD['variants']}
 DEFAULT_MODEL = BOARD['variants'][0]['name']
@@ -28,13 +29,13 @@ LINUX = '0FC63DAF-8483-4772-8E79-3D69D8477DE4'
 ANDROID = '1B81E7E6-F50D-419B-A739-2AEEF8DA3335'
 # Project-defined fixed GPT type GUID for the dedicated macOS NVRAM partition (RFC 4122 v4).
 NVRAM = '7E0056A9-C6BC-4A77-BDBA-D5535F1C827B'
-ESP_NAME = 'macos_esp'
+ESP_NAME = _board['ESP_NAME']
 # mount's options for writing the ESP. BusyBox falls back to read-only without a word, also with -o rw; not with -w. dirsync: a
 # rename puts the new file's first cluster on the disk before the clusters of the one it replaces are free. Without it vfat
 # writes that with the inode, up to 30 seconds later, and no sync of the directory hastens it.
 ESP_WRITE = '-w -o dirsync'
 NVRAM_NAME = 'macos_nvram'
-LINUX_ROOTFS_NAME = 'linux_rootfs'
+LINUX_ROOTFS_NAME = _board['LINUX_ROOTFS_NAME']
 MACOS_NAME = 'macos'
 # The boot partitions of slot A an installation backs up and restores, and the bootloader's, which are only kept beside them:
 # a tablet upgraded past its fastboot has nothing else of its own to return to.
@@ -188,7 +189,7 @@ def validate(table):
     need(last.first <= last.last, 'Overlapping or out-of-order partitions')
     need(last.last <= table.last, 'Partition exceeds the disk')
     tail = table.parts[15:]
-    linux, macos = ['linux_rootfs', 'linux_data'], [ESP_NAME, NVRAM_NAME, MACOS_NAME]
+    linux, macos = [LINUX_ROOTFS_NAME, 'linux_data'], [ESP_NAME, NVRAM_NAME, MACOS_NAME]
     kinds = {(): 'stock', tuple(linux): 'linux', tuple(macos): 'macos', (*linux, *macos): 'linux-macos'}
     kind = kinds.get(tuple(p.name for p in tail))
     need(kind, 'Unrecognized partition layout')
@@ -228,11 +229,11 @@ def plan(table, layout, disk_bytes, *, android_gib=None, linux_gib=None):
             linux_blocks = align(linux_gib * GIB // SECTOR)
         else:
             linux_blocks = ((table.last + 1 - cursor + ALIGN) // (2 * ALIGN)) * ALIGN
-        add('linux_rootfs', root_blocks)
+        add(LINUX_ROOTFS_NAME, root_blocks)
         add('linux_data', linux_blocks - root_blocks)
     else:
         need(linux_gib is None, '--linux-gib applies only to layouts with Linux')
-    add('macos_esp', GIB // SECTOR)
+    add(ESP_NAME, GIB // SECTOR)
     add(NVRAM_NAME, nvram_bytes // SECTOR)
     add(MACOS_NAME, table.last + 1 - cursor)
     need(parts[-1].size >= CFG['macos_gib'] * GIB, f'The macos partition needs at least {CFG["macos_gib"]} GiB')

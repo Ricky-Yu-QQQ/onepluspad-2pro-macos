@@ -46,8 +46,7 @@ class PlatformBuild(unittest.TestCase):
             cfg = runpy.run_path(str(ROOT / 'tools/board.py'))['CONFIG']
             return render(cfg), firmware(False)
 
-        with patch.dict(os.environ, BOARD_DIR=str(self.board)), patch.dict(
-                firmware.__globals__, _layout_names=lambda: {'ESP_NAME': 'test'}):
+        with patch.dict(os.environ, BOARD_DIR=str(self.board)):
             text, key = inputs()
             macros = {row.split()[1]: row.split()[2] for row in text.splitlines() if row.startswith('#define')}
             self.assertEqual(macros['ERHAI_SPMI_CONFIG'], '0xc42a000UL')

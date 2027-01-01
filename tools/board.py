@@ -17,6 +17,9 @@ TOML, GOP = DIR / 'board.toml', DIR / 'gop.toml'
 DTS, = DIR.glob('*.dts')
 UEFI_PATCHES = [REPO / 'firmware/erhai/uefi-erhai.patch', *DIR.glob('uefi.patch')]
 CONFIG = tomllib.loads(TOML.read_text())
+# Firmware needs the volume labels even on a board with no installer geometry.
+ESP_NAME = 'macos_esp'
+LINUX_ROOTFS_NAME = 'linux_rootfs'
 _manifest = tomllib.loads((DIR / 'modules.toml').read_text())
 DRIVERS, FIRMWARE, PINS = (Path(os.path.normpath(DIR / _manifest[name])) for name in ('drivers', 'firmware', 'pins'))
 MODULES = tuple(_manifest['modules'])   # what the kernel collection links, in this order
