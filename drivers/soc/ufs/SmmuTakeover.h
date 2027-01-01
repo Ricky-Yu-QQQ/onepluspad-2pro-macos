@@ -4,6 +4,9 @@
 // Plan before any SMMU write. Interface register facts: ARM SMMUv2.
 #include "Erhai.h"
 #include "SmmuAsid.h"
+#if defined(XNU_SOC_SM8845)
+#include "AlorSmmu.h"
+#endif
 struct UfsSmmuPlan {
   unsigned slot = 0xffffffffU, bank = 0, pages = 0;
   uint32_t smr = 0, s2cr = 0;
@@ -35,7 +38,11 @@ static UfsSmmuPlan planUfsSmmuBank(uint16_t stream, uint64_t dma, uint64_t bytes
 {
   UfsSmmuPlan p;
   uint32_t idr0 = read(0x20), idr2 = read(0x28);
+#if defined(XNU_SOC_SM8845)
+  const unsigned count = sm8750smmu::alorStreamGroups(idr0, read(0));
+#else
   unsigned count = idr0 & 255;
+#endif
   if (!(idr0 & (1U << 30)) || !(idr2 & (1U << 12))) {
     p.error = "SMMU AArch64 stage 1 unsupported"; return p;
   }
@@ -52,14 +59,16 @@ static UfsSmmuPlan planUfsSmmuBank(uint16_t stream, uint64_t dma, uint64_t bytes
       (p.pages + banks) * 4096 > UFS_SMMU_SIZE) {
     p.error = "unsupported SMMU geometry"; return p;
   }
+#if !defined(XNU_SOC_SM8845)
   if (count > 128) count = 128; // Firmware's reliably accessible groups only.
+#endif
   if (bankFromTop >= banks - 1) {p.error = "no free context bank"; return p;}
   p.bank = banks - 1 - bankFromTop;
   unsigned matches = 0;
   for (unsigned i = 0; i < count; ++i) {
     uint32_t smr = read(0x800 + 4 * i);
     if (!(smr & 0x80000000U)) {
-      if (!matches) p.slot = i;
+      if (i < 128 && !matches) p.slot = i;
       continue;
     }
     uint32_t s2cr = read(0xc00 + 4 * i);
@@ -70,7 +79,7 @@ static UfsSmmuPlan planUfsSmmuBank(uint16_t stream, uint64_t dma, uint64_t bytes
       ++matches;
       // A unique exact translating route belongs to this UFS host. Preserve its
       // match slot and old bank while preparing an exclusive successor bank.
-      const bool transferable = s2cr < banks;
+      const bool transferable = i < 128 && s2cr < banks;
       if (matches > 1 || mask || !transferable) {
         p.slot = i; p.smr = smr; p.s2cr = s2cr;
         p.error = "conflicting UFS stream mapping"; return p;

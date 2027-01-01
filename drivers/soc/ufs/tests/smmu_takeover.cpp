@@ -155,10 +155,57 @@ void testPlanRejectsAndFallsBackOnAsidConflict ()
   }
 }
 
+void testGroupBounds ()
+{
+  SmmuModel m;
+  constexpr unsigned high = 254;
+  const auto top = SmmuModel::kTopBank;
+  m.reg[0x20] |= 0xffU;
+  auto plan = [&] {
+    return planUfsSmmu (kUfsStream, 0x880000000ULL, 0x100000ULL, [&] (unsigned offset) {
+      if (offset >= 0x800U && offset < 0x1000U) {
+        unsigned i = (offset & 0x3ffU) / 4U;
+#if defined(XNU_SOC_SM8845)
+        assert (i <= high);
+#else
+        assert (i < 128);
+#endif
+        if (offset >= 0xc00U) assert (m.rd () (0x800 + 4 * i) & 0x80000000U);
+      }
+      return m.rd () (offset);
+    });
+  };
+  m.reg[0x800 + 4 * high] = 0x80000000U | kUfsStream;
+  m.reg[0xc00 + 4 * high] = 7;
+#if defined(XNU_SOC_SM8845)
+  assert (plan ().error);
+  m.reg[0x800 + 4 * high] = 0x80010000U | (kUfsStream ^ 1U);
+  assert (plan ().error);
+  m.reg[0x800 + 4 * high] = 0x80001234U;
+  m.reg[0xc00 + 4 * high] = top;
+  auto lower = plan ();
+  assert (!lower.error && lower.bank == top - 1 && lower.slot == 127);
+  m.reg[0x800 + 4 * high] = 0;
+  m.reg[0x00] = 1U;
+  assert (plan ().error);
+  m.reg[0x00] = 8U;
+  assert (plan ().error);
+  m.reg[0x00] = 0;
+  m.reg[0x20] &= ~(1U << 27);
+  assert (plan ().error);
+  m.reg[0x20] |= 1U << 27;
+#endif
+  auto clean = plan ();
+  assert (!clean.error && clean.slot == 127 && clean.bank == top);
+  for (unsigned i = 0; i < 128; ++i) m.reg[0x800 + 4 * i] = 0x80002000U | i;
+  assert (plan ().error);
+}
+
 }  // namespace
 
 int main ()
 {
+  testGroupBounds ();
   testTtbrAsidEncoding ();
   testAsidInUseHelper ();
   testPlanRejectsAndFallsBackOnAsidConflict ();

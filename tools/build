@@ -905,7 +905,7 @@ def firmware_version(esp):
                                                   'DarwinBundle.c', 'DarwinBundle.h', 'ErhaiMemoryFdt.h', 'ErhaiMemoryFdt.c'))]
     if esp:
         paths += ['tools/uefi-ufs-stage.py', 'drivers/soc/ufs/Erhai.h', 'drivers/soc/ufs/SmmuTakeover.h',
-                  'drivers/common/smmu/SmmuAsid.h', 'firmware/ufs-loader']
+                  'drivers/common/smmu/SmmuAsid.h', 'drivers/common/smmu/AlorSmmu.h', 'firmware/ufs-loader']
     touch_firmware = board['GROUPS']['touch']['firmware'] if 'touch' in board_cfg else []
     return product_key([esp, PIN['container'], fw_board], board['FIRMWARE'] / 'SecParti.cfg', board['DTS'],
                        *(board['FIRMWARE'] / name for name in touch_firmware),

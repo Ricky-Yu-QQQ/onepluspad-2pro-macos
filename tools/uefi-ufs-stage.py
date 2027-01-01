@@ -37,7 +37,8 @@ def stage(tree, esp_name, linux_rootfs_name):
         shutil.copyfile(LOADER / name, dest / name)
     for name in ("SmmuTakeover.h", "Erhai.h"):
         shutil.copyfile(SOC / name, dest / name)
-    shutil.copyfile(ROOT / "drivers/common/smmu/SmmuAsid.h", dest / "SmmuAsid.h")
+    for name in ("SmmuAsid.h", "AlorSmmu.h"):
+        shutil.copyfile(ROOT / "drivers/common/smmu" / name, dest / name)
     shutil.copyfile(ROOT / "firmware/diagnostic/Checkpoint.h", dest / "Checkpoint.h")
     shutil.copyfile(ROOT / "boot/guard/boot_guard.h", dest / "boot_guard.h")
     registers = (SOC / "Erhai.h").read_text().splitlines()
