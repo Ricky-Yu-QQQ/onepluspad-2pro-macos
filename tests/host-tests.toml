@@ -1423,7 +1423,18 @@ run = "python3 -m unittest tests/build/test_stock_inputs.py"
 
 [[test]]
 name = "board-kernel-platform"
-paths = ["tests/build/test_soc.py", "drivers/soc/adsp/compile.py", "drivers/board/opd2515/touch/compile.py", "tools/build", "tools/board.py", "tools/build-support/drivers.py", "tools/build-support/kernel.py", "tools/build-support/audio.py", "tools/build-support/rotate.py", "drivers/soc/sensors/board-header.py", "drivers/soc/sensors/Sm8750Sensors/SensorsPolicy.h", "boards/opd2515/", "boards/erhai/board.toml"]
+paths = [
+    "tests/build/test_soc.py", "drivers/soc/adsp/compile.py",
+    "drivers/board/opd2515/touch/compile.py", "drivers/board/opd2515/battery/compile.py",
+    "drivers/soc/display/dpu/board-header.py", "drivers/soc/wifi/board-header.py",
+    "drivers/soc/usb/Sm8750Dwc3.json", "drivers/soc/sensors/board-header.py",
+    "drivers/soc/sensors/Sm8750Sensors/SensorsPolicy.h", "drivers/soc/sensors/Sm8750Sensors/SensorsPolicy.c",
+    "tools/build", "tools/board.py", "tools/boot-stage-darwin.py", "tools/erhai-memory.py",
+    "tools/build-support/drivers.py", "tools/build-support/kernel.py",
+    "tools/build-support/audio.py", "tools/build-support/rotate.py",
+    "pins/kernel-build.lock.toml", "pins/kernel.lock.toml", "pins/apple.lock.toml", "pins/turnipmetal.lock.toml",
+    "boards/opd2515/", "boards/erhai/board.toml", "boards/erhai/modules.toml", "firmware/vendor/erhai/SecParti.cfg",
+]
 run = "python3 tests/build/test_soc.py"
 
 [[test]]
