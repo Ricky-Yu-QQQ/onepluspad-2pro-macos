@@ -55,7 +55,7 @@ void Sm8750AossQmpInit(Sm8750AossQmp *qmp, const Sm8750AossQmpIo *msgram, uint32
     qmp->msgram_bytes = msgram_bytes;
 }
 
-/* Magic, version and our mailbox, read only. The mailbox must hold the length word and a full 64-byte message, be
+/* Magic, version and our mailbox, read only. The mailbox must hold the length word and a full message, be
  * word aligned and lie behind the descriptor inside the mapped RAM. */
 static int descriptor(Sm8750AossQmp *q)
 {

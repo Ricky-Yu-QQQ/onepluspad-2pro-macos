@@ -1231,7 +1231,6 @@ static inline uint32_t a830FaultReadSlice(uint32_t reg,uint32_t first)
 #define SM8750_AOSS_QMP_VERSION         1u              /* 描述符 +0x04 */
 #define SM8750_AOSS_QMP_MCORE_MBOX_SIZE 0x34u           /* 描述符内字节偏移 */
 #define SM8750_AOSS_QMP_MCORE_MBOX_OFFSET 0x38u
-#define SM8750_AOSS_QMP_MSG_BYTES       64u             /* 零填充字符串写到 mbox+4，长度写 mbox+0（Linux QMP_MSG_LEN） */
 #define SM8750_IPCC_SEND_ID             0x0Cu           /* AOSS 门铃：写 client 0 / signal 0 = 0 */
 
 /* ===================================================================================================================

@@ -165,8 +165,8 @@ def main():
             sources, expected = discovered_sources(test, args.turnipmetal), None
         includes = runner.includes(test)
         chosen.append((expected, (name, test, sources, includes)))
-        if name in ('test_a830cp', 'test_a830hfi', 'test_a830gmu', 'test_a830irq', 'test_a830zap'):
-            alor = name.replace('test_a830', 'test_sm8845_')
+        if name in ('test_a830cp', 'test_a830hfi', 'test_a830gmu', 'test_a830irq', 'test_a830zap', 'test_sm8750_aossqmp'):
+            alor = name.replace('test_a830', 'test_sm8845_').replace('test_sm8750_', 'test_sm8845_')
             chosen.append((None, (alor, test, sources, [*includes, *ALOR_FLAGS])))
     with ThreadPoolExecutor(min(4, os.cpu_count())) as pool:
         built = list(pool.map(lambda item: runner.build(*item[1]), chosen))

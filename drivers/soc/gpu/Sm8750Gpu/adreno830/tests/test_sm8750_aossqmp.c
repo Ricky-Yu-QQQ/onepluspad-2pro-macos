@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /* Host model of the SM8750 AOSS QMP mailbox for Sm8750AossQmp (ARCHITECTURE 4.17 P3, section 10 item 19): the AOP side of
- * the message RAM (Linux qcom_aoss.c descriptor, link/channel handshake, 64-byte messages) and the IPCC doorbell. The AOP
+ * the message RAM (Linux qcom_aoss.c descriptor, link/channel handshake, zero-padded messages) and the IPCC doorbell. The AOP
  * reacts to doorbells after a configurable number of 100 us polls, or never; descriptors that do not read back right must
  * be refused without a single write; message body, length and doorbell must come in that order.
  * host-test: platform/sm8750/Sm8750AossQmp.c */
@@ -35,8 +35,13 @@ _Static_assert(Sm8750AossQmpMagic == SM8750_AOSS_QMP_MAGIC && Sm8750AossQmpVersi
                Sm8750AossQmpMcoreMboxOffset == SM8750_AOSS_QMP_MCORE_MBOX_OFFSET &&
                (uint32_t)Sm8750AossQmpStateUp == SM8750_AOSS_QMP_STATE_UP &&
                (uint32_t)Sm8750AossQmpStateDown == SM8750_AOSS_QMP_STATE_DOWN &&
-               Sm8750AossQmpMessageBytes == SM8750_AOSS_QMP_MSG_BYTES && Sm8750AossQmpIpccSendId == SM8750_IPCC_SEND_ID,
+               Sm8750AossQmpIpccSendId == SM8750_IPCC_SEND_ID,
                "Sm8750AossQmp.h agrees with A830Regs.h");
+#if defined(XNU_SOC_SM8845)
+_Static_assert(Sm8750AossQmpMessageBytes == 100, "Alor QMP_MSG_LEN is 0x64");
+#else
+_Static_assert(Sm8750AossQmpMessageBytes == 64, "Erhai ACD wire length");
+#endif
 
 enum { Up = 0x0000ffff, Down = 0xffff0000u, Box = 0x100, BoxSize = 0x200, UcoreBox = 0x300 };
 
@@ -74,7 +79,7 @@ static void aop_react(void)
     if (aop.ack_channel && at(Sm8750AossQmpUcoreChStateAck) == Up && at(Sm8750AossQmpMcoreChState) == Up)
         aop.ram[Sm8750AossQmpMcoreChStateAck / 4] = Up;
     if (aop.consume && at(Box) != 0) {
-        /* The AOP takes the length word and the 64 bytes behind it as one zero-padded string. */
+        /* The AOP takes the length word and the bytes behind it as one zero-padded string. */
         aop.last_length = at(Box);
         memset(aop.last, 0, sizeof(aop.last));
         for (unsigned i = 0; i < Sm8750AossQmpMessageBytes; i++)
@@ -199,6 +204,7 @@ static void test_message_text(void)
 static void test_handshake_and_message(int val, unsigned latency)
 {
     reset();
+    memset(&aop.ram[Box / 4 + 1], 0xad, Sm8750AossQmpMessageBytes + 4);
     aop.latency = latency;
     Sm8750AossQmp q;
     CHECK(send_acd(&q, val) == Sm8750AossQmpOk);
@@ -213,7 +219,8 @@ static void test_handshake_and_message(int val, unsigned latency)
     for (unsigned i = strlen(aop.last); i < Sm8750AossQmpMessageBytes; i++)
         CHECK(aop.last[i] == 0);
     CHECK(at(Box) == 0 && !aop.ordering_errors);
-    /* The length is the last message RAM write of the send (body first, all 16 words). */
+    CHECK(at(Box + 4 + Sm8750AossQmpMessageBytes) == 0xadadadad);
+    /* The length is the last message RAM write of the send (body first, all words). */
     unsigned body = 0, length_at = 0;
     for (unsigned i = 0; i < aop.nwrites; i++) {
         if (aop.write_offsets[i] > Box && aop.write_offsets[i] < Box + 4 + Sm8750AossQmpMessageBytes)
@@ -221,7 +228,7 @@ static void test_handshake_and_message(int val, unsigned latency)
         if (aop.write_offsets[i] == Box && !length_at)
             length_at = i;
     }
-    CHECK(body == 16 && length_at == aop.nwrites - 1);
+    CHECK(body == Sm8750AossQmpMessageBytes / 4 && length_at == aop.nwrites - 1);
     CHECK(Sm8750AossQmpStatusCode(Sm8750AossQmpOk) == 1);
     if (latency)
         CHECK(q.polls >= 4 * (latency - 1));
@@ -250,7 +257,7 @@ static void spoil_magic(void) {aop.ram[0] = 0;}
 static void spoil_magic_ones(void) {aop.ram[0] = 0xffffffffu;}
 static void spoil_version(void) {aop.ram[1] = 2;}
 static void spoil_size_zero(void) {aop.ram[Sm8750AossQmpMcoreMboxSize / 4] = 0;}
-static void spoil_size_small(void) {aop.ram[Sm8750AossQmpMcoreMboxSize / 4] = 64;}
+static void spoil_size_small(void) {aop.ram[Sm8750AossQmpMcoreMboxSize / 4] = Sm8750AossQmpMessageBytes + 3;}
 static void spoil_offset_unaligned(void) {aop.ram[Sm8750AossQmpMcoreMboxOffset / 4] = Box + 2;}
 static void spoil_offset_beyond(void) {aop.ram[Sm8750AossQmpMcoreMboxOffset / 4] = 0x3e0;}
 static void spoil_offset_descriptor(void) {aop.ram[Sm8750AossQmpMcoreMboxOffset / 4] = 0x20;}
@@ -262,7 +269,7 @@ static void test_refusals(void)
     expect_refused_without_writes(spoil_magic_ones, "magic ~0 (refused bus access)");
     expect_refused_without_writes(spoil_version, "version 2");
     expect_refused_without_writes(spoil_size_zero, "size 0");
-    expect_refused_without_writes(spoil_size_small, "size < 68");
+    expect_refused_without_writes(spoil_size_small, "too small for the body and length");
     expect_refused_without_writes(spoil_offset_unaligned, "unaligned box");
     expect_refused_without_writes(spoil_offset_beyond, "box beyond the RAM");
     expect_refused_without_writes(spoil_offset_descriptor, "box inside the descriptor");
@@ -305,7 +312,7 @@ static void test_busy_mailbox(void)
     /* An earlier message still in the box: waited for, then ours goes in. */
     reset();
     aop.ram[Box / 4] = Sm8750AossQmpMessageBytes;
-    for (unsigned i = 0; i < 16; i++)
+    for (unsigned i = 0; i < Sm8750AossQmpMessageBytes / 4; i++)
         aop.ram[(Box + 4) / 4 + i] = 0x6c6c6568;   /* "hell" */
     aop.consume = 0;
     aop.consume_after = 50;
@@ -317,12 +324,12 @@ static void test_busy_mailbox(void)
     /* One that never leaves: Busy, and nothing of it is overwritten. */
     reset();
     aop.ram[Box / 4] = Sm8750AossQmpMessageBytes;
-    for (unsigned i = 0; i < 16; i++)
+    for (unsigned i = 0; i < Sm8750AossQmpMessageBytes / 4; i++)
         aop.ram[(Box + 4) / 4 + i] = 0x6c6c6568;
     aop.consume = 0;
     Sm8750AossQmpInit(&q, &msgram_io, Sm8750AossQmpMsgramBytes, &ipcc_io);
     CHECK(Sm8750AossQmpSendAcdState(&q, 0) == Sm8750AossQmpBusy && q.step == Sm8750AossQmpStepMailbox);
-    for (unsigned i = 0; i < 16; i++)
+    for (unsigned i = 0; i < Sm8750AossQmpMessageBytes / 4; i++)
         CHECK(aop.ram[(Box + 4) / 4 + i] == 0x6c6c6568);
     CHECK(at(Box) == Sm8750AossQmpMessageBytes && Sm8750AossQmpStatusCode(Sm8750AossQmpBusy) == 2);
     checks += 6;
@@ -347,13 +354,13 @@ static void test_arguments(void)
 {
     Sm8750AossQmp q;
     reset();
-    char longer[80];
+    char longer[Sm8750AossQmpMessageBytes + 1];
     memset(longer, 'a', sizeof(longer));
-    longer[64] = 0;
+    longer[Sm8750AossQmpMessageBytes] = 0;
     Sm8750AossQmpInit(&q, &msgram_io, Sm8750AossQmpMsgramBytes, &ipcc_io);
     CHECK(Sm8750AossQmpSend(&q, longer) == Sm8750AossQmpTooLong && aop.reads == 0 && aop.writes == 0);
-    longer[63] = 0;
-    CHECK(Sm8750AossQmpSend(&q, longer) == Sm8750AossQmpOk);   /* 63 characters and the terminator fit */
+    longer[Sm8750AossQmpMessageBytes - 1] = 0;
+    CHECK(Sm8750AossQmpSend(&q, longer) == Sm8750AossQmpOk);
     CHECK(Sm8750AossQmpSend(&q, "") == Sm8750AossQmpArgument && Sm8750AossQmpSend(&q, NULL) == Sm8750AossQmpArgument);
     CHECK(Sm8750AossQmpSend(NULL, "x") == Sm8750AossQmpArgument && Sm8750AossQmpOpen(NULL) == Sm8750AossQmpArgument);
     reset();
@@ -385,7 +392,7 @@ int main(void)
     test_busy_mailbox();
     test_open_channel_reused();
     test_arguments();
-    printf("PASS: AOSS QMP handshake, 64-byte ACD messages (val 0 and 1), IPCC doorbell, timeouts and refusals (%d checks)\n",
-        checks);
+    printf("PASS: AOSS QMP handshake, %d-byte ACD messages (val 0 and 1), IPCC doorbell, timeouts and refusals (%d checks)\n",
+        Sm8750AossQmpMessageBytes, checks);
     return 0;
 }

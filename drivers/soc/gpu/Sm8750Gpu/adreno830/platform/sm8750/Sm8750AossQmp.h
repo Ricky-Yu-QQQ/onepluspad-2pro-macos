@@ -14,7 +14,7 @@ extern "C" {
  *    +0x0C..+0x18, its mailbox at +0x1C/+0x20; ours (mcore) at +0x24..+0x30, our mailbox size/offset at +0x34/+0x38;
  *  - open: ack the AOP's link state, link up, kick, wait for the link ack; channel up, kick, wait for the AOP's channel;
  *    ack it, kick, wait for the ack of ours. Each wait at most 1 s. A channel a boot stage left fully open is used as is;
- *  - send: a zero-padded 64-byte string written as 16 words at mailbox+4, then the length 64 at mailbox+0, read back,
+ *  - send: zero-padded 32-bit words at mailbox+4, then the fixed payload length at mailbox+0, read back,
  *    kick, wait at most 1 s for the AOP to clear the length; on timeout the length is cleared again.
  * KGSL tells the AOP the GPU ACD state before the first GMU boot ("{class: gpu, res: acd, val: %d}",
  * adreno_gen8_gmu.c:1760-1777,1838): the driver sends val 0 at the start of S1 with pagani-gpu-qmp=1 (M3) and val 1 when
@@ -67,7 +67,11 @@ enum {
     Sm8750AossQmpDescBytes = 0x3c,
     Sm8750AossQmpStateUp = 0x0000ffff,
     Sm8750AossQmpStateDown = (int)0xffff0000,
-    Sm8750AossQmpMessageBytes = 64,     /* Linux QMP_MSG_LEN */
+#if defined(XNU_SOC_SM8845)
+    Sm8750AossQmpMessageBytes = 0x64,   /* Alor qcom_aoss.c writes the full QMP_MSG_LEN buffer */
+#else
+    Sm8750AossQmpMessageBytes = 64,
+#endif
     Sm8750AossQmpIpccSendId = 0x0c,     /* IPCC_REG_SEND_ID: client_id << 16 | signal_id */
     Sm8750AossQmpIpccSignal = 0,        /* <&ipcc 0 0>: IPCC_CLIENT_AOP, IPCC_MPROC_SIGNAL_GLINK_QMP */
     Sm8750AossQmpPollUs = 100,
