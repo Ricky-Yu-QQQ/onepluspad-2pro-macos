@@ -89,9 +89,16 @@ def main():
                   ['-I', str(POWER), *board_inc]))
         run(build(out, 'fixed', [HERE / 'fixed.c', *src('SensorsFixed.c')], ['-lm']))
         run(build(out, 'orient', [HERE / 'orient.c', *src('SensorsOrient.c')], ['-lm']))
+        ivy = out / 'opd2515'
+        ivy.mkdir()
+        subprocess.run([sys.executable, str(PKG.parent / 'board-header.py'),
+                        str(REPO / 'boards/opd2515/board.toml'), str(ivy / 'ErhaiSensorsBoard.h')], check=True)
+        alor = ['-DXNU_SOC_SM8845=1', '-I', str(INCLUDE), '-I', str(ivy)]
+        run(build(out, 'ivy_board', [HERE / 'ivy_board.c', *src('SensorsPolicy.c', 'SensorsFixed.c', 'SensorsOrient.c')],
+                  ['-lm', *alor]))
         rpc = src('SensorsRpc.c', 'SensorsArena.c', 'SensorsPack.c')
         # SAR_CHECK checks that every arena access is naturally aligned.
-        for suffix, flags in [('', []), ('-alor', ['-DXNU_SOC_SM8845=1'])]:
+        for suffix, flags in [('', []), ('-alor', alor)]:
             run(build(out, 'rpc' + suffix, [HERE / 'rpc.c', *rpc], ['-D_DARWIN_C_SOURCE', '-lpthread', *flags]))
             run(build(out, 'bringup' + suffix, [HERE / 'bringup.c', *rpc], ['-DSAR_CHECK', '-D_DARWIN_C_SOURCE', *flags]))
         run(build(out, 'board', [HERE / 'erhai_board.c', *src('SensorsGuard.c', 'SensorsPolicy.c', 'SensorsFixed.c', 'SensorsOrient.c',

@@ -24,10 +24,12 @@ extern "C" {
 #define PS_TYPE_PROXIMITY "proximity"
 #define PS_TYPE_REGISTRY "registry"
 
-/* The sensors FastRPC arena uses normal XNU memory mapped into a 32-bit Apps SMMU stage-1 window
- * (SM8750_SENSORS_ARENA_IOVA). The CDSP carveout (cdsp@9d200000) is strictly reserved and rejected. */
+/* The DSP uses a 32-bit IOVA. The physical CDSP carveout is never sensor memory. */
 #include <Sm8750DspMemory.h>
-#if PS_CDSP_BASE != SM8750_CDSP_CARVEOUT_BASE || PS_CDSP_BYTES != SM8750_CDSP_CARVEOUT_BYTES
+#if (defined(XNU_SOC_SM8845) && !defined(PS_ALOR)) || (defined(XNU_SOC_SM8750) && defined(PS_ALOR))
+#error "Sensor board does not match the kernel SoC"
+#endif
+#if !defined(PS_ALOR) && (PS_CDSP_BASE != SM8750_CDSP_CARVEOUT_BASE || PS_CDSP_BYTES != SM8750_CDSP_CARVEOUT_BYTES)
 #error "CDSP carveout must match the board reserved-memory range"
 #endif
 #define PS_ARENA_IOVA SM8750_SENSORS_ARENA_IOVA
@@ -39,7 +41,7 @@ typedef struct {
 extern const PsRange ps_reserved[];
 extern const unsigned ps_reserved_count;
 /* 0 when [pa, pa + bytes) is valid backing DRAM for the stage-1 arena (outside all reserved carveouts,
- * including cdsp@9d200000, and within the 36-bit Apps SMMU output address range); else -1 and *why. */
+ * including the board's CDSP, and within the 36-bit Apps SMMU output address range); else -1 and *why. */
 int ps_arena_check(uint64_t pa, uint64_t bytes, const char **why);
 /* 0 when [iova, iova + bytes) is a valid 32-bit stage-1 IOVA window for the DSP; else -1 and *why. */
 int ps_iova_check(uint64_t iova, uint64_t bytes, const char **why);

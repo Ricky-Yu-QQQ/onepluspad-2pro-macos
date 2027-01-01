@@ -19,7 +19,18 @@ static void dump_log(void);
 #undef CHECK
 #define CHECK(x) do {if (!(x)) {fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); dump_log(); exit(1);} ++checks;} while (0)
 
+#if defined(XNU_SOC_SM8845)
+#include "../SensorsPolicy.h"
+#define ARENA_PA PS_ARENA_IOVA
+#define FIXTURE_BANK PS_CONTEXT_BANK
+#define FIRST_PAGE "00 00 00 40 00 00 00 05"
+#define FIRST_ARG "00 04 00 40"
+#else
 #define ARENA_PA 0xd0100000ull
+#define FIXTURE_BANK SSR_CONTEXT_BANK
+#define FIRST_PAGE "00 00 10 d0 04 00 00 00"
+#define FIRST_ARG "00 04 10 d0"
+#endif
 #define PROCESS 4242u
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -129,13 +140,6 @@ static void wr32(uint8_t *p, uint32_t v) {for (unsigned i = 0; i < 4; ++i) p[i] 
 static void wr64(uint8_t *p, uint64_t v) {for (unsigned i = 0; i < 8; ++i) p[i] = (uint8_t)(v >> (8 * i));}
 
 /* Compare the entire high word, including the zero gap on Alor. */
-#if defined(XNU_SOC_SM8845)
-#define FIXTURE_BANK 5u
-#define FIRST_PAGE "00 00 10 d0 00 00 00 05"
-#else
-#define FIXTURE_BANK SSR_CONTEXT_BANK
-#define FIRST_PAGE "00 00 10 d0 04 00 00 00"
-#endif
 static uint32_t expected_bank = FIXTURE_BANK;
 static uint8_t *memory(uint64_t address, uint64_t length)
 {
@@ -603,7 +607,7 @@ static void bring_up(void)
         const uint32_t n = hex("00 00 00 00  92 10 00 00  02 01 00 00 00 00 00 00  01 00 00 00  00 00 01 00"
                                FIRST_PAGE "  00 10 00 00 00 00 00 00", expected, sizeof expected);
         CHECK(same_bytes(first_message, 40, expected, n));
-        const uint32_t k = hex("00 04 10 d0 00 00 00 00  04 00 00 00 00 00 00 00  01 00 00 00 00 00 00 00"
+        const uint32_t k = hex(FIRST_ARG " 00 00 00 00  04 00 00 00 00 00 00 00  01 00 00 00 00 00 00 00"
                                FIRST_PAGE "  00 10 00 00 00 00 00 00", expected, sizeof expected);
         CHECK(same_bytes(first_metadata, 40, expected, k));
     }

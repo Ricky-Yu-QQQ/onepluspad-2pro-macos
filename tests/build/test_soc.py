@@ -226,6 +226,26 @@ class PlatformBuild(unittest.TestCase):
         with patch.dict(os.environ, BOARD_DIR=str(self.board)), self.assertRaisesRegex(ValueError, 'unknown'):
             self.keys()
 
+    def test_sensor_tables_belong_to_the_selected_soc(self):
+        sensors = ROOT / 'drivers/soc/sensors'
+        generate = runpy.run_path(str(sensors / 'board-header.py'))['main']
+        toml = self.board / 'board.toml'
+        header = self.root / 'ErhaiSensorsBoard.h'
+        src = toml.read_text()
+        for token in ('0x1005', '0x1045', '0x9d700000', '0x880000000', '0x15000000'):
+            with self.subTest(token=token):
+                toml.write_text(src.replace(token, '0'))
+                with self.assertRaisesRegex(ValueError, 'Alor'):
+                    generate(toml, header)
+        toml.write_text(src)
+        for board, other in ((toml, 'SM8750'), (ROOT / 'boards/erhai/board.toml', 'SM8845')):
+            generate(board, header)
+            result = subprocess.run(['cc', '-std=c11', '-fsyntax-only', f'-DXNU_SOC_{other}=1', '-I', str(self.root),
+                                     '-I', str(ROOT / 'drivers/common/include'), str(sensors / 'Sm8750Sensors/SensorsPolicy.c')],
+                                    capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Sensor board does not match the kernel SoC", result.stderr)
+
     def test_sensor_context_field_is_one_byte(self):
         generate = runpy.run_path(str(ROOT / 'drivers/soc/sensors/board-header.py'))['main']
         toml = self.root / 'board.toml'

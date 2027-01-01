@@ -12,7 +12,11 @@ int ps_arena_check(uint64_t pa, uint64_t bytes, const char **why)
 {
     const char *reason = 0;
     if (!bytes || (pa & 0xfff) || (bytes & 0xfff)) reason = "not whole 4 KiB pages";
+#if defined(PS_ALOR)
+    else if (pa < (1ull << 32)) reason = "outside Alor main DRAM";
+#else
     else if (pa < 0x80000000ull) reason = "below DRAM";
+#endif
     else if (pa + bytes < pa || pa + bytes > (1ull << 36)) reason = "outside 36-bit Apps SMMU output range";
     for (unsigned i = 0; !reason && i < ps_reserved_count; ++i)
         if (pa < ps_reserved[i].base + ps_reserved[i].bytes && ps_reserved[i].base < pa + bytes) reason = ps_reserved[i].owner;

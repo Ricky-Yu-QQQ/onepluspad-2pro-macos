@@ -22,12 +22,15 @@
 #include "../SensorsArena.h"
 #include "../SensorsRpc.h"
 
-#define ARENA_PA 0x9d200000ull
 #define CLIENT 1u                     /* Linux's first client id: the kext's */
-#define BANK 3u
 #if defined(XNU_SOC_SM8845)
-#define BANK_HIGH_WORD 0x03000000u
+#include "../SensorsPolicy.h"
+#define ARENA_PA PS_ARENA_IOVA
+#define BANK PS_CONTEXT_BANK
+#define BANK_HIGH_WORD 0x05000000u
 #else
+#define ARENA_PA 0x9d200000ull
+#define BANK 3u
 #define BANK_HIGH_WORD 3u
 #endif
 #define EBADPARM ((int32_t)0x8000040e)   /* DSP_AEE_EOFFSET 0x80000400 + AEE_EBADPARM 14: the tablet's answer */

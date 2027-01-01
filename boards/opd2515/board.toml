@@ -138,3 +138,25 @@ smem_size = 0x200000
 mutex = 0x01f43000
 ipcc = 0x01106000
 aoss = 0x0c300000
+
+# LPASS and audio share the Apps SMMU. No audio endpoint is enabled.
+[audio]
+smmu = 0x15000000
+smmu_size = 0x100000
+
+# OPD2515 A.32 LPASS compute-cb@3. Axis labels from the ICM456xx
+# ODM registry need a panel-orientation check on hardware.
+[sensors]
+mount_matrix = [[0, 1, 0], [-1, 0, 0], [0, 0, 1]]
+context_bank = 5
+stream_groups = [[0x1005, 0x80], [0x1045, 0x20]]
+# Native file-service contract for an offline build, not an installed ESP.
+esp_label = "macos_esp"
+esp_path = "EFI/DARWIN/erhai-sensors.pack"
+# The driver rejects all low DRAM. Keep the live DSP boundaries explicit
+# and exclude the high LCP region in addition to the boot memory map.
+reserved = [
+    ["cvp", 0x9d000000, 0x700000],
+    ["cdsp", 0x9d700000, 0x1900000],
+    ["lcp-dare", 0x880000000, 0x6000000],
+]
