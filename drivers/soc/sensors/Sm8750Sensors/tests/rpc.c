@@ -128,11 +128,22 @@ static uint64_t rd64(const uint8_t *p) {return (uint64_t)rd32(p) | (uint64_t)rd3
 static void wr32(uint8_t *p, uint32_t v) {for (unsigned i = 0; i < 4; ++i) p[i] = (uint8_t)(v >> (8 * i));}
 static void wr64(uint8_t *p, uint64_t v) {for (unsigned i = 0; i < 8; ++i) p[i] = (uint8_t)(v >> (8 * i));}
 
-/* What the DSP's memory manager does with a bus address: the context bank above bit 32, the rest inside the arena. */
-static uint32_t expected_bank = SSR_CONTEXT_BANK;
+/* Compare the entire high word, including the zero gap on Alor. */
+#if defined(XNU_SOC_SM8845)
+#define FIXTURE_BANK 5u
+#define FIRST_PAGE "00 00 10 d0 00 00 00 05"
+#else
+#define FIXTURE_BANK SSR_CONTEXT_BANK
+#define FIRST_PAGE "00 00 10 d0 04 00 00 00"
+#endif
+static uint32_t expected_bank = FIXTURE_BANK;
 static uint8_t *memory(uint64_t address, uint64_t length)
 {
+#if defined(XNU_SOC_SM8845)
+    CHECK(address >> 32 == expected_bank * 0x1000000u);
+#else
     CHECK(address >> 32 == expected_bank);
+#endif
     const uint64_t pa = address & 0xffffffffu;
     CHECK(pa >= ARENA_PA && pa + length <= ARENA_PA + SSR_ARENA_BYTES);
     return arena + (pa - ARENA_PA);
@@ -533,7 +544,7 @@ static uint32_t start_log = 2, start_deadline;
 
 static void start(int pack)
 {
-    static const SsrConfig base = {0, ARENA_PA, SSR_ARENA_BYTES, bounce, PROCESS, SSR_CONTEXT_BANK, 2, 0, 0};
+    static const SsrConfig base = {0, ARENA_PA, SSR_ARENA_BYTES, bounce, PROCESS, FIXTURE_BANK, 2, 0, 0};
     static uint8_t *shadow;                              /* Sm8750Sensors: the calls are served in normal memory */
     if (!shadow) shadow = malloc(SSR_SHADOW_BYTES);
     SsrConfig cfg = base;
@@ -586,14 +597,14 @@ static void bring_up(void)
     CHECK(logged("pack entries=28") && logged("libraries=/vendor/dsp/sensors;/vendor/lib/rfsa/adsp") && logged("listening"));
     CHECK(core.status.stage == SsrStListen);
 
-    /* the byte layout of the attach: the message and its metadata, as the facts say them (the context bank in bits 39:32, one in buffer) */
+    /* the byte layout of the attach: the message and its metadata, as the facts say them (one in buffer) */
     {
         uint8_t expected[64];
         const uint32_t n = hex("00 00 00 00  92 10 00 00  02 01 00 00 00 00 00 00  01 00 00 00  00 00 01 00"
-                               "00 00 10 d0 04 00 00 00  00 10 00 00 00 00 00 00", expected, sizeof expected);
+                               FIRST_PAGE "  00 10 00 00 00 00 00 00", expected, sizeof expected);
         CHECK(same_bytes(first_message, 40, expected, n));
         const uint32_t k = hex("00 04 10 d0 00 00 00 00  04 00 00 00 00 00 00 00  01 00 00 00 00 00 00 00"
-                               "00 00 10 d0 04 00 00 00  00 10 00 00 00 00 00 00", expected, sizeof expected);
+                               FIRST_PAGE "  00 10 00 00 00 00 00 00", expected, sizeof expected);
         CHECK(same_bytes(first_metadata, 40, expected, k));
     }
     uint32_t std = 0, mem = 0, fd = 0, got = 0, eof = 0;
@@ -892,7 +903,7 @@ static void failures(void)
     ssr_core_channel(&core, 1);
     CHECK(await_next2() && logged("bank=3"));
     finish(thread);
-    expected_bank = SSR_CONTEXT_BANK;
+    expected_bank = FIXTURE_BANK;
 
     /* the required stream refused: stopped before the first message */
     start(1);

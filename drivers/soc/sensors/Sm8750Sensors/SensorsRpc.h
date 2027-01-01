@@ -12,14 +12,13 @@
  *   s32 pid, s32 tid, u64 ctx, u32 handle, u32 sc, u64 addr, u64 size
  * answered by { u64 ctx, s32 retval } (longer forms exist; the first twelve bytes are the same). ctx: our number << 8 | the PD (2: the
  * sensors PD). sc: attr << 29 | method << 24 | in buffers << 16 | out buffers << 8 | in handles << 4 | out handles. addr: the buffer of the
- * invoke's metadata: the context bank in bits 39:32 (compute-cb@2 of the 13T's devicetree: reg 4, pd-type 3 for the sensors PD, stream
- * ids 0x1004/0x1044 in the apps SMMU) over the DMA address, which is the physical address here: those streams are in pass-through
- * (the same planner as UFS, touch and speaker) and the DSP takes 32-bit addresses, so the arena lies below 4 GiB, outside XNU's memory.
+ * invoke's metadata: the context bank over the DMA address (bits 39:32 on Erhai, 63:56 on Alor). The IOVA fits 32 bits.
+ * Only bus addresses carry a bank. The raw buffer pointers in the metadata below do not.
  * The metadata, for n = in + out buffers (each array packed):
  *   n { u64 pv, u64 len }, n { u32 num, u32 pgidx }, n { u64 addr, u64 size }, 16 u64 fds, 64 u32 crcs
  * a buffer's pages are { addr & ~0xfff, whole 4 KiB pages }, the low twelve bits of pv its offset in the first one.
  * Sm8750Sensors (UPSTREAM): Linux sends that metadata with every invoke, also with no buffers at all (16 zero fds and 64 zero crcs, the
- * message's addr/size its page with the bank above bit 32, size 4096: fastrpc_get_args runs for every invoke); PAG sent addr 0 size 0
+ * message's addr/size its page with the bank in its upper word, size 4096: fastrpc_get_args runs for every invoke); PAG sent addr 0 size 0
  * then, and the tablet's adsp_listener answered such an init2 with AEE EBADPARM (0x8000040e, 2026-11-14; register took it). The framing
  * is a session property (SSR_FRAME_*): META (always) is Linux's metadata page for every invoke; CTX4 numbers the ctx as Linux's
  * tree does (id << 4 | PD, PAG: id << 8 | PD); TID gives the messages a thread id of their own (Linux: the calling task's, never the
@@ -68,7 +67,7 @@ extern "C" {
 #define SSR_CHANNEL "fastrpcglink-apps-dsp"
 #define SSR_INTENT_SIZE 0x181u          /* the devicetree's qcom,intents: 385 bytes */
 #define SSR_INTENT_COUNT 24u            /* PAGANI_ADSP_MAX_INTENTS (Android offers 64) */
-#define SSR_CONTEXT_BANK 4u             /* compute-cb@2 reg, the sensors PD's (Android): bits 39:32 of every address the DSP gets */
+#define SSR_CONTEXT_BANK 4u             /* original test vector, compute-cb@2 reg. The kext uses PS_CONTEXT_BANK. */
 #define SSR_PD_SENSORS 2u
 #define SSR_MESSAGE 40u
 #define SSR_ARENA_BYTES 0x800000u       /* the arena: 2 MiB for the calls (blobs up to about 1.9 MiB), the rest the DSP's heap (apps_mem) */
@@ -130,11 +129,11 @@ typedef struct {
 
 typedef struct {
     uint8_t *arena;                    /* mapped uncached: everything the DSP sees */
-    uint64_t arena_pa;                 /* physical, below 4 GiB */
+    uint64_t arena_pa;                 /* untagged stage-1 IOVA, below 4 GiB */
     uint32_t arena_size;
     uint8_t *bounce;                   /* SSR_BOUNCE bytes of normal memory */
     uint32_t process;                  /* our process id on the DSP */
-    uint32_t bank;                     /* the context bank (SSR_CONTEXT_BANK; Linux takes the first free one, so 3 is worth a try too) */
+    uint32_t bank;                     /* compute-cb reg for this session */
     uint32_t log;                      /* 0 failures, 1 rationed, 2 more */
     /* Sm8750Sensors (UPSTREAM), 0 the defaults: */
     uint32_t deadline_ms;              /* 0: SSR_DEADLINE_MS */

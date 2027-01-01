@@ -166,7 +166,15 @@ void ssr_core_receive(SsrCore *c, const uint8_t *data, uint32_t length)
 }
 
 /* ---- one invoke ---- */
-static uint64_t bus(const SsrCore *c, uint64_t pa) {return (uint64_t)c->cfg.bank << 32 | pa;}
+static uint64_t bus(const SsrCore *c, uint64_t pa)
+{
+#if defined(XNU_SOC_SM8845)
+    /* Alor LPASS qcom,dsp-iova-format = 1 (fastrpc_shared.h, SID_POS_IN_IOVA). */
+    return (uint64_t)c->cfg.bank << 56 | pa;
+#else
+    return (uint64_t)c->cfg.bank << 32 | pa;
+#endif
+}
 
 /* The metadata of n buffers at the start of the arena; the buffers (arena offsets) in place. */
 static void metadata(SsrCore *c, const Arg *args, uint32_t n)
@@ -987,7 +995,7 @@ static int attach(SsrCore *c)
         c->attached_ms = now(c);
         if (ordinary(c)) {
             begin(c, &t, "attached to the sensors PD");
-            snt_kx(&t, "pa", c->cfg.arena_pa);
+            snt_kx(&t, "iova", c->cfg.arena_pa);
             snt_kd(&t, "bank", c->cfg.bank);
             snt_kd(&t, "ms", (int64_t)(at - c->started_ms));
             snt_ks(&t, "frame", ssr_frame_name(c->frame));

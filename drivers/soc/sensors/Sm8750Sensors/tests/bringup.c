@@ -6,7 +6,7 @@
 //
 // Against a simulated DSP written from Linux's fastrpc.c as facts (no code shared with SensorsRpc.c): every invoke carries the metadata
 // page (fastrpc_internal_invoke calls fastrpc_get_args for every invoke: n {pv, len}, n {num, pgidx}, n {addr, size}, 16 u64 fds, 64 u32
-// crcs; the message's addr its page with the bank in bits 32 and up, size whole pages), ctx = id << 4 | PD in Linux's tree, the
+// crcs; the message's addr its page with the bank above the address, size whole pages), ctx = id << 4 | PD in Linux's tree, the
 // message's tid the calling task's, the release INIT_RELEASE = handle 1, method 1, one in buffer {client id}, client id 0 in the message.
 // The DSP's init2 is scripted by what the message carries, which is how the three framings are told apart; the tablet decides which.
 //
@@ -25,6 +25,11 @@
 #define ARENA_PA 0x9d200000ull
 #define CLIENT 1u                     /* Linux's first client id: the kext's */
 #define BANK 3u
+#if defined(XNU_SOC_SM8845)
+#define BANK_HIGH_WORD 0x03000000u
+#else
+#define BANK_HIGH_WORD 3u
+#endif
 #define EBADPARM ((int32_t)0x8000040e)   /* DSP_AEE_EOFFSET 0x80000400 + AEE_EBADPARM 14: the tablet's answer */
 
 static uint32_t rd32(const uint8_t *p) {return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;}
@@ -200,7 +205,7 @@ static const uint8_t *metadata_of(const uint8_t *m, uint32_t *n)
     const uint64_t addr = rd64(m + 24), size = rd64(m + 32);
     *n = (sc >> 16 & 0xff) + (sc >> 8 & 0xff);
     if (!addr && !size) return NULL;                  /* PaganiSensors' framing of an invoke without buffers */
-    CHECK(addr >> 32 == BANK && !(addr & 0xfff) && size == 0x1000);
+    CHECK(addr >> 32 == BANK_HIGH_WORD && !(addr & 0xfff) && size == 0x1000);
     const uint64_t pa = addr & 0xffffffffull;
     CHECK(pa >= ARENA_PA && pa + size <= ARENA_PA + SSR_ARENA_BYTES);
     const uint8_t *meta = arena + (pa - ARENA_PA);
@@ -215,7 +220,7 @@ static uint8_t *buffer(const uint8_t *meta, uint32_t n, uint32_t i, uint64_t *le
     *len = rd64(meta + i * 16 + 8);
     if (!*len) return NULL;
     const uint64_t page = rd64(pages + i * 16);
-    CHECK(page >> 32 == BANK && rd32(list + i * 8) == 1);
+    CHECK(page >> 32 == BANK_HIGH_WORD && rd32(list + i * 8) == 1);
     return arena + ((page & 0xffffffffull) - ARENA_PA) + (pv & 0xfff);
 }
 

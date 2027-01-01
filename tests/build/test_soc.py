@@ -226,6 +226,19 @@ class PlatformBuild(unittest.TestCase):
         with patch.dict(os.environ, BOARD_DIR=str(self.board)), self.assertRaisesRegex(ValueError, 'unknown'):
             self.keys()
 
+    def test_sensor_context_field_is_one_byte(self):
+        generate = runpy.run_path(str(ROOT / 'drivers/soc/sensors/board-header.py'))['main']
+        toml = self.root / 'board.toml'
+        header = self.root / 'ErhaiSensorsBoard.h'
+        src = (ROOT / 'boards/erhai/board.toml').read_text()
+        for bank in ('-1', '256', 'true'):
+            toml.write_text(src.replace('context_bank = 3', 'context_bank = ' + bank))
+            with self.assertRaisesRegex(ValueError, '8-bit FastRPC'):
+                generate(toml, header)
+        toml.write_text(src)
+        generate(toml, header)
+        self.assertIn('#define PS_CONTEXT_BANK 3u', header.read_text())
+
     def test_in_tree_board_reaches_the_compiler_container(self):
         container = self.build['in_container']
         for directory, expected in ((IVY, ['BOARD_DIR=/project/boards/opd2515']), (ROOT / 'boards/erhai', [])):

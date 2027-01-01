@@ -29,6 +29,8 @@ def main(board, output):
     entries = [f"    {{0x{base:x}ull, 0x{size:x}ull, {json.dumps(name)}}}"
                for name, base, size in ranges]
     bank = sensors["context_bank"]
+    if type(bank) is not int or not 0 <= bank <= 0xff:
+        raise ValueError("Expected an 8-bit FastRPC context bank")
     (sid_a, mask_a), (sid_b, mask_b) = sensors["stream_groups"]
     light = sensors.get("light", "ambient_light")
     output.write_text("\n".join([

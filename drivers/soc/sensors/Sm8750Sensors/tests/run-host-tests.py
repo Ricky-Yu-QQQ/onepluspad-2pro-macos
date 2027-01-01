@@ -89,10 +89,11 @@ def main():
                   ['-I', str(POWER), *board_inc]))
         run(build(out, 'fixed', [HERE / 'fixed.c', *src('SensorsFixed.c')], ['-lm']))
         run(build(out, 'orient', [HERE / 'orient.c', *src('SensorsOrient.c')], ['-lm']))
-        run(build(out, 'rpc', [HERE / 'rpc.c', *src('SensorsRpc.c', 'SensorsArena.c', 'SensorsPack.c')], ['-D_DARWIN_C_SOURCE', '-lpthread']))
-        # SAR_CHECK: every arena access reported and checked; the arena unreadable outside SensorsArena.c's functions
-        run(build(out, 'bringup', [HERE / 'bringup.c', *src('SensorsRpc.c', 'SensorsArena.c', 'SensorsPack.c')],
-                  ['-DSAR_CHECK', '-D_DARWIN_C_SOURCE']))
+        rpc = src('SensorsRpc.c', 'SensorsArena.c', 'SensorsPack.c')
+        # SAR_CHECK checks that every arena access is naturally aligned.
+        for suffix, flags in [('', []), ('-alor', ['-DXNU_SOC_SM8845=1'])]:
+            run(build(out, 'rpc' + suffix, [HERE / 'rpc.c', *rpc], ['-D_DARWIN_C_SOURCE', '-lpthread', *flags]))
+            run(build(out, 'bringup' + suffix, [HERE / 'bringup.c', *rpc], ['-DSAR_CHECK', '-D_DARWIN_C_SOURCE', *flags]))
         run(build(out, 'board', [HERE / 'erhai_board.c', *src('SensorsGuard.c', 'SensorsPolicy.c', 'SensorsFixed.c', 'SensorsOrient.c',
                                                              'SensorsSsc.c', 'SensorsPb.c', 'SensorsRpc.c', 'SensorsArena.c', 'SensorsPack.c',
                                                              'SensorsClient.c'),
