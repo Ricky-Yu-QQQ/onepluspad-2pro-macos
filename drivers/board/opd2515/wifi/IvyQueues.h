@@ -55,7 +55,18 @@ public:
     const Memory &layout() const { return memory; }
 
     Transfer send(unsigned i, const uint8_t *bytes, uint32_t length, uint16_t meta) {
-        if (!memory.channel(i) || pipes[i].receive || !bytes || !length || length > pipes[i].limit)
+        if (!bytes) return {Transfer::Invalid, 0};
+        return submit(i, length, meta, [&](uint8_t *out) {
+            for (uint32_t j = 0; j < length; ++j) out[j] = bytes[j];
+            return true;
+        });
+    }
+
+    // Build only once a descriptor and its buffer are available. The non-reentrant writer fills exactly
+    // length bytes or reports a wait without spending credits. It must not retain the destination.
+    template <class Fill>
+    Transfer submit(unsigned i, uint32_t length, uint16_t meta, Fill fill) {
+        if (!memory.channel(i) || pipes[i].receive || !length || length > pipes[i].limit)
             return {Transfer::Invalid, 0};
         auto &ch = memory.channels[i];
         Ring &src = ch.queue;
@@ -65,7 +76,7 @@ public:
         // The N-1 buffers wrap independently of the N descriptors. The producer follows the oldest
         // unreaped buffer by exactly the number of outstanding sends, even across a partial reap.
         Buffer &out = memory.payload[ch.first + (ch.oldest + used) % capacity];
-        for (uint32_t j = 0; j < length; ++j) out.va[j] = bytes[j];
+        if (!fill(out.va)) return {Transfer::Wait, 0};
         out.length = length;
         out.busy = true;
         sm8750wifi::cedetail::source(current(src), out.bus, length, meta, 0);
