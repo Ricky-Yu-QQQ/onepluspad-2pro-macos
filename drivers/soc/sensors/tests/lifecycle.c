@@ -6,7 +6,48 @@
 #include <stdlib.h>
 static uint64_t now(void *p) { (void)p; return 100; }
 static void wait_ms(void *p,uint32_t ms) {(void)p;(void)ms;}
+static void power_session(void) {
+    _Static_assert(sizeof(Sm8750AdspHealth) == 116, "one ABI size");
+    Sm8750AdspHealth h={.version=SM8750_ADSP_HEALTH_VERSION,.dsp_up=1,.link_generation=7,.charger_generation=2};
+    SgGuard g;
+    sg_init(&g,0);
+    SgDsp d=sensors_dsp_of(&h);
+    assert(sg_observe(&g,&d,1)==SG_WAIT && !sg_may_request(&g,1) && !sg_serve_files(&g));
+#if defined(XNU_SOC_SM8845)
+    assert(h.version==2);
+    h.soccp_pmic=0x1fffffffu;
+#else
+    assert(h.version==1);
+    h.charger_pd=1;
+#endif
+    d=sensors_dsp_of(&h);
+    assert(sg_observe(&g,&d,2)==SG_WAIT && !sensors_same_session(&h,7,2));
+#if defined(XNU_SOC_SM8845)
+    h.soccp_pmic=1;
+#else
+    h.charger_pd=0x1fffffffu;
+#endif
+    d=sensors_dsp_of(&h);
+    assert(sg_observe(&g,&d,3)==SG_RUN && sensors_same_session(&h,7,2));
+    sg_result(&g,0,4);
+    assert(!sg_may_request(&g,5) && sg_serve_files(&g));
+    h.charger_generation++;
+    d=sensors_dsp_of(&h);
+    assert(!sensors_same_session(&h,7,2) && sensors_same_session(&h,7,3));
+    assert(sg_observe(&g,&d,6)==SG_RUN && !g.failures && sg_may_request(&g,6));
+    h.link_generation++;
+    assert(!sensors_same_session(&h,7,3));
+    h.fatal=1;
+    d=sensors_dsp_of(&h);
+    assert(!sensors_same_session(&h,8,3) && sg_observe(&g,&d,7)==SG_WAIT && !sg_serve_files(&g));
+    h.fatal=0; h.dsp_up=0;
+    assert(!sensors_same_session(&h,8,3));
+    h.dsp_up=1; h.version=3-h.version;
+    d=sensors_dsp_of(&h);
+    assert(!sensors_same_session(&h,8,3) && sg_observe(&g,&d,8)==SG_WAIT && !sg_serve_files(&g));
+}
 int main(void) {
+    power_session();
     Sm8750AdspHealth h={.version=SM8750_ADSP_HEALTH_VERSION,.dsp_up=1,.fatal_reports=4};
     h.crash[0]='x';
     SgDsp healthy=sensors_dsp_of(&h);

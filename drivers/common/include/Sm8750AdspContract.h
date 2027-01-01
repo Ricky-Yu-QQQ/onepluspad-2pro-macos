@@ -78,7 +78,11 @@ int sm8750_qrtr_send(int port, uint32_t node, uint32_t to_port, const void *data
 void sm8750_qrtr_close(int port);
 
 /* ---- health (read only) ---- */
+#if defined(XNU_SOC_SM8845)
+#define SM8750_ADSP_HEALTH_VERSION 2u
+#else
 #define SM8750_ADSP_HEALTH_VERSION 1u
+#endif
 typedef struct {
     uint32_t version;                  /* SM8750_ADSP_HEALTH_VERSION */
     int32_t stage;                     /* Sm8750Power's bring-up stage (18 DSP ready, 20 a channel up); negative: the stage that failed */
@@ -86,14 +90,18 @@ typedef struct {
     uint32_t fatal;                    /* the SMP2P fatal bit now (slave-kernel bit 0) */
     uint32_t fatal_reports;            /* fatal reports since the start (it never goes back down) */
     uint32_t link_generation;          /* moves each time a channel that was up goes down, or the GLINK transport breaks */
+#if defined(XNU_SOC_SM8845)
+    uint32_t soccp_pmic;               /* PMIC_RTR_SOCCP_APPS connection only. Not a charge or battery reading. */
+#else
     uint32_t charger_pd;               /* msm/adsp/charger_pd's servreg state: 0x1fffffff up, 0 unknown */
-    uint32_t charger_generation;       /* charger_pd's transitions to up */
+#endif
+    uint32_t charger_generation;       /* transitions of the board's power service to up */
     uint32_t quiet;                    /* 0: no owner asks the clients to hold their traffic */
     char crash[80];                    /* the SMEM crash reason (item 423) read at the last fatal report; empty when none */
 } Sm8750AdspHealth;
 void sm8750_adsp_health(Sm8750AdspHealth *out);
 
-/* The charger domain's state (as in the health): 0 unknown, 0x1fffffff up, ...; *ups (optional) its transitions to up. */
+/* The charger domain's state (always unknown on SoCCP boards): 0 unknown, 0x1fffffff up, ...; *ups (optional) its transitions to up. */
 uint32_t sm8750_qrtr_charger_pd(uint32_t *ups);
 
 /* ---- the USB-C port's notifications ----

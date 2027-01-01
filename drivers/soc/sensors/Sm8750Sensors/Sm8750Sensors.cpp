@@ -429,8 +429,7 @@ int opTellable(void *)
 {
   Sm8750AdspHealth h;
   sm8750_adsp_health(&h);
-  return gRpcIdentity && h.version == SM8750_ADSP_HEALTH_VERSION && h.dsp_up && !h.fatal &&
-         h.charger_pd == SG_CHARGER_UP && h.link_generation == gRpcLink && h.charger_generation == gRpcCharger;
+  return gRpcIdentity && sensors_same_session(&h, gRpcLink, gRpcCharger);
 }
 const SsrOps kRpcOps = {nullptr, opNow, opSend, opWait, opTrace, opPublish, opPrepare, opPackSize, opPackRead, opAlloc, opAdmit,
                         opTellable};
@@ -984,8 +983,8 @@ void Sm8750Sensors::rpcThread(void *self, wait_result_t)
 void Sm8750Sensors::publishStatus(const SgDsp &d, const Sm8750AdspHealth &h)
 {
   char line[200];
-  snprintf(line, sizeof line, "stage %d up %u fatal %u/%u link %u charger_pd %#x gen %u%s%s", h.stage, h.dsp_up, h.fatal,
-           h.fatal_reports, h.link_generation, h.charger_pd, h.charger_generation, h.crash[0] ? " crash: " : "", h.crash);
+  snprintf(line, sizeof line, "stage %d up %u fatal %u/%u link %u " SG_POWER_NAME " %#x gen %u%s%s", h.stage, h.dsp_up, h.fatal,
+           h.fatal_reports, h.link_generation, sensors_power_state(&h), h.charger_generation, h.crash[0] ? " crash: " : "", h.crash);
   setProperty("sm8750-sensors-dsp", line);
   IOLockLock(gGuardLock);
   const int state = gGuard.state, reason = gGuard.reason;
@@ -1092,10 +1091,10 @@ void Sm8750Sensors::run()
     const int state = sg_observe(&gGuard, &d, t), reason = gGuard.reason;
     IOLockUnlock(gGuardLock);
     if (first || h.stage != last.stage || h.dsp_up != last.dsp_up || h.fatal != last.fatal || h.fatal_reports != last.fatal_reports ||
-        h.link_generation != last.link_generation || h.charger_pd != last.charger_pd || h.charger_generation != last.charger_generation ||
+        h.link_generation != last.link_generation || sensors_power_state(&h) != sensors_power_state(&last) || h.charger_generation != last.charger_generation ||
         strncmp(h.crash, last.crash, sizeof h.crash)) {
-      note("dsp: stage %d up %u fatal %u/%u link %u charger_pd %#x gen %u%s%s%s", h.stage, h.dsp_up, h.fatal, h.fatal_reports,
-           h.link_generation, h.charger_pd, h.charger_generation, h.crash[0] ? " crash: " : "", h.crash,
+      note("dsp: stage %d up %u fatal %u/%u link %u " SG_POWER_NAME " %#x gen %u%s%s%s", h.stage, h.dsp_up, h.fatal, h.fatal_reports,
+           h.link_generation, sensors_power_state(&h), h.charger_generation, h.crash[0] ? " crash: " : "", h.crash,
            h.crash[0] && sg_crash_is_sensors(h.crash) ? " (the sensor framework)" : "");
       last = h;
     }

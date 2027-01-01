@@ -103,7 +103,11 @@ const char *sg_reason_name(int reason)
     case SG_REASON_NONE: return "none";
     case SG_REASON_FATAL: return "the DSP's fatal bit";
     case SG_REASON_CRASH: return "a DSP crash reason";
+#if defined(XNU_SOC_SM8845)
+    case SG_REASON_CHARGER: return "the SoCCP PMIC channel is down";
+#else
     case SG_REASON_CHARGER: return "the charger domain restarted";
+#endif
     case SG_REASON_LINK: return "the DSP link went down";
     }
     return "?";

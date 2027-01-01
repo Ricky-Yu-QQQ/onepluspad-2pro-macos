@@ -1340,9 +1340,22 @@ extern "C" void sm8750_adsp_health(Sm8750AdspHealth *out) {
     out->fatal_reports = gRestarts;
     out->link_generation = __atomic_load_n(&gLinkGeneration, __ATOMIC_ACQUIRE);
     out->dsp_up = adsp_health_dsp_up(gStage, slave, gEdges.dsp.started && gEdges.dsp.bus.version_agreed && !gEdges.dsp.bus.broken, sm8750_qrtr_link_up());
+#if !defined(XNU_SOC_SM8845)
     out->charger_pd = sm8750_qrtr_charger_pd(&out->charger_generation);
+#endif
     if (IOLock *lock = clientLock()) {
         IOLockLock(lock);
+#if defined(XNU_SOC_SM8845)
+        // Only the PMIC channel routes to SoCCP. Publish its state and
+        // generation together, under the same lock used by clientState.
+        for (unsigned i = 0; i < gClientCount; ++i) {
+            const AdspQueue &q = gClients[i].tx;
+            if (q.edge != &gEdges.soccp) continue;
+            out->soccp_pmic = q.connected;
+            out->charger_generation = q.powerGeneration;
+            break;
+        }
+#endif
         strlcpy(out->crash, gCrash, sizeof out->crash);
         IOLockUnlock(lock);
     }

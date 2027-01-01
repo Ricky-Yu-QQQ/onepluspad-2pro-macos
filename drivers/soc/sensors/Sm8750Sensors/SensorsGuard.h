@@ -13,7 +13,13 @@ enum {SG_WAIT = 0, SG_RUN = 1, SG_BACKOFF = 2};
 enum {
     SG_REASON_NONE = 0, SG_REASON_FATAL = 1, SG_REASON_CRASH = 2, SG_REASON_CHARGER = 3, SG_REASON_LINK = 4,
 };
+#if defined(XNU_SOC_SM8845)
+#define SG_CHARGER_UP 1u                 /* PMIC_RTR_SOCCP_APPS connected */
+#define SG_POWER_NAME "soccp_pmic"
+#else
 #define SG_CHARGER_UP 0x1fffffffu        /* SERVREG_STATE_UP, as sm8750_qrtr_charger_pd() reports it */
+#define SG_POWER_NAME "charger_pd"
+#endif
 
 typedef struct {
     uint32_t backoff_first_ms, backoff_max_ms;   /* 1 s, 64 s */
@@ -25,8 +31,8 @@ void sg_defaults(SgConfig *c);
 typedef struct {
     int dsp_up;                          /* the DSP said ready on SMP2P and its GLINK link is up */
     int fatal;                           /* the SMP2P fatal bit (slave-kernel bit 0) */
-    uint32_t charger_state;              /* SG_CHARGER_UP when the charger domain is up */
-    uint32_t charger_ups;                /* the charger domain's generation (its transitions to up) */
+    uint32_t charger_state;              /* raw power service state for this board */
+    uint32_t charger_ups;                /* transitions of this service to up */
     uint32_t link_generation;            /* the GLINK link's generation (moves on every down) */
     const char *crash;                   /* the SMEM crash reason, null or empty when there is none */
 } SgDsp;

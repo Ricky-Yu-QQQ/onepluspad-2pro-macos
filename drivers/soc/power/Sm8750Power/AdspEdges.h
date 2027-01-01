@@ -66,9 +66,15 @@ struct AdspQueue {
     SmemGlink *edge;
     uint32_t head, count;
     bool connected;
+#if defined(XNU_SOC_SM8845)
+    uint32_t powerGeneration;
+#endif
 
     bool dsp(const AdspEdges &edges) const { return edge == &edges.dsp; }
     void powerState(bool up) {
+#if defined(XNU_SOC_SM8845)
+        if (up && !connected) ++powerGeneration;
+#endif
         connected = up;
         if (!up) head = count = 0;
     }

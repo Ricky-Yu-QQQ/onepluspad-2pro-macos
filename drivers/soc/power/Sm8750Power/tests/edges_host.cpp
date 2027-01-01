@@ -55,6 +55,7 @@ static void independent()
     auto &edges = o.edges;
     o.queue.edge = edges.route("PMIC_RTR_SOCCP_APPS");
     assert(o.queue.edge == &edges.soccp && !o.queue.room(edges, 16, 0));
+    assert(!o.queue.powerGeneration);
     assert(!edges.route("PMIC_RTR_ADSP_APPS"));
     f.attach();
     f.publish();
@@ -72,6 +73,9 @@ static void independent()
     f.message(QCOM_GLINK_OPEN_ACK, c->lcid);
     edges.poll(f.mem);
     assert(o.ups == 1 && !o.downs && !edges.dsp.started && !edges.dspChannelUp());
+    assert(o.queue.powerGeneration == 1);
+    o.queue.powerState(true);
+    assert(o.queue.powerGeneration == 1);
     assert(o.queue.count == 3 && !o.queue.room(edges, 16, 13) && !o.queue.room(edges, 16, UINT32_MAX));
 
     auto *dsp = coldDsp(f, edges);
@@ -79,14 +83,17 @@ static void independent()
     f.message(QCOM_GLINK_OPEN, 9, "PMIC_RTR_SOCCP_APPS");
     edges.poll(f.mem);
     assert(o.downs == 1 && !o.queue.count && dsp[1] == 8 && !edges.dspChannelUp());
+    assert(o.queue.powerGeneration == 1 && !o.queue.connected);
     f.message(QCOM_GLINK_OPEN_ACK, c->lcid);
     edges.poll(f.mem);
     assert(o.ups == 2 && !edges.dspChannelUp());
+    assert(o.queue.powerGeneration == 2 && o.queue.connected);
     power.retry_pending = 1;
     assert(edges.retry());
     f.d[3] = 513;
     edges.poll(f.mem);
     assert(o.downs == 2 && !o.queue.connected && !o.queue.count && power.broken);
+    assert(o.queue.powerGeneration == 2);
     assert(!edges.retry() && !edges.pending() && edges.dsp.active());
     edges.poll(f.mem);
     assert(o.downs == 2 && dsp[1] == 8);

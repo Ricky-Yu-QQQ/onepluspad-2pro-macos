@@ -1023,8 +1023,10 @@ name = "sensors-lifecycle"
 paths = ["drivers/soc/sensors/", "drivers/common/include/"]
 run = '''
 s=drivers/soc/sensors/Sm8750Sensors
-cc -std=c11 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I"$s" -Idrivers/common/include drivers/soc/sensors/tests/lifecycle.c "$s/SensorsRpc.c" "$s/SensorsArena.c" "$s/SensorsPack.c" "$s/SensorsGuard.c" -o "$OUT/t"
-"$OUT/t"
+for soc in SM8750 SM8845; do
+  cc -DXNU_SOC_$soc=1 -std=c11 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I"$s" -Idrivers/common/include drivers/soc/sensors/tests/lifecycle.c "$s/SensorsRpc.c" "$s/SensorsArena.c" "$s/SensorsPack.c" "$s/SensorsGuard.c" -o "$OUT/t"
+  "$OUT/t"
+done
 '''
 
 [[test]]

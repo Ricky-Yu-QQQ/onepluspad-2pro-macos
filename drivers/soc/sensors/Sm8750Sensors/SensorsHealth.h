@@ -8,13 +8,29 @@
 #include <Sm8750AdspContract.h>
 #include "SensorsGuard.h"
 
+static inline uint32_t sensors_power_state(const Sm8750AdspHealth *h)
+{
+#if defined(XNU_SOC_SM8845)
+    return h->soccp_pmic;
+#else
+    return h->charger_pd;
+#endif
+}
+
+/* Only release an RPC attachment to the same live DSP and power session. */
+static inline int sensors_same_session(const Sm8750AdspHealth *h, uint32_t link, uint32_t power)
+{
+    return h->version == SM8750_ADSP_HEALTH_VERSION && h->dsp_up && !h->fatal &&
+           sensors_power_state(h) == SG_CHARGER_UP && h->link_generation == link && h->charger_generation == power;
+}
+
 static inline SgDsp sensors_dsp_of(const Sm8750AdspHealth *h)
 {
     SgDsp d;
     const int known = h->version == SM8750_ADSP_HEALTH_VERSION;
     d.dsp_up = known && h->dsp_up ? 1 : 0;
     d.fatal = !known || h->fatal ? 1 : 0;
-    d.charger_state = h->charger_pd;
+    d.charger_state = sensors_power_state(h);
     d.charger_ups = h->charger_generation;
     d.link_generation = h->link_generation;
     /* SMEM crash text and fatal_reports are historical. A ready link with
