@@ -62,6 +62,16 @@ def boot_spmi(config):
             'spmi-observer': bus['spmi_obsv'], 'spmi-channels': bus['spmi_chnl']}
 
 
+def gpu_target():
+    """KGSL chip ID for Metal and the corresponding generation in the two stock firmware tables."""
+    # Erhai GpuInputs.h, alorMesaProfile and each board's gpu/StockFirmware.h.
+    if SOC == 'sm8750':
+        return 0x44050001, 'gen80000'
+    if SOC == 'sm8845':
+        return 0x44030a20, 'gen80900'
+    raise ValueError(f'No GPU target for {SOC}')
+
+
 def gpu_firmware():
     """Read the four positional entries consumed by Sm8750GpuBoard."""
     source = DRIVERS / 'gpu/StockFirmware.h'
@@ -70,7 +80,7 @@ def gpu_firmware():
         raise ValueError(f'Missing GPU firmware table in {source}')
     row = re.compile(r'\s*\{\s*"([a-zA-Z0-9_]+\.[a-zA-Z0-9]+)"\s*,\s*(\d+)\s*,\s*\{([^{}]+)\}\s*\}\s*(,?)')
     entries = {}
-    prefix = None
+    _, prefix = gpu_target()
     rest = table[1]
     for slot in ('gmu.bin', 'sqe.fw', 'aqe.fw', 'zap.mbn'):
         match = row.match(rest)
@@ -80,9 +90,8 @@ def gpu_firmware():
         if not comma and slot != 'zap.mbn':
             raise ValueError(f'Expected separator after GPU firmware slot {slot} in {source}')
         stem, _, suffix = name.rpartition('_')
-        if not stem or suffix != slot or (prefix is not None and stem != prefix):
-            raise ValueError(f'Expected GPU firmware slot {slot} in {source}')
-        prefix = stem
+        if stem != prefix or suffix != slot:
+            raise ValueError(f'Expected GPU firmware slot {prefix}_{slot} for {SOC} in {source}')
         digest = bytes(int(x.strip(), 0) for x in values.rstrip().removesuffix(',').split(','))
         if not 0 < int(length) <= 0xffffffff or len(digest) != 32:
             raise ValueError(f'Invalid GPU length or digest for {name} in {source}')

@@ -1279,11 +1279,12 @@ def graphics_version(*, image=''):
 
 def check_graphics_target():
     """TurnipMetal builds a single GPU. Check the source before accepting even a cached bundle."""
-    # Erhai GpuInputs.h and alorMesaProfile. This is the literal declaration format of the
-    # pinned shader_abi.h. The compiler, built-ins and kernel client all use shader::chipID.
-    soc = board_files()['SOC']
-    required = {'sm8750': 0x44050001, 'sm8845': 0x44030a20}.get(soc)
-    if required is None:
+    # The compiler, built-ins and kernel client all use shader::chipID in shader_abi.h.
+    profile = board_files()
+    soc = profile['SOC']
+    try:
+        required, _ = profile['gpu_target']()
+    except ValueError:
         sys.exit(f'No Metal target for {soc}')
     local = turnipmetal()['LOCAL']
     if not local:

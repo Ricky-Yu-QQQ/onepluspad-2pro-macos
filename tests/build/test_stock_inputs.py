@@ -94,7 +94,49 @@ class StockFirmware(unittest.TestCase):
         self.assertEqual(len(keys), 2)
         self.assertIn(build()[1], keys)
         self.header([row.replace('gen80900', 'other') for row in self.rows])
-        self.assertNotIn(build()[1], keys)
+        with self.assertRaisesRegex(ValueError, 'gen80900'):
+            build()
+
+    def test_other_gpu_quartet_rejected_even_when_internally_consistent(self):
+        # Both complete fixture sets are present, with matching sizes and digests.
+        for image in self.images:
+            for folder in (image.parent, self.root / 'vendor/Adreno830'):
+                (folder / image.name.replace('gen80900', 'gen80000')).write_bytes(image.read_bytes())
+        config = self.board / 'board.toml'
+        original = config.read_text()
+        out = self.root / 'out'
+        (out / 'graphics/TurnipMetal.bundle').mkdir(parents=True)
+        for helper in ('adreno-firmware', 'erhai-metal-probe'):
+            (out / 'graphics' / helper).write_bytes(b'fixture')
+        for soc, chip, right, wrong in [('sm8845', '0x44030a20', 'gen80900', 'gen80000'),
+                                        ('sm8750', '0x44050001', 'gen80000', 'gen80900')]:
+            config.write_text(original.replace('sm8845', soc))
+            self.collect = runpy.run_path(str(STOCK))['collect']
+            (self.root / 'shader_abi.h').write_text(f'constexpr uint32_t chipID = {chip};\n')
+            self.header([row.replace('gen80900', right) for row in self.rows])
+            self.check_inputs()
+            self.assertEqual(len(list(self.desktop())), 4)
+            with patch.dict(os.environ, MACOS_SDK='/macos-sdk'):
+                program = runpy.run_path(str(TOOLS / 'build-support/graphics.py'))['main']
+            build = runpy.run_path(str(TOOLS / 'build'))
+
+            def metal():
+                return {'LOCAL': str(self.root), 'version': lambda: 'fixture'}
+
+            with patch.dict(build['graphics'].__globals__, turnipmetal=metal, graphics_image=self.fail):
+                stamp = out / 'graphics.inputs.sha256'
+                stamp.write_text(build['graphics_version']() + '\nprebuilt')
+                build['graphics'](out, self.inputs)
+                self.header([row.replace('gen80900', wrong) for row in self.rows])
+                with self.assertRaisesRegex(ValueError, right):
+                    build['graphics'](out, self.inputs)
+            with self.assertRaisesRegex(ValueError, right):
+                list(self.desktop())
+            with patch.dict(program.__globals__, run=self.fail), self.assertRaisesRegex(ValueError, right):
+                program()
+            with patch('subprocess.check_output', side_effect=AssertionError('unexpected device call')), \
+                    self.assertRaisesRegex(ValueError, right):
+                self.check_inputs(host='unused')
 
     def test_both_paths_reject_partial_or_inconsistent_pins(self):
         g, s, a, z = self.rows

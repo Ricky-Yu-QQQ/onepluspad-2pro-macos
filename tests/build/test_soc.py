@@ -273,6 +273,10 @@ class PlatformBuild(unittest.TestCase):
 
         erhai = ROOT / 'boards/erhai'
         invoke(erhai, local=False)
+        config = self.board / 'board.toml'
+        config.write_text(config.read_text().replace('sm8845', 'sm0000'))
+        with self.assertRaisesRegex(SystemExit, 'No Metal target for sm0000'):
+            invoke(self.board, cached=False)
         for cached in (True, False):
             with self.assertRaisesRegex(SystemExit, '--turnipmetal.*0x44030a20'):
                 invoke(IVY, local=False, cached=cached)
