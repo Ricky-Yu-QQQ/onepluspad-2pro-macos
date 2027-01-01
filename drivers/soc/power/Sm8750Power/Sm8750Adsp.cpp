@@ -144,7 +144,13 @@ volatile uint32_t gPending;
 bool gDoorbellsOn;
 volatile uint64_t gIrqCount, gIrqWakeups, gIrqFallbackTimeouts;
 
-struct Message {uint32_t length; uint8_t data[SM8750_ADSP_MAX_MESSAGE];};
+struct Message {
+    uint32_t length;
+    uint8_t data[SM8750_ADSP_MAX_MESSAGE];
+#if defined(XNU_SOC_SM8845)
+    AdspSession session;
+#endif
+};
 }  // namespace
 
 struct Sm8750AdspChannel {
@@ -802,31 +808,41 @@ void pumpSends() {
         const unsigned registered = __atomic_load_n(&gClientCount, __ATOMIC_ACQUIRE);
         for (unsigned i = 0; i < registered; ++i) {
             Sm8750AdspChannel &c = gClients[i];
-            if ((blocked >> i) & 1 || !c.tx.edge->active() || !c.glink || !c.glink->up) continue;
+            if ((blocked >> i) & 1 || !c.tx.edge->active() || !c.glink) continue;
             IOLockLock(gClientLock);
             Message *m = c.tx.count ? &c.queue[c.tx.head] : nullptr;
             IOLockUnlock(gClientLock);
             if (!m) continue;
             // Only this thread takes messages off the queue, so m stays valid while the lock is dropped for the send.
-            const int rc = qcom_glink_send(&c.tx.edge->bus, c.glink, m->data, m->length);
-            if (!firstSpfPublished && isSpfQuery(&c, m->data, m->length)) {
-                unsigned valid = 0, fit = 0;
-                for (const auto &intent : c.glink->remote) {
-                    valid += intent.valid;
-                    fit += intent.valid && !intent.busy && intent.size >= m->length;
+#if defined(XNU_SOC_SM8845)
+            const bool send = m->session.current();
+#else
+            const bool send = true;
+#endif
+            // Retire an obsolete head even on a closed channel. A blocked live
+            // send stays queued and must pass the same check on its next turn.
+            if (send) {
+                if (!c.glink->up) continue;
+                const int rc = qcom_glink_send(&c.tx.edge->bus, c.glink, m->data, m->length);
+                if (!firstSpfPublished && isSpfQuery(&c, m->data, m->length)) {
+                    unsigned valid = 0, fit = 0;
+                    for (const auto &intent : c.glink->remote) {
+                        valid += intent.valid;
+                        fit += intent.valid && !intent.busy && intent.size >= m->length;
+                    }
+                    const unsigned asked = c.glink->intent_asked;
+                    if (!spfTxEvents || rc != spfLastResult || valid != spfLastValid || fit != spfLastFit || asked != spfLastAsked) {
+                        if (spfTxEvents < 8 || rc == QcomGlinkOk)
+                            say("SPF GLINK send rc %d token %u remote-valid %u free-fit-after-send %u intent-asked %u",
+                                rc, replyWord(m->data + 16), valid, fit, asked);
+                        ++spfTxEvents;
+                        spfLastResult = rc; spfLastValid = valid; spfLastFit = fit; spfLastAsked = asked;
+                    }
+                    firstSpfPublished = rc == QcomGlinkOk;
                 }
-                const unsigned asked = c.glink->intent_asked;
-                if (!spfTxEvents || rc != spfLastResult || valid != spfLastValid || fit != spfLastFit || asked != spfLastAsked) {
-                    if (spfTxEvents < 8 || rc == QcomGlinkOk)
-                        say("SPF GLINK send rc %d token %u remote-valid %u free-fit-after-send %u intent-asked %u",
-                            rc, replyWord(m->data + 16), valid, fit, asked);
-                    ++spfTxEvents;
-                    spfLastResult = rc; spfLastValid = valid; spfLastFit = fit; spfLastAsked = asked;
-                }
-                firstSpfPublished = rc == QcomGlinkOk;
+                if (rc != QcomGlinkOk) {blocked |= 1u << i; continue;}
+                if (c.tx.dsp(gEdges)) replySent(&c, m->data, m->length);
             }
-            if (rc != QcomGlinkOk) {blocked |= 1u << i; continue;}
-            if (c.tx.dsp(gEdges)) replySent(&c, m->data, m->length);
             IOLockLock(gClientLock);
             c.tx.head = (c.tx.head + 1) % kQueue;
             c.tx.count--;
@@ -1270,7 +1286,7 @@ extern "C" Sm8750AdspChannel *sm8750_adsp_channel(const char *name, uint32_t int
     return c;
 }
 
-extern "C" int sm8750_adsp_send_keep(Sm8750AdspChannel *c, const void *data, uint32_t length, uint32_t keep_free) {
+static int queueMessage(Sm8750AdspChannel *c, const void *data, uint32_t length, uint32_t keep_free, AdspSession session) {
     if (!c || !data || !length) return -2;
     if (length > SM8750_ADSP_MAX_MESSAGE) return -1;
     IOLock *lock = clientLock();
@@ -1280,6 +1296,11 @@ extern "C" int sm8750_adsp_send_keep(Sm8750AdspChannel *c, const void *data, uin
     Message &m = c->queue[(c->tx.head + c->tx.count) % kQueue];
     memcpy(m.data, data, length);
     m.length = length;
+#if defined(XNU_SOC_SM8845)
+    m.session = session;
+#else
+    (void)session;
+#endif
     c->tx.count++;
     const bool firstSpf = !firstSpfQueued && isSpfQuery(c, m.data, m.length);
     if (firstSpf) firstSpfQueued = true;
@@ -1289,6 +1310,16 @@ extern "C" int sm8750_adsp_send_keep(Sm8750AdspChannel *c, const void *data, uin
     wake(kEvSend);
     return 0;
 }
+
+extern "C" int sm8750_adsp_send_keep(Sm8750AdspChannel *c, const void *data, uint32_t length, uint32_t keep_free) {
+    return queueMessage(c, data, length, keep_free, {});
+}
+
+#if defined(XNU_SOC_SM8845)
+extern "C" int sm8750_adsp_send_session(Sm8750AdspChannel *c, const void *data, uint32_t length, uint32_t link, uint32_t power) {
+    return queueMessage(c, data, length, 0, {true, link, power});
+}
+#endif
 
 extern "C" int sm8750_adsp_send(Sm8750AdspChannel *c, const void *data, uint32_t length) {
     return sm8750_adsp_send_keep(c, data, length, 0);

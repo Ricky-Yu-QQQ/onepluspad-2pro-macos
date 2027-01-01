@@ -192,7 +192,13 @@ static void op_trace(void *c, const char *line)
     }
 }
 static int logged(const char *text) {return strstr(logbuf, text) != NULL;}
-static int op_send(void *c, const uint8_t *m, uint32_t n) {(void)c; CHECK(n == SSR_MESSAGE && !dsp.pending); memcpy(dsp.m, m, n); dsp.pending = 1; return 0;}
+static int op_send(void *c, const uint8_t *m, uint32_t n, int release)
+{
+    (void)c;
+    CHECK(n == SSR_MESSAGE && !dsp.pending);
+    CHECK(release == (rd32(m + 16) == 1 && rd32(m + 20) == 0x01010000u));
+    memcpy(dsp.m, m, n); dsp.pending = 1; return 0;
+}
 static void op_publish(void *c) {(void)c;}
 static int op_prepare(void *c) {(void)c; return 0;}
 static int op_pack_size(void *c, uint64_t *size) {(void)c; *size = 0; return SsrPackAbsent;}

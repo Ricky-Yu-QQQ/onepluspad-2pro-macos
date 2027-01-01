@@ -103,8 +103,8 @@ enum {SSR_RELEASE_NONE = 0, SSR_RELEASE_DONE = 1, SSR_RELEASE_REFUSED = 2, SSR_R
 typedef struct {
     void *context;
     uint64_t (*now_ms)(void *context);
-    /* One message on the channel: 0 queued. */
-    int (*send)(void *context, const uint8_t *message, uint32_t length);
+    /* One message on the channel: 0 queued. release identifies INIT_RELEASE only. */
+    int (*send)(void *context, const uint8_t *message, uint32_t length, int release);
     /* Sleeps up to ms; a response or a channel change wakes it. */
     void (*wait)(void *context, uint32_t ms);
     void (*trace)(void *context, const char *line);

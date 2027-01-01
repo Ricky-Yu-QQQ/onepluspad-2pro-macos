@@ -20,8 +20,12 @@ static inline uint32_t sensors_power_state(const Sm8750AdspHealth *h)
 /* Only release an RPC attachment to the same live DSP and power session. */
 static inline int sensors_same_session(const Sm8750AdspHealth *h, uint32_t link, uint32_t power)
 {
+#if defined(XNU_SOC_SM8845)
+    return sm8750_adsp_same_session(h, link, power);
+#else
     return h->version == SM8750_ADSP_HEALTH_VERSION && h->dsp_up && !h->fatal &&
            sensors_power_state(h) == SG_CHARGER_UP && h->link_generation == link && h->charger_generation == power;
+#endif
 }
 
 static inline SgDsp sensors_dsp_of(const Sm8750AdspHealth *h)

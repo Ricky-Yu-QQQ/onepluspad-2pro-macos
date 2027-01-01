@@ -3,6 +3,45 @@
 #include "GlinkFixture.h"
 
 #if defined(XNU_SOC_SM8845)
+static Sm8750AdspHealth live;
+static unsigned healthReads;
+
+extern "C" void sm8750_adsp_health(Sm8750AdspHealth *out) {
+    ++healthReads;
+    *out = live;
+}
+
+static void pendingRelease()
+{
+    live = {};
+    live.version = SM8750_ADSP_HEALTH_VERSION;
+    live.dsp_up = live.soccp_pmic = 1;
+    live.charger_generation = 1;
+    AdspSession head = {true, 0, 1};
+    assert(head.current()); // waiting for intent, still queued
+    live.link_generation = 1;
+    assert(!head.current()); // channel closed and reopened
+    head = {true, 1, 1};
+    assert(head.current());
+    live.soccp_pmic = 0;
+    assert(!head.current());
+    live.soccp_pmic = 1;
+    ++live.charger_generation;
+    assert(!head.current()); // the DSP did not change
+    head = {true, 1, 2};
+    assert(head.current());
+    live.fatal = 1;
+    assert(!head.current());
+    live.fatal = live.dsp_up = 0;
+    assert(!head.current());
+    live.dsp_up = 1;
+    ++live.version;
+    assert(!head.current());
+    const unsigned reads = healthReads;
+    head = {}; // an ordinary send reusing this slot
+    assert(head.current() && reads == healthReads);
+}
+
 struct Observer {
     AdspEdges edges = {};
     AdspQueue queue = {};
@@ -171,6 +210,7 @@ int main()
     queue.edge = &edges.dsp;
     assert(queue.room(edges, 16, 15) && !queue.room(edges, 16, 16));
 #if defined(XNU_SOC_SM8845)
+    pendingRelease();
     pressuredPowerPeer(8);
     pressuredPowerPeer(0);
     independent();

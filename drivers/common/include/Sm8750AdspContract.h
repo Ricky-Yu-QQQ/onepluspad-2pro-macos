@@ -101,6 +101,18 @@ typedef struct {
 } Sm8750AdspHealth;
 void sm8750_adsp_health(Sm8750AdspHealth *out);
 
+#if defined(XNU_SOC_SM8845)
+/* The original DSP and independent PMIC epochs are a pair. Generation zero is valid. */
+static inline int sm8750_adsp_same_session(const Sm8750AdspHealth *h, uint32_t link, uint32_t power)
+{
+    return h->version == SM8750_ADSP_HEALTH_VERSION && h->dsp_up && !h->fatal && h->soccp_pmic == 1u &&
+           h->link_generation == link && h->charger_generation == power;
+}
+
+/* As for send, success means queued. Drop on a changed session before transport publication. */
+int sm8750_adsp_send_session(Sm8750AdspChannel *channel, const void *data, uint32_t length, uint32_t link, uint32_t power);
+#endif
+
 /* The charger domain's state (always unknown on SoCCP boards): 0 unknown, 0x1fffffff up, ...; *ups (optional) its transitions to up. */
 uint32_t sm8750_qrtr_charger_pd(uint32_t *ups);
 

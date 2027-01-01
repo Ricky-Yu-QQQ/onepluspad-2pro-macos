@@ -3,6 +3,7 @@
 // alor.dtsi:3432-3466,3607-3625 and qti_pmic_glink.c:493-523.
 #pragma once
 #include "SmemGlink.h"
+#include "Sm8750AdspContract.h"
 #if defined(KERNEL)
 #include <libkern/libkern.h>
 #else
@@ -58,6 +59,22 @@ struct AdspEdges {
 #endif
         return dsp.active() && dsp.bus.retry_pending;
     }
+};
+
+// The producer copies these numbers with the message. Only the DSP worker
+// changes the transport generation or consumes the queue, including on retries.
+struct AdspSession {
+#if defined(XNU_SOC_SM8845)
+    bool bound;
+    uint32_t link, power;
+
+    bool current() const {
+        if (!bound) return true;
+        Sm8750AdspHealth h;
+        sm8750_adsp_health(&h);
+        return sm8750_adsp_same_session(&h, link, power);
+    }
+#endif
 };
 
 // Access under the client lock. DSP clients retain the original queue-before-OPEN contract.

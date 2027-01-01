@@ -263,7 +263,13 @@ static int pending, step, done_steps;
 static uint32_t listener = 0x77;
 
 static uint64_t ops_now(void *c) {(void)c; return clock_ms;}
-static int ops_send(void *c, const uint8_t *m, uint32_t n) {(void)c; CHECK(n == SSR_MESSAGE && !pending); memcpy(sent, m, n); pending = 1; return 0;}
+static int ops_send(void *c, const uint8_t *m, uint32_t n, int release)
+{
+    (void)c;
+    CHECK(n == SSR_MESSAGE && !pending);
+    CHECK(release == (rd32(m + 16) == 1 && rd32(m + 20) == 0x01010000u));
+    memcpy(sent, m, n); pending = 1; return 0;
+}
 static void ops_trace(void *c, const char *line) {(void)c; (void)line;}
 static void ops_publish(void *c) {(void)c;}
 static int ops_prepare(void *c) {(void)c; return 0;}

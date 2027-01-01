@@ -908,11 +908,11 @@ c++ -std=c++17 "${flags[@]}" "$src/tests/qmp_host.cpp" "$OUT/q.o" -o "$OUT/t"
 
 [[test]]
 name = "adsp-edges"
-paths = ["drivers/soc/power/Sm8750Power/"]
+paths = ["drivers/soc/power/Sm8750Power/", "drivers/common/include/Sm8750AdspContract.h"]
 run = '''
 src=drivers/soc/power/Sm8750Power
 for soc in SM8750 SM8845; do
-flags=(-DXNU_SOC_$soc=1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I"$src")
+flags=(-DXNU_SOC_$soc=1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I"$src" -Idrivers/common/include)
 for c in QcomSmem QcomSmp2p QcomGlink; do
   cc -std=c17 "${flags[@]}" -c "$src/$c.c" -o "$OUT/$c.o"
 done

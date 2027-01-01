@@ -190,10 +190,11 @@ static void respond(uint64_t ctx, int32_t value)
 }
 
 /* Every invoke arrives here, on the service's thread. */
-static int op_send(void *x, const uint8_t *m, uint32_t length)
+static int op_send(void *x, const uint8_t *m, uint32_t length, int release)
 {
     (void)x;
     CHECK(length == 40);
+    CHECK(release == (rd32(m + 16) == 1 && rd32(m + 20) == 0x01010000u));
     if (dsp.refuse_send) {dsp.refuse_send--; return -1;}
     const uint32_t pid = rd32(m), tid = rd32(m + 4), handle = rd32(m + 16), sc = rd32(m + 20);
     const uint64_t ctx = rd64(m + 8), addr = rd64(m + 24), size = rd64(m + 32);

@@ -214,7 +214,8 @@ static int invoke(SsrCore *c, int kernel, uint32_t handle, uint32_t sc, const Ar
     put64(message + 32, kPage);
     uint32_t seen = __atomic_load_n(&c->responses, __ATOMIC_ACQUIRE);
     if (c->ops->publish) c->ops->publish(CTX);
-    if (c->ops->send(CTX, message, sizeof message)) return InvokeRefused;
+    const int releasing = handle == kHandleInit && sc == SC(kMethodRelease, 1, 0);
+    if (c->ops->send(CTX, message, sizeof message, releasing)) return InvokeRefused;
     const uint64_t since = now(c);
     for (;;) {
         const uint32_t responses = __atomic_load_n(&c->responses, __ATOMIC_ACQUIRE);

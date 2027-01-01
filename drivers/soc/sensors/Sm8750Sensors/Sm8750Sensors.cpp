@@ -405,7 +405,6 @@ void channelReceive(void *, const uint8_t *data, uint32_t length)
 }
 
 uint64_t opNow(void *) {return nowMs();}
-int opSend(void *, const uint8_t *message, uint32_t length) {return sm8750_adsp_send(gChannel, message, length) ? -1 : 0;}
 void opWait(void *, uint32_t ms) {waitEvents(&gRpcEvents, ms ? ms : 1);}
 void opTrace(void *, const char *line) {note("rpc:%s%s", line[0] == ' ' ? "" : " ", line);}
 void opPublish(void *) {dsb();}
@@ -428,6 +427,15 @@ int opAdmit(void *) {return guardAdmit();}
 // Session identity belongs to the RPC thread, not to the guard's next generation.
 uint32_t gRpcLink, gRpcCharger;
 bool gRpcIdentity;
+int opSend(void *, const uint8_t *message, uint32_t length, int release)
+{
+#if defined(XNU_SOC_SM8845)
+  if (release) return sm8750_adsp_send_session(gChannel, message, length, gRpcLink, gRpcCharger);
+#else
+  (void)release;
+#endif
+  return sm8750_adsp_send(gChannel, message, length);
+}
 int opTellable(void *)
 {
   Sm8750AdspHealth h;
