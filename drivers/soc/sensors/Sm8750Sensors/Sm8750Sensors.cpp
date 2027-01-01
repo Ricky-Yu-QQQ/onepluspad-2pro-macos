@@ -235,6 +235,7 @@ bool mapSmmu()
 // The sensors PD's stream ids, both ids of each masked entry, all four required.
 constexpr uint16_t kStreams[4] = {PS_STREAM_A, PS_STREAM_A | PS_STREAM_A_MASK, PS_STREAM_B, PS_STREAM_B | PS_STREAM_B_MASK};
 
+// The main worker surveys before loadPack. Later copies use gGuardLock.
 char gSmmuText[200] = "not read";
 
 // The plan only (every access a load).
@@ -255,7 +256,7 @@ void surveySmmu()
 
 // Before the first attach, bind all four compute-cb@3 streams
 // to one coherent Apps SMMU stage-1 context bank translating IOVA PS_ARENA_IOVA -> normal XNU DRAM.
-int applySmmu()
+int applySmmu(char (&text)[sizeof gSmmuText])
 {
   if (!gTablePa || !mapSmmu()) return -12;
   Sm8750AppsSmmuGuard guard(0x53454e31u);
@@ -263,7 +264,7 @@ int applySmmu()
   const sm8750smmu::stage1::Plan p = sm8750smmu::stage1::plan(kStreams, 4u, kSmmuBytes, smmuRead);
   if (p.error) {
     note("SMMU stage-1 plan failed: %s", p.error);
-    snprintf(gSmmuText, sizeof gSmmuText, "stage-1 plan failed: %s", p.error);
+    snprintf(text, sizeof text, "stage-1 plan failed: %s", p.error);
     return -16;
   }
   // ARM SMMUv2 TLB sync timeout (100 ms, matching drivers/soc/audio/PcmDma.cpp and Sm8750Wifi/WifiSmmuWindow.h).
@@ -277,12 +278,12 @@ int applySmmu()
     // A failed sync can leave all SMRs looking free. Keep the pages pinned,
     // but withdraw the table from this worker before another attach.
     if (!rolledBack) gTablePa = 0;
-    snprintf(gSmmuText, sizeof gSmmuText, "stage-1 apply failed: %s%s", failure, rolledBack ? "" : " (rollback failed)");
+    snprintf(text, sizeof text, "stage-1 apply failed: %s%s", failure, rolledBack ? "" : " (rollback failed)");
     return -16;
   }
   note("SMMU stage-1 active: bank %u (ASID %u, %u groups) IOVA %#llx + %#x",
        p.bank, p.bank, p.matchCount, (unsigned long long)PS_ARENA_IOVA, SSR_ARENA_BYTES);
-  snprintf(gSmmuText, sizeof gSmmuText, "stage-1 bank %u (%u groups) IOVA %#llx",
+  snprintf(text, sizeof text, "stage-1 bank %u (%u groups) IOVA %#llx",
            p.bank, p.matchCount, (unsigned long long)PS_ARENA_IOVA);
   return 0;
 }
@@ -408,7 +409,18 @@ uint64_t opNow(void *) {return nowMs();}
 void opWait(void *, uint32_t ms) {waitEvents(&gRpcEvents, ms ? ms : 1);}
 void opTrace(void *, const char *line) {note("rpc:%s%s", line[0] == ' ' ? "" : " ", line);}
 void opPublish(void *) {dsb();}
-int opPrepare(void *) {return applySmmu();}
+int opPrepare(void *)
+{
+  // Format privately and release the Apps SMMU before taking the status lock.
+  char text[sizeof gSmmuText] = {};
+  const int rc = applySmmu(text);
+  if (text[0]) {
+    IOLockLock(gGuardLock);
+    strlcpy(gSmmuText, text, sizeof gSmmuText);
+    IOLockUnlock(gGuardLock);
+  }
+  return rc;
+}
 int opPackSize(void *, uint64_t *size)
 {
   const int32_t state = __atomic_load_n(&gPackState, __ATOMIC_ACQUIRE);
@@ -999,7 +1011,9 @@ void Sm8750Sensors::publishStatus(const SgDsp &d, const Sm8750AdspHealth &h)
   setProperty("sm8750-sensors-dsp", line);
   IOLockLock(gGuardLock);
   const int state = gGuard.state, reason = gGuard.reason;
+  strlcpy(line, gSmmuText, sizeof line);
   IOLockUnlock(gGuardLock);
+  setProperty("sm8750-sensors-smmu", line);
   setProperty("sm8750-sensors-guard", sg_state_name(state));
   setProperty("sm8750-sensors-guard-reason", sg_reason_name(reason));
   setProperty("sm8750-sensors-channel", uint64_t(__atomic_load_n(&gChannelUp, __ATOMIC_ACQUIRE)), 32);
@@ -1008,7 +1022,6 @@ void Sm8750Sensors::publishStatus(const SgDsp &d, const Sm8750AdspHealth &h)
   else snprintf(line, sizeof line, "not announced (generation %u)", gSns.generation);
   setProperty("sm8750-sensors-sns", line);
   setProperty("sm8750-sensors-pack", gPackText);
-  setProperty("sm8750-sensors-smmu", gSmmuText);
   setProperty("sm8750-sensors-arena", gArenaText);
   const SsrStatus &s = gCore->status;   // a snapshot for a line: a torn counter does no harm
   static const char *const releases[] = {"none", "done", "refused", "unanswered", "withheld"};
