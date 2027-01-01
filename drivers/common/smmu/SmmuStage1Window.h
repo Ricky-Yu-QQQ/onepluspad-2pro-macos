@@ -8,6 +8,9 @@
 #include <stdint.h>
 #include <string.h>
 #include "SmmuAsid.h"
+#if defined(XNU_SOC_SM8845)
+#include "AlorSmmu.h"
+#endif
 
 namespace sm8750smmu {
 namespace stage1 {
@@ -174,16 +177,10 @@ inline Plan plan(const uint16_t *streams, unsigned streamCount, uint64_t windowB
         p.error = "unsupported S1/4K/EXID SMMU";
         return p;
     }
-    p.groups = id0 & 255u;
 #if defined(XNU_SOC_SM8845)
-    // Alor uses qsmmuv500_cfg_probe, which keeps all ID0.NUMSMRG entries.
-    // Check high entries for conflicting streams and banks, but never write one.
-    constexpr uint32_t kScr0ClientPd = 1u, kIdr0Sms = 1u << 27;
-    if ((scr0 & kScr0ClientPd) || !(id0 & kIdr0Sms)) {
-        p.error = "clients disabled or stream matching unavailable";
-        return p;
-    }
+    p.groups = alorStreamGroups(id0, scr0);
 #else
+    p.groups = id0 & 255u;
     if (p.groups > 128u) p.groups = 128u;   // Qualcomm SMMU-500: groups >= 128 are non-architectural
 #endif
     p.banks = id1 & 255u;
