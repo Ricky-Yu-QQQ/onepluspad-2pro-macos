@@ -68,6 +68,22 @@ int main() {
         assert(!p.full && !p.contractKnown && !p.watts && !p.ma && !p.description);
         assert(p.systemPowerInMw == 4500 && p.batteryPowerMw == 2025 && p.systemLoadMw == 2475);
     }
+    // OPLUS_CHARGER_COUNTER is in uAh. Keep the reported SOC independent.
+    const struct { int uah; uint64_t mah; } readings[] = {
+        {1500499, 1500}, {1500500, 1501}, {1500501, 1501}, {8400499, 8400},
+    };
+    for (const auto &[charge, mah] : readings) {
+        set(PbmChargeCounter, charge);
+        assert(publish(&owner, b, {}, {}, 11));
+        assert(reading("RemainingCapacity") == mah && reading("AppleRawCurrentCapacity") == mah);
+        const auto *raw = dynamic_cast<const OSNumber *>(published->psProperty("AppleRawCurrentCapacity"));
+        assert(raw && raw->unsigned64BitValue() == mah && reading("StateOfCharge") == 100);
+    }
+    for (int charge : {8400500, 8400999, INT32_MAX}) {
+        set(PbmChargeCounter, charge);
+        assert(!publish(&owner, b, {}, {}, 12));
+    }
+    set(PbmChargeCounter, 7800000);
     uint8_t request[16], response[528] = {};
     ivy_cycle_request(request);
     assert(pbat_le32(request) == 32778 && pbat_le32(request + 4) == 1);

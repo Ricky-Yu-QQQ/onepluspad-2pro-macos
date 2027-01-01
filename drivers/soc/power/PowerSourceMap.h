@@ -79,7 +79,7 @@ inline PowerValues mapPower(const PbmState &b, const Sm8750ChargeContract &c, co
     p.fullMah = p.designMah = kCell.capacityMah;
     // GKI uses the virtual gauge's nominal capacity for both design and full. QBG
     // supplies the measured remaining charge separately in uAh (oplus_hal_adsp.c:6705).
-    p.rawMah = qbg ? v[PbmChargeCounter] / 1000 : int64_t(v[PbmCapacity]) * p.fullMah / 10000;
+    p.rawMah = qbg ? divRoundSigned(v[PbmChargeCounter], 1000) : int64_t(v[PbmCapacity]) * p.fullMah / 10000;
 #endif
     p.valid = p.percent >= 0 && p.percent <= 100 && p.fullMah >= 4000 && p.fullMah <= 20000 &&
         p.designMah >= 4000 && p.designMah <= 20000 && p.rawMah >= 0 &&
