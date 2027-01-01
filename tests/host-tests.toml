@@ -750,7 +750,8 @@ run = 'c++ -std=c++20 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fn
 
 [[test]]
 name = "gpu-a830-zap"
-paths = ["drivers/soc/gpu/", "pins/turnipmetal.lock.toml", "tools/build-support/turnipmetal.py", "drivers/common/scm/"]
+paths = ["drivers/soc/gpu/", "pins/turnipmetal.lock.toml", "tools/build-support/turnipmetal.py", "drivers/common/scm/",
+         "drivers/board/opd2515/gpu/GpuInputs.h", "drivers/board/opd2515/gpu/StockFirmware.h"]
 needs = ["TURNIPMETAL"]
 run = '''
 t=$(tools/build-support/turnipmetal.py "$OUT")
@@ -770,7 +771,8 @@ python3 drivers/soc/gpu/Sm8750Gpu/adreno830/tests/run-host-tests.py --turnipmeta
 
 [[test]]
 name = "gpu-sm8750-platform"
-paths = ["drivers/soc/gpu/", "pins/turnipmetal.lock.toml", "tools/build-support/turnipmetal.py", "drivers/common/scm/"]
+paths = ["drivers/soc/gpu/", "pins/turnipmetal.lock.toml", "tools/build-support/turnipmetal.py", "drivers/common/scm/",
+         "drivers/board/opd2515/gpu/GpuInputs.h"]
 needs = ["TURNIPMETAL"]
 run = '''
 t=$(tools/build-support/turnipmetal.py "$OUT")
