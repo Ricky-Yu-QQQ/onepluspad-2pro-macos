@@ -789,6 +789,7 @@ test_ddr_stats_capture_and_delta(void)
 	assert(strstr(cap.lines[0], "1555MHz") == NULL);
 }
 
+#ifdef SM8750_SOCCP_DSTATE_PA
 /*
  * The boot chain's bus votes left in DRV-2 (the model is the ACTIVE TCS RAM a boot leaves: CMD_ENABLE clear,
  * the same address twice in one transfer, the later word in force) and the HLOS BCMs nobody votes.
@@ -894,6 +895,7 @@ test_boot_bus_votes_taken_into_sleep_set(void)
 	    "SN2(0x50018)=0x20004001, MM0(0x50028)=0x228e109f, MM1(0x5002c)=0x0, IP0(0x50038)=0x20000010") == 0);
 	assert(strcmp(cap.lines[1], "sm8750-rpmh: HLOS BCMs with no vote yet (1, 0 asleep and after the wake): CE0(0x50034)") == 0);
 }
+#endif
 
 /* A cmd-db BCM entry with its aux data (struct bcm_db: le32 unit, le16 width, u8 vcd). */
 static void
@@ -955,9 +957,64 @@ test_soccp_path_vote_and_gate(void)
 	set_bcm(&db, 6u, "MM0", 0x50028u, 4800000u, 32u, 4u);
 	set_bcm(&db, 7u, "ACV", 0x50068u, 1u, 0u, 13u);
 
+#if defined(XNU_SOC_SM8845)
+	/* Same six BCMs, different consumer. Alor has no SoCCP restart or interconnects property. */
+	set_bcm(&db, db.hdr.header[0].cnt++, "IP0", 0x50080u, 1000u, 8u, 14u);
+#endif
 	struct sm8750_rpmh_cache cache;
 	memset(&cache, 0, sizeof(cache));
 	assert(sm8750_rpmh_seed_from_cmddb(&cache, &db, sizeof(db)));
+#if defined(XNU_SOC_SM8845)
+	struct sm8750_rpmh_flush_plan plan;
+	assert(!cache.soccp_parked);
+	for (uint32_t i = 0; i < cache.count; ++i) {
+		assert(cache.entries[i].soccp_vote == 0u);
+	}
+	assert(!sm8750_rpmh_seed_boot_word(&cache, 0x50000u, 0x40000000u));
+	assert(!sm8750_rpmh_seed_boot_word(&cache, 0x50000u, 0x60000000u));
+	assert(!sm8750_rpmh_seed_boot_word(&cache, 0x50000u, 0x40000001u));
+	assert(sm8750_rpmh_plan_flush(&cache, 16u, &plan) == KERN_SUCCESS);
+	assert(plan.total_sleep_cmds == 8u && plan.total_wake_cmds == 3u);
+	assert(wake_word(&plan, 0x50000u) == 0x20004001u);
+	for (uint32_t i = 0; i < 8u; ++i) {
+		assert(sleep_word(&plan, db.bcms[i].addr) == 0u);
+	}
+	/* Simulate inherited ACTIVE scanout, a repeated SH0 and enabled WAKE slots. */
+	assert(sm8750_rpmh_seed_boot_word(&cache, 0x50004u, 0x20008002u));
+	for (uint32_t i = 0; i < 9u; ++i) {
+		assert(sm8750_rpmh_seed_boot_word(&cache, db.bcms[i].addr, 0x60024009u + i));
+	}
+	sm8750_rpmh_seed_tcs_slot(&cache, SM8750_RPMH_STATE_WAKE, 0x50000u, 0x6003400du);
+	sm8750_rpmh_seed_tcs_slot(&cache, SM8750_RPMH_STATE_WAKE, 0x50028u, 0x6003800eu);
+	assert(sm8750_rpmh_cache_update(&cache, SM8750_RPMH_STATE_WAKE, 0x50010u, 0x6002800au));
+	assert(sm8750_rpmh_plan_flush(&cache, 16u, &plan) == KERN_SUCCESS);
+	assert(!plan.total_sleep_cmds && !plan.total_wake_cmds);
+	struct captured_lines cap = { 0 };
+	sm8750_rpmh_emit_boot_votes(&cache, capture_emitted_line, &cap);
+	assert(cap.count >= 2u && strstr(cap.lines[0], "held until their drivers take over"));
+	assert(strstr(cap.lines[cap.count - 1], "HLOS BCMs with no vote yet"));
+	for (uint32_t i = 0; i < cap.count; ++i) {
+		assert(!strstr(cap.lines[i], "SoCCP") && !strstr(cap.lines[i], "D3"));
+	}
+	assert(strstr(cap.lines[0], "SH0(0x50004)=0x2002400a"));
+	/* Even an equal driver word changes the sleep plan. A WAKE-only update never takes over SN0. */
+	cache.dirty = false;
+	assert(sm8750_rpmh_cache_update(&cache, SM8750_RPMH_STATE_ACTIVE, 0x50004u, 0x6002400au));
+	assert(cache.dirty);
+	cache.dirty = false;
+	assert(sm8750_rpmh_cache_update(&cache, SM8750_RPMH_STATE_SLEEP, 0x50000u, 0u));
+	assert(cache.dirty);
+	assert(sm8750_rpmh_cache_update(&cache, SM8750_RPMH_STATE_SLEEP, 0x50028u, 0x60004001u));
+	assert(sm8750_rpmh_cache_update(&cache, SM8750_RPMH_STATE_ACTIVE, 0x50068u, 0x60000001u));
+	assert(sm8750_rpmh_cache_update(&cache, SM8750_RPMH_STATE_ACTIVE, 0x50080u, 0x60000001u));
+	assert(sm8750_rpmh_plan_flush(&cache, 16u, &plan) == KERN_SUCCESS);
+	assert(plan.total_sleep_cmds == 4u && plan.total_wake_cmds == 4u);
+	assert(sleep_word(&plan, 0x50000u) == 0u && wake_word(&plan, 0x50000u) == 0x2003400du);
+	assert(sleep_word(&plan, 0x50004u) == 0u && wake_word(&plan, 0x50004u) == 0x2002400au);
+	assert(sleep_word(&plan, 0x50028u) == 0x20004001u && wake_word(&plan, 0x50028u) == 0x2003800eu);
+	assert(sleep_word(&plan, 0x50068u) == 0u && wake_word(&plan, 0x50068u) == 0x20000001u);
+	assert(sleep_word(&plan, 0x50080u) == UINT32_MAX && wake_word(&plan, 0x50080u) == UINT32_MAX);
+#else
 	assert(sm8750_rpmh_seed_boot_word(&cache, 0x50008u, 0x20000001u));
 	assert(sm8750_rpmh_seed_boot_word(&cache, 0x50018u, 0x20004001u));
 	assert(sm8750_rpmh_seed_boot_word(&cache, 0x50028u, 0x22e6109fu));
@@ -1026,6 +1083,7 @@ test_soccp_path_vote_and_gate(void)
 	assert(strcmp(cap.lines[2], "sm8750-rpmh: SoCCP path vote, 1200 kB/s (6, held asleep until it is in D3): "
 	    "MC0(0x50000)=0x20004001, SH0(0x50004)=0x20004001, SH1(0x50008)=0x20000001, "
 	    "SN0(0x50010)=0x20008002, SN3(0x5001c)=0x20008002, ACV(0x50068)=0x20000001") == 0);
+#endif
 
 	/* Proxies beside the HLOS's own word: the highest goes out, a later own word leaves them standing, each ends alone. */
 	struct sm8750_rpmh_cache arcs;
@@ -1115,7 +1173,9 @@ main(int argc, char **argv)
 	test_amc_skips_pending_irq_and_preserves_other_irq_bits();
 	test_amc_timeout_marks_stuck_and_preserves_inflight_state();
 	test_non_keepalive_bcm_sleep_and_tcs_decode();
+#ifdef SM8750_SOCCP_DSTATE_PA
 	test_boot_bus_votes_taken_into_sleep_set();
+#endif
 	test_soccp_path_vote_and_gate();
 	test_tcs_snap_dump_bounded_and_complete(emit_stdout);
 	test_mmcx_sleep_preserved();

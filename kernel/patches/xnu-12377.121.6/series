@@ -129,3 +129,4 @@ local/arm64-expose-live-Alor-LLCC-island-readiness-to-platform-dri.patch
 local/arm64-export-shared-SPMI-PDC-and-RTC-headers-for-native-driv.patch
 local/arm64-export-the-shared-IPCC-register-and-interrupt-definiti.patch
 local/arm64-select-Alor-HLOS-BCMs-and-CN0-mask-in-the-RPMh-cache.patch
+local/arm64-hand-off-Alor-boot-bandwidth-votes-per-BCM.patch
