@@ -101,6 +101,10 @@ python3 "$src/compile.py" --header boards/opd2515/board.toml "$OUT/IvyTouchBoard
 python3 tests/kernel/series_file.py "$OUT/xnu" osfmk/arm64/sm8750_pdc.h osfmk/arm64/sm8750_rtc.h
 c++ -std=c++20 -DXNU_SOC_SM8845=1 -I"$OUT/xnu/osfmk" -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I"$src" -Idrivers/common/irq -Idrivers/common/tlmm -I"$OUT" "$src/tests/pins.cpp" -o "$OUT/t"
 "$OUT/t"
+c++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I"$src" -Idrivers/common/touch "$src/tests/goodix.cpp" -o "$OUT/goodix"
+"$OUT/goodix"
+c++ -std=c++20 -I"$src" -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all "$src/tests/diff.cpp" -o "$OUT/diff"
+"$OUT/diff"
 '''
 
 [[test]]
