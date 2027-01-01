@@ -172,7 +172,7 @@ static void timed(uint64_t since, const char *who)
 
 /* With the lock held, after a router step: the server changes of the client ports and the step's data packet; drops the lock and
  * delivers them (servers first). */
-static void deliverAndUnlock(IOLock *lock)
+static void deliverAndUnlock(IOLock *lock, int link_changed)
 {
     QrtrPortEvent events[2 * SM8750_QRTR_MAX_PORTS];
     const unsigned n = qrtr_ports_match(&gPorts, gStarted ? &gQrtr : NULL, events, sizeof events / sizeof events[0]);
@@ -185,6 +185,7 @@ static void deliverAndUnlock(IOLock *lock)
     const uint32_t domain_state = gPdState, domain_generation = gPdUps;
     gChargerChanged = 0;
     IOLockUnlock(lock);
+    if (link_changed || domain_changed) sm8750_adsp_publish_health();
     if (domain_changed) erhai_adsp_charger_domain(domain_state, domain_generation);
     for (unsigned i = 0; i < n; ++i) {
         const QrtrPortEvent *e = &events[i];
@@ -271,7 +272,7 @@ static void linkState(void *context, int up)
         if (!gQrtr.hello_sent) qcom_qrtr_start(&gQrtr);
         servregRegister();
     }
-    deliverAndUnlock(lock);
+    deliverAndUnlock(lock, 1);
 }
 
 static void linkReceive(void *context, const uint8_t *data, uint32_t length)
@@ -280,6 +281,7 @@ static void linkReceive(void *context, const uint8_t *data, uint32_t length)
     IOLock *lock = routerLock();
     if (!lock) return;
     IOLockLock(lock);
+    const int was_up = sm8750_qrtr_link_up();
     const int had = notifier() >= 0;
     const uint32_t confirms = gQrtr.rx_confirms;
     qcom_qrtr_receive(&gQrtr, data, length);
@@ -296,7 +298,7 @@ static void linkReceive(void *context, const uint8_t *data, uint32_t length)
         if (gPdState) pdState(0, "notifier gone");
     }
     servregRegister();
-    deliverAndUnlock(lock);
+    deliverAndUnlock(lock, was_up != sm8750_qrtr_link_up());
 }
 
 /* The IPCRTR receive buffers: 2048 bytes (a sensor attribute report is about 1000 bytes of protobuf plus 50 of headers). */
@@ -329,7 +331,7 @@ void sm8750_qrtr_poll(void)
     IOLockLock(lock);
     if (gStarted && qcom_qrtr_poll(&gQrtr) > 0)
         IOLog("Sm8750Power: qrtr: flow control: an owed confirmation sent (RESUME_TX, %u in all)\n", gQrtr.resumes_sent);
-    deliverAndUnlock(lock);
+    deliverAndUnlock(lock, 0);
 }
 
 /* ---- the client ports (Sm8750AdspContract.h) ---- */

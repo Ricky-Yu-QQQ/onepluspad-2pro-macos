@@ -118,9 +118,17 @@ void say(const char *fmt, ...) {
     erhai_log::vlogf("ErhaiAdsp: ", fmt, ap);
     va_end(ap);
 }
-void stage(int value) {gStage = value; say("step %d done: %s", value, sm8750_adsp_stage_name(value));}
+void recordStage(int value) {
+    __atomic_store_n(&gStage, value, __ATOMIC_RELEASE);
+    say("step %d done: %s", value, sm8750_adsp_stage_name(value));
+}
+void stage(int value) {
+    recordStage(value);
+    sm8750_adsp_publish_health();
+}
 void fail(int step, int error) {
-    gStage = -step;
+    __atomic_store_n(&gStage, -step, __ATOMIC_RELEASE);
+    sm8750_adsp_publish_health();
     say("FAILED at step %d (%s): error %d%s%s", step, sm8750_adsp_stage_name(step), error, gText[0] ? ", " : "", gText);
 }
 // A step that touches hardware is announced before it starts.
@@ -169,10 +177,10 @@ namespace {
 Sm8750AdspChannel gClients[kClients];
 uint32_t gClientCount;
 IOLock *gClientLock;
-// Health (sm8750_adsp_health): the crash reason of the last fatal report (under gClientLock), the link generation.
+Sm8750AdspHealth gPublished;  // under gClientLock
 char gCrash[80];
 AdspLinkTrack gLinkTrack;
-volatile uint32_t gLinkGeneration, gSlowCallbacks;
+volatile uint32_t gSlowCallbacks;
 thread_t gThread;
 
 // The client lock, made once whoever comes first (a client kext may register before Sm8750Power starts the DSP).
@@ -265,7 +273,33 @@ uint32_t expireAndNextReplyMs(uint64_t now) {
     }
     return nearest;
 }
-void linkChanged() {__atomic_store_n(&gLinkGeneration, gLinkTrack.generation, __ATOMIC_RELEASE);}
+// The DSP worker owns the live fields. Only its completed report crosses threads.
+// The QRTR getters do not take the router lock.
+void publishHealthLocked() {
+    auto &h = gPublished;
+    h = {};
+    h.version = SM8750_ADSP_HEALTH_VERSION;
+    h.stage = gStage;
+    const int32_t bits = gSlaveBits;
+    const uint32_t slave = bits < 0 ? 0 : (uint32_t)bits;
+    h.fatal = (slave & kFatal) != 0;
+    h.fatal_reports = gRestarts;
+    h.link_generation = gLinkTrack.generation;
+    h.dsp_up = adsp_health_dsp_up(h.stage, slave,
+        gEdges.dsp.started && gEdges.dsp.bus.version_agreed && !gEdges.dsp.bus.broken, sm8750_qrtr_link_up());
+#if defined(XNU_SOC_SM8845)
+    for (unsigned i = 0; i < gClientCount; ++i) {
+        const AdspQueue &q = gClients[i].tx;
+        if (q.edge != &gEdges.soccp) continue;
+        h.soccp_pmic = q.connected;
+        h.charger_generation = q.powerGeneration;
+        break;
+    }
+#else
+    h.charger_pd = sm8750_qrtr_charger_pd(&h.charger_generation);
+#endif
+    strlcpy(h.crash, gCrash, sizeof h.crash);
+}
 
 uint8_t *allocIntent(uint32_t size) {return static_cast<uint8_t *>(IOMallocData(size));}
 void freeIntent(uint8_t *data, uint32_t size) {IOFreeData(data, size);}
@@ -403,11 +437,7 @@ void noteCrash() {
     char text[80];
     readCrashReason(text, sizeof text);
     if (text[0]) {note("crash: ", text); say("crash reason: %s", text);}
-    if (IOLock *lock = clientLock()) {   // the health's own copy (gText is shared with the open: notes)
-        IOLockLock(lock);
-        strlcpy(gCrash, text, sizeof gCrash);
-        IOLockUnlock(lock);
-    }
+    strlcpy(gCrash, text, sizeof gCrash);
 }
 
 // 0, or the window that did not map.
@@ -589,7 +619,7 @@ int loadSegments(Image &image, uint64_t base, uint64_t size) {
 // Returns 0 when started, negative on a failure. startImage holds the secure-call lock across it.
 // A negative firstStep is an image outside the DSP's steps (the SoCCP): the same calls, without the step bookkeeping.
 void beginOf(int first, int offset, const char *name) {if (first >= 0) begin(first + offset, name);}
-void stageOf(int first, int offset) {if (first >= 0) stage(first + offset);}
+void stageOf(int first, int offset) {if (first >= 0) recordStage(first + offset);}
 int startImageHeld(Image &image, const char *name, uint32_t pas, uint64_t base, uint64_t size, int firstStep) {
     char what[64];
     uint64_t phys = 0;
@@ -631,6 +661,7 @@ int startImage(Image &image, const char *name, uint32_t pas, uint64_t base, uint
     sm8750_scm_kernel_take(&gScmShared);
     const int rc = startImageHeld(image, name, pas, base, size, firstStep);
     sm8750_scm_kernel_give(&gScmShared);
+    if (firstStep >= 0) sm8750_adsp_publish_health();
     return rc;
 }
 
@@ -645,10 +676,12 @@ void serviceSmp2p() {
     if (qcom_smp2p_service(&gP2p, "slave-kernel", &value, &changed)) kickSmp2p();
     // The piano ADSP raises handover again after every power collapse (kernel.md §2.5, K:9adeb3213d24), so the bits may change often:
     // the first 16 changes are logged, then every 64th; fatal and ready changes always are (below).
-    if (value != gSlave && (++gSlaveChanges <= 16 || gSlaveChanges % 64 == 0)) say("slave-kernel bits %#x (change %u)", value, gSlaveChanges);
+    const bool newSample = value != gSlave;
+    if (newSample && (++gSlaveChanges <= 16 || gSlaveChanges % 64 == 0)) say("slave-kernel bits %#x (change %u)", value, gSlaveChanges);
     gSlave = value;
     gSlaveBits = (int32_t)value;
-    if ((changed & value & kFatal)) {
+    const bool fatal = (changed & value & kFatal) != 0;
+    if (fatal) {
         erhai_adsp_charger_transport_lost();
         // Every DSP crash puts the charger back on its defaults (Ubuntu #3: a sensor-framework loop restarted the ADSP about 8
         // times a minute; natively nothing serves the sensors' files). Nothing here restarts it: the count and the reason are logged.
@@ -656,6 +689,8 @@ void serviceSmp2p() {
         say("the DSP reports a FATAL error (%u since the start)", gRestarts);
         noteCrash();
     }
+    // Invalid SMP2P input clears the sample without changing the peer's last[].
+    if (newSample || fatal) sm8750_adsp_publish_health();
     if ((changed & ~value & kReady) && gStage >= Sm8750AdspReady) say("the DSP is no longer ready (slave-kernel %#x)", value);
     if ((changed & value & kHandover) && gProxy.phase == AdspProxy::HandedOver && ++gHandoverAgain <= 3)
         say("handover raised again (%u; a DSP power collapse): ignored, it is one-shot per DSP boot", gHandoverAgain);
@@ -684,14 +719,9 @@ void applyClients();
 void pumpSends();
 uint32_t gUnknownSeen, gReturnsSeen, gReturnRetrySeen, gReturnLogs;
 bool gReturnsLogged, gReturnRecoveryLogged;
-void serviceGlink() {
-    const bool agreed = gEdges.dsp.bus.version_agreed;
-    gEdges.poll(gSmem);
-    pumpSends();
-    if (!gEdges.dsp.started) return;
+void recordDspPoll(bool agreed) {
     if ((gEdges.dsp.bus.broken != 0) != (gLinkTrack.broken != 0)) {
         adsp_link_broken(&gLinkTrack, gEdges.dsp.bus.broken != 0);
-        linkChanged();
         if (gEdges.dsp.bus.broken) {
             erhai_adsp_charger_transport_lost();
             say("GLINK: the transport is broken (link generation %u)", gLinkTrack.generation);
@@ -713,8 +743,16 @@ void serviceGlink() {
         gUnknownSeen = gEdges.dsp.bus.unknown_opens;
         if (strncmp(gText, "crash: ", 7)) note("open: ", gEdges.dsp.bus.unknown_names);
     }
-    if (gEdges.dsp.bus.version_agreed && gStage >= Sm8750AdspReady && gStage < Sm8750AdspGlink) stage(Sm8750AdspGlink);
-    if (gEdges.dspChannelUp() && gStage >= Sm8750AdspGlink && gStage < Sm8750AdspChannelUp) stage(Sm8750AdspChannelUp);
+    if (gEdges.dsp.bus.version_agreed && gStage >= Sm8750AdspReady && gStage < Sm8750AdspGlink) recordStage(Sm8750AdspGlink);
+    if (gEdges.dspChannelUp() && gStage >= Sm8750AdspGlink && gStage < Sm8750AdspChannelUp) recordStage(Sm8750AdspChannelUp);
+}
+void serviceGlink() {
+    const bool agreed = gEdges.dsp.bus.version_agreed;
+    gEdges.poll(gSmem);
+    if (gEdges.dsp.started) recordDspPoll(agreed);
+    // A bound send checks the session after all events in this poll.
+    sm8750_adsp_publish_health();
+    pumpSends();
 }
 void service(uint32_t bits) {
     if (bits & (kEvSmp2p | kEvGlink | kEvSend)) {
@@ -762,10 +800,12 @@ void clientState(void *context, QcomGlinkChannel *, int up) {
     if (c->tx.dsp(gEdges)) {
         if (!up) for (auto &r : gReplyWait) if (r.channel == c) r.channel = nullptr;
         adsp_link_channel(&gLinkTrack, (unsigned)(c - gClients), up);
-        linkChanged();
+        // IPCRTR publishes once its callback has updated the router.
+        if (strcmp(c->name, "IPCRTR")) sm8750_adsp_publish_health();
     } else {
         IOLockLock(gClientLock);
         c->tx.powerState(up != 0);
+        publishHealthLocked();
         IOLockUnlock(gClientLock);
     }
     say("channel %s %s", c->name, up ? "up" : "down");
@@ -1336,35 +1376,26 @@ extern "C" void sm8750_adsp_slow_callback(const char *who, uint32_t ms) {
         say("%s: a client callback took %u ms on the DSP thread (the charger waited; %u so far)", who, ms, n);
 }
 
-extern "C" void sm8750_adsp_health(Sm8750AdspHealth *out) {
-    if (!out) return;
-    bzero(out, sizeof *out);
-    out->version = SM8750_ADSP_HEALTH_VERSION;
-    out->stage = gStage;
-    const uint32_t slave = gSlaveBits < 0 ? 0 : (uint32_t)gSlaveBits;
-    out->fatal = (slave & kFatal) ? 1 : 0;
-    out->fatal_reports = gRestarts;
-    out->link_generation = __atomic_load_n(&gLinkGeneration, __ATOMIC_ACQUIRE);
-    out->dsp_up = adsp_health_dsp_up(gStage, slave, gEdges.dsp.started && gEdges.dsp.bus.version_agreed && !gEdges.dsp.bus.broken, sm8750_qrtr_link_up());
-#if !defined(XNU_SOC_SM8845)
-    out->charger_pd = sm8750_qrtr_charger_pd(&out->charger_generation);
-#endif
-    if (IOLock *lock = clientLock()) {
+extern "C" void sm8750_adsp_publish_health(void) {
+    if (IOLock *lock = __atomic_load_n(&gClientLock, __ATOMIC_ACQUIRE)) {
         IOLockLock(lock);
-#if defined(XNU_SOC_SM8845)
-        // Only the PMIC channel routes to SoCCP. Publish its state and
-        // generation together, under the same lock used by clientState.
-        for (unsigned i = 0; i < gClientCount; ++i) {
-            const AdspQueue &q = gClients[i].tx;
-            if (q.edge != &gEdges.soccp) continue;
-            out->soccp_pmic = q.connected;
-            out->charger_generation = q.powerGeneration;
-            break;
-        }
-#endif
-        strlcpy(out->crash, gCrash, sizeof out->crash);
+        publishHealthLocked();
         IOLockUnlock(lock);
     }
+}
+
+extern "C" void sm8750_adsp_health(Sm8750AdspHealth *out) {
+    if (!out) return;
+    if (IOLock *lock = __atomic_load_n(&gClientLock, __ATOMIC_ACQUIRE)) {
+        IOLockLock(lock);
+        *out = gPublished;
+        IOLockUnlock(lock);
+        if (out->version) return;
+    }
+    // Allocation can fail before the worker or its publication lock exists.
+    *out = {};
+    out->version = SM8750_ADSP_HEALTH_VERSION;
+    if (__atomic_load_n(&gStage, __ATOMIC_ACQUIRE) == -Sm8750AdspMapped) out->stage = -Sm8750AdspMapped;
 }
 
 // Unconditionally wake the ADSP thread on system resume to drain any GLINK FIFO

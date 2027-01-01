@@ -27,6 +27,8 @@ int sm8750_adsp_on_thread(void);
 void sm8750_adsp_slow_callback(const char *who, uint32_t ms);
 /* Wakes the DSP thread (a client's open wants its server events). */
 void sm8750_adsp_wake(void);
+/* On the DSP worker, after releasing the router lock and before notifying clients. */
+void sm8750_adsp_publish_health(void);
 /* Milliseconds since boot (mach_absolute_time). */
 uint64_t sm8750_adsp_now_ms(void);
 

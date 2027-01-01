@@ -87,7 +87,7 @@ typedef struct {
     uint32_t version;                  /* SM8750_ADSP_HEALTH_VERSION */
     int32_t stage;                     /* Sm8750Power's bring-up stage (18 DSP ready, 20 a channel up); negative: the stage that failed */
     uint32_t dsp_up;                   /* ready on SMP2P, no fatal bit, GLINK up and the router's channel up */
-    uint32_t fatal;                    /* the SMP2P fatal bit now (slave-kernel bit 0) */
+    uint32_t fatal;                    /* the sampled SMP2P fatal bit (slave-kernel bit 0) */
     uint32_t fatal_reports;            /* fatal reports since the start (it never goes back down) */
     uint32_t link_generation;          /* moves each time a channel that was up goes down, or the GLINK transport breaks */
 #if defined(XNU_SOC_SM8845)
@@ -99,6 +99,8 @@ typedef struct {
     uint32_t quiet;                    /* 0: no owner asks the clients to hold their traffic */
     char crash[80];                    /* the SMEM crash reason (item 423) read at the last fatal report; empty when none */
 } Sm8750AdspHealth;
+/* One completed worker report, including callbacks' state transitions.
+ * It describes the last publication, not a synchronous query to the DSP. */
 void sm8750_adsp_health(Sm8750AdspHealth *out);
 
 #if defined(XNU_SOC_SM8845)
