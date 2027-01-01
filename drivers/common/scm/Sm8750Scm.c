@@ -395,6 +395,12 @@ Sm8750ScmStatus Sm8750ScmPasAuthAndReset(Sm8750Scm *scm, uint32_t pas_id, Sm8750
     return request(scm, SM8750_SCM_PAS_AUTH_AND_RESET, SM8750_SCM_ARGS(1, 0, 0, 0, 0), args, out, NeedX0AndX1);
 }
 
+Sm8750ScmStatus Sm8750ScmPasShutdown(Sm8750Scm *scm, uint32_t pas_id, Sm8750SmcResult *out)
+{
+    const uint64_t args[4] = {pas_id};
+    return request(scm, SM8750_SCM_PAS_SHUTDOWN, SM8750_SCM_ARGS(1, 0, 0, 0, 0), args, out, NeedX0AndX1);
+}
+
 Sm8750ScmStatus Sm8750ScmPasSetRemoteState(Sm8750Scm *scm, uint32_t state, uint32_t pas_id, Sm8750SmcResult *out)
 {
     /* qcom_scm_pas_set_remote_state: QCOM_SCM_ARGS(2), args {state, id}, "ret ? : res.result[0]". */

@@ -398,6 +398,18 @@ int main(void)
           "history after PAS");
     done(m);
 
+    /* ADSP image and DTB shutdown. The transport and the firmware result can fail independently. */
+    m = reset(&model);
+    answer(expect(m, 0x42000206, 1, 1, 0, 0, 0), 0, 0, 0, 0);
+    answer(expect(m, 0x42000206, 1, 36, 0, 0, 0), 0, 0x100000000ull, 0, 0);
+    answer(expect(m, 0x42000206, 1, 1, 0, 0, 0), 0, 5, 0, 0);
+    answer(expect(m, 0x42000206, 1, 36, 0, 0, 0), Sm8750ScmX0Error, 0, 0, 0);
+    CHECK(Sm8750ScmPasShutdown(&g_scm, 1, &r) == Sm8750ScmOk, "ADSP shutdown");
+    CHECK(Sm8750ScmPasShutdown(&g_scm, 36, &r) == Sm8750ScmOk, "DTB result upper bits");
+    CHECK(Sm8750ScmPasShutdown(&g_scm, 1, &r) == Sm8750ScmResultError && r.x1 == 5, "ADSP shutdown refused");
+    CHECK(Sm8750ScmPasShutdown(&g_scm, 36, &r) == Sm8750ScmError, "DTB shutdown call failed");
+    done(m);
+
     /* 14. is_available and the GPU probe: x2 = SiP owner | svc << 8 | cmd, available when x1 != 0. */
     m = reset(&model);
     answer(expect(m, 0x42000601, 1, 0x02002801, 0, 0, 0), 0, 1, 0, 0);

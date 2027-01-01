@@ -495,12 +495,9 @@ template <typename F> bool secure(const char *what, F call) {
     return status == Sm8750ScmOk;
 }
 void shutdownPas(uint32_t pas) {
-    const uint64_t args[4] = {pas, 0, 0, 0};
     char what[32];
     snprintf(what, sizeof what, "PAS %u shutdown", pas);
-    secure(what, [&](Sm8750SmcResult *out) {
-        return Sm8750ScmCall(&gScm, SM8750_SCM_FID(0, Sm8750ScmSvcPil, 0x06), SM8750_SCM_ARGS(1, 0, 0, 0, 0), args, out);
-    });
+    secure(what, [&](Sm8750SmcResult *out) { return Sm8750ScmPasShutdown(&gScm, pas, out); });
 }
 
 void cleanToPoc(const void *start, size_t length) {
