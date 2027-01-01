@@ -5,6 +5,7 @@
 #ifndef ADSP_HEALTH_H
 #define ADSP_HEALTH_H
 #include <stdint.h>
+#include "QcomSmp2p.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -12,6 +13,19 @@ extern "C" {
 #define ADSP_HEALTH_READY_STAGE 18      /* Sm8750AdspReady */
 #define ADSP_SLAVE_FATAL 1u             /* slave-kernel bit 0 */
 #define ADSP_SLAVE_READY 2u             /* slave-kernel bit 1 */
+
+/* Item 443 may be empty before the first peer publication. A published
+ * item needs a unique slave-kernel entry before we can decide it is idle. */
+static inline int adsp_can_load(const QcomSmp2p *view, volatile int32_t *bits)
+{
+    if (qcom_smp2p_unpublished(view->in)) return 1;
+    if (qcom_smp2p_check_in(view->in, view->local_pid, view->remote_pid)) return 0;
+    const int index = qcom_smp2p_find_in(view, "slave-kernel");
+    if (index < 0) return 0;
+    const uint32_t value = qcom_smp2p_in_value(view, index);
+    *bits = (int32_t)value;
+    return !value;
+}
 
 /* Up: past the ready stage (not failed), ready and not fatal on SMP2P, GLINK agreed and not broken, the router's link has its hello. */
 static inline int adsp_health_dsp_up(int32_t stage, uint32_t slave, int glink_ok, int router_up)

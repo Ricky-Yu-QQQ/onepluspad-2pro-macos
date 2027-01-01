@@ -82,6 +82,14 @@ int qcom_smp2p_add_entry(QcomSmp2p *s, const char *name)
     return (int)valid;
 }
 
+int qcom_smp2p_unpublished(const volatile uint32_t *in)
+{
+    if (!in) return 0;
+    for (unsigned i = 0; i < W_ENTRY(0); ++i)
+        if (in[i]) return 0;
+    return 1;
+}
+
 int qcom_smp2p_check_in(const volatile uint32_t *in, uint16_t local_pid, uint16_t remote_pid)
 {
     if (!in || in[0] != QCOM_SMP2P_MAGIC) return -1;

@@ -35,9 +35,11 @@ int qcom_smp2p_update_out(QcomSmp2p *s, int index, uint32_t mask, uint32_t value
 /* Adds a named outbound entry and returns its index, or -1 when full. */
 int qcom_smp2p_add_entry(QcomSmp2p *s, const char *name);
 
+/* Only a completely zero header is an unpublished allocation. */
+int qcom_smp2p_unpublished(const volatile uint32_t *in);
 /* Validates an inbound item (magic, version, the pids seen from the other side); 0 when usable. */
 int qcom_smp2p_check_in(const volatile uint32_t *in, uint16_t local_pid, uint16_t remote_pid);
-/* Index of the named inbound entry, -1 when the remote has not added it. */
+/* Index of a unique inbound name, -1 when absent, ambiguous or invalid. */
 int qcom_smp2p_find_in(const QcomSmp2p *s, const char *name);
 uint32_t qcom_smp2p_in_value(const QcomSmp2p *s, int index);
 

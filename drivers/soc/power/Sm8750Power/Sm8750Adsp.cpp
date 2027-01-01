@@ -418,22 +418,14 @@ int mapAll() {
 bool findDsp() {
     if (qcom_smem_partition(&gSmem, QCOM_SMEM_HOST_APPS, kRemotePid, &gPart)) return false;
     uint32_t at, size;
-    if (qcom_smem_find(&gSmem, &gPart, kItemIn, &at, &size) == QcomSmemMissing) return true;
+    const int rc = qcom_smem_find(&gSmem, &gPart, kItemIn, &at, &size);
+    if (rc) return rc == QcomSmemMissing;
     QcomSmp2p view = {};
     view.in = smpItem(gPart, kItemIn);
-    if (!view.in) return false;
-    if (!view.in[0] && !view.in[1]) return true;  // allocated, unpublished
-    if (qcom_smp2p_check_in(view.in, 0, kRemotePid)) return false;
-    const int index = qcom_smp2p_find_in(&view, "slave-kernel");
-    if (index >= 0) {
-        const uint32_t value = qcom_smp2p_in_value(&view, index);
-        gSlaveBits = (int32_t)value;
-        if (value) {
-            note("", "the DSP is running already");
-            return false;
-        }
-    }
-    return true;
+    view.remote_pid = kRemotePid;
+    if (adsp_can_load(&view, &gSlaveBits)) return true;
+    note("", "cannot confirm an idle DSP");
+    return false;
 }
 
 void service(uint32_t bits);
