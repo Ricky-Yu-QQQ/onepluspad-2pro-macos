@@ -36,8 +36,9 @@ def version():
         'mac_sdk': pin['mac_sdk'],
     }
     state = hashlib.sha256(json.dumps(meta, sort_keys=True).encode())
-    board = runpy.run_path(str(PROJECT / 'tools/board.py'))['CONFIG']['sensors']
-    state.update(json.dumps(board, sort_keys=True).encode())
+    board = runpy.run_path(str(PROJECT / 'tools/board.py'))['CONFIG']
+    settings = runpy.run_path(str(SENSORS / 'board-header.py'))['inputs'](board)
+    state.update(json.dumps(settings, sort_keys=True).encode())
     pc = runpy.run_path(str(PROJECT / 'tools/build-support/product_cache.py'))
     paths = [
         PROJECT / 'tools/build-support/rotate.py',

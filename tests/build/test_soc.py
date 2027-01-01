@@ -226,6 +226,34 @@ class PlatformBuild(unittest.TestCase):
         with patch.dict(os.environ, BOARD_DIR=str(self.board)), self.assertRaisesRegex(ValueError, 'unknown'):
             self.keys()
 
+    def test_sensor_cache_keys_validate_the_generated_header_inputs(self):
+        driver = self.build['sensors_version']
+        agent = runpy.run_path(str(ROOT / 'tools/build-support/rotate.py'))['version']
+        toml = self.board / 'board.toml'
+        ivy = toml.read_text()
+        erhai = (ROOT / 'boards/erhai/board.toml').read_text()
+
+        def keys(text):
+            toml.write_text(text)
+            return driver(), agent()
+
+        with patch.dict(os.environ, BOARD_DIR=str(self.board)):
+            baseline = keys(ivy)
+            self.assertEqual(keys(ivy.replace('[audio]', '[audio]\ncodec = "ignored"')), baseline)
+            axes = keys(ivy.replace('[0, 1, 0], [-1, 0, 0]', '[0, -1, 0], [1, 0, 0]'))
+            self.assertTrue(all(a != b for a, b in zip(baseline, axes)))
+            old = keys(erhai)
+            for token in ('smmu = 0x15000000', 'smmu_size = 0x100000'):
+                changed = keys(erhai.replace(token, token + '0', 1))
+                self.assertTrue(all(a != b for a, b in zip(old, changed)))
+            mixed = erhai.replace('[project]', '[project]\nsoc = "sm8845"')
+            for wrong in (mixed, ivy.replace('0x15000000', '0x14000000'), ivy.replace('smmu_size = 0x100000', 'smmu_size = 0'),
+                          ivy.replace('[[0x1005, 0x80], [0x1045, 0x20]]', '[[0x1003, 0x80], [0x1043, 0x20]]')):
+                toml.write_text(wrong)
+                for key in (driver, agent):
+                    with self.assertRaisesRegex(ValueError, 'Alor'):
+                        key()
+
     def test_sensor_tables_belong_to_the_selected_soc(self):
         sensors = ROOT / 'drivers/soc/sensors'
         generate = runpy.run_path(str(sensors / 'board-header.py'))['main']
