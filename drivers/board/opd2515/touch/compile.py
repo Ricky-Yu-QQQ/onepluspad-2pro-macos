@@ -13,7 +13,8 @@ def write_header(source, header):
         raise ValueError('Ivy has no NT36536 boot menu controller')
     pins = board['touch_hbp']
     values = [pins[name] for name in ('miso', 'mosi', 'clk', 'cs', 'irq', 'reset')]
-    if any(type(v) is not int or not 0 <= v < 256 for v in values) or len(set(values)) != 6:
+    # pinctrl-alor.c: TLMM ends at GPIO_204. The next pin is UFS_RESET.
+    if any(type(v) is not int or not 0 <= v < 205 for v in values) or len(set(values)) != 6:
         raise ValueError('Expected six distinct TLMM pins')
     header.write_text('// SPDX-License-Identifier: BSD-2-Clause-Patent\n#pragma once\n'
                       'namespace ivy { constexpr unsigned pins[] = {' + ', '.join(map(str, values)) + '}; }\n')

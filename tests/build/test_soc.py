@@ -187,11 +187,15 @@ class PlatformBuild(unittest.TestCase):
         cfg = board['TOML'].read_text()
         source, header = self.root / 'board.toml', self.root / 'IvyTouchBoard.h'
         for mutation in (cfg + '\n[touch]\n', cfg.replace('reset = 161', 'reset = 50'),
+                         cfg.replace('reset = 161', 'reset = 205'), cfg.replace('reset = 161', 'reset = 255'),
                          cfg.replace('irq = 55', 'irq = true'), cfg.replace('clk = 50', 'clk = -1')):
             source.write_text(mutation)
             with self.assertRaises(ValueError):
                 write(source, header)
             self.assertFalse(header.exists())
+        source.write_text(cfg.replace('reset = 161', 'reset = 204'))
+        write(source, header)
+        self.assertIn(', 204};', header.read_text())
 
     def test_display_survey_excludes_unconfirmed_panel_and_gop(self):
         generate = runpy.run_path(str(ROOT / 'drivers/soc/display/dpu/board-header.py'))['generate']
