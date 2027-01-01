@@ -69,6 +69,12 @@ static Sm8750GpuPowerStatus rd(Ctx *c, unsigned block, uint32_t offset, uint32_t
         return Sm8750GpuPowerIoError;
     }
     c->trace->value = *value;
+#if defined(XNU_SOC_SM8845)
+    /* Reject an inaccessible word before it can satisfy ENABLE/HW_CTL
+     * or supply the preserved bits of a read-modify-write. */
+    if (*value == UINT32_MAX)
+        return Sm8750GpuPowerUnexpectedState;
+#endif
     return Sm8750GpuPowerOk;
 }
 
@@ -138,10 +144,6 @@ static Sm8750GpuPowerStatus poll(Ctx *c, unsigned block, uint32_t offset, uint32
         Sm8750GpuPowerStatus s = rd(c, block, offset, &value);
         if (s)
             return s;
-#if defined(XNU_SOC_SM8845)
-        if (value == UINT32_MAX)
-            return Sm8750GpuPowerUnexpectedState;
-#endif
         if ((value & mask) == want)
             return Sm8750GpuPowerOk;
         if (spent == budget_us)
@@ -541,8 +543,12 @@ Sm8750GpuPowerStatus Sm8750GpuPowerOff(const Sm8750GpuPowerIo *io, Sm8750GpuPowe
 
     /* VOTABLE: the GMU may still need CX. Sample the vote result once after 500 us. */
     trace->step = Sm8750GpuStepOffGdsc;
-    if ((s = update(c, Sm8750GpuGpuCc, CxGdscr, GdscSwCollapse, GdscSwCollapse)) || (s = wait_us(c, 500)) ||
-        (s = rd(c, Sm8750GpuGpuCc, Sm8750GpuCxStatus, &value)))
+    if ((s = update(c, Sm8750GpuGpuCc, CxGdscr, GdscSwCollapse, GdscSwCollapse)) || (s = wait_us(c, 500)))
+        return s;
+    /* After a successful vote, unreadable status is still a warning.
+     * Transport errors remain fatal, as for the vote itself. */
+    s = rd(c, Sm8750GpuGpuCc, Sm8750GpuCxStatus, &value);
+    if (s && s != Sm8750GpuPowerUnexpectedState)
         return s;
     if (value == UINT32_MAX || (value & GdscOffMask) != GdscOffValue)
         trace->warnings |= Sm8750GpuOffCxStillOn;

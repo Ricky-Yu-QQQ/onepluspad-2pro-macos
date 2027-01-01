@@ -106,7 +106,7 @@ MUTANTS = {
     'off_park_leaves_pll_selected': [('wr(c, Sm8750GpuGpuCc, cmd + 4, 0)', 'wr(c, Sm8750GpuGpuCc, cmd + 4, 0x201)')],
     'off_pll_left_running': [(PLL_OFF, '')],
     'off_cxo_timeout_fatal': [('        if (s == Sm8750GpuPowerTimeout) {', '        if (s == Sm8750GpuPowerTimeout && 0) {')],
-    'off_gdsc_not_given_time': [('(s = wait_us(c, 500)) ||\n', '\n')],
+    'off_gdsc_not_given_time': [(' || (s = wait_us(c, 500))', '')],
 }
 
 

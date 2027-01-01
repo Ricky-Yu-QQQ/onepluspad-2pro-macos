@@ -18,7 +18,7 @@ enum { Lock = 1u << 31, Gmu = 0x9318, Hub = 0x93f0, CfgMask = 0x10371f, Preserve
 typedef struct {
     uint32_t gcc[0x72000 / 4], cc[0xa000 / 4];
     unsigned elapsed, runs, configs, mux[2], stuck, hold, no_lock, no_power, inaccessible, freeze;
-    unsigned writes, sequence, fail_at;
+    unsigned writes, sequence, fail_at, invalid_at, invalid_offset;
 } Model;
 static Model model;
 #define CC(x) model.cc[(x) / 4]
@@ -51,6 +51,10 @@ static int read32(void *cookie, unsigned block, uint32_t off, uint32_t *value)
     assert(cookie == &model);
     if (++model.sequence == model.fail_at) return 1;
     *value = *reg(block, off);
+    if (model.sequence == model.invalid_at || (model.invalid_offset && off == model.invalid_offset)) {
+        *value = UINT32_MAX;
+        return 0;
+    }
     if (block == Sm8750GpuGcc) {
         if (off == 0x71010) *value |= Lock | 2;  /* genuine HWCG */
     } else if (off == 0x9094 && model.inaccessible) {
@@ -137,7 +141,7 @@ int main(void)
     assert(model.runs == 2 && model.configs == 7);
     assert(model.mux[0] == 2 && model.mux[1] == 5);
     assert(CC(0x7000) && CC(0x90bc) && CC(0x90e4) && CC(0x90d4) && CC(0x90e8));
-    unsigned on_steps = model.sequence;
+    unsigned on_steps = model.sequence, on_reads = t.reads;
     assert(Sm8750GpuPowerReadDiag(&io, &diag) == Sm8750GpuPowerOk);
     assert(sizeof(diag.aon) == sizeof(aon));
     for (unsigned i = 0; i < sizeof(aon) / sizeof(*aon); ++i)
@@ -149,6 +153,7 @@ int main(void)
     assert(!CC(0x7000) && !CC(0x90bc) && !CC(0x90e4) && CC(0x90d4) && CC(0x90e8));
     assert(!(CC(0) & 5) && !CC(4) && CC(0x18) == 0x40f && (CC(0x9080) & 1));
     unsigned total_steps = model.sequence, total_writes = model.writes;
+    unsigned total_reads = on_reads + t.reads;
     /* Retained PLL, then an already-running PLL. */
     assert(Sm8750GpuPowerOn(&io, &t) == Sm8750GpuPowerOk && model.runs == 3 && model.configs == 7);
     assert(Sm8750GpuPowerOn(&io, &t) == Sm8750GpuPowerOk && model.runs == 3 && model.configs == 7);
@@ -165,6 +170,10 @@ int main(void)
     reset();
     model.no_power = 1;
     assert(Sm8750GpuPowerOn(&io, &t) == Sm8750GpuPowerTimeout && t.offset == 0x9094);
+    reset();
+    model.invalid_offset = 0x71010; /* a failed read can look like a settled HWCG vote */
+    assert(Sm8750GpuPowerOn(&io, &t) == Sm8750GpuPowerUnexpectedState && t.offset == 0x71010);
+    assert(t.value == UINT32_MAX && !(GCC(0x71010) & 1));
     reset();
     model.inaccessible = 1;
     assert(Sm8750GpuPowerOn(&io, &t) == Sm8750GpuPowerUnexpectedState && t.offset == 0x9094);
@@ -195,6 +204,34 @@ int main(void)
         }
         assert(model.sequence == i);
     }
+    /* Also fail reads that return a word without a bus error, including
+     * read-modify-writes and each poll. Only the final vote is advisory. */
+    extern volatile uint32_t sm8750_gcc_vote_owner;
+    unsigned invalid = 0;
+    for (unsigned i = 1; i <= total_steps; ++i) {
+        reset();
+        CC(0) = 0x100;
+        model.invalid_at = i;
+        Sm8750GpuPowerStatus result = Sm8750GpuPowerOn(&io, &t);
+        if (i > on_steps) {
+            assert(result == Sm8750GpuPowerOk);
+            result = Sm8750GpuPowerOff(&io, &t);
+        }
+        assert(!sm8750_gcc_vote_owner);
+        if (i == total_steps) {
+            assert(result == Sm8750GpuPowerOk && t.warnings == Sm8750GpuOffCxStillOn);
+            assert(t.offset == 0x9094);
+        } else if (result == Sm8750GpuPowerOk) {
+            assert(model.sequence == (i <= on_steps ? on_steps : total_steps));
+            continue; /* a write or delay */
+        } else {
+            assert(result == Sm8750GpuPowerUnexpectedState);
+        }
+        assert(model.sequence == i && t.value == UINT32_MAX);
+        ++invalid;
+    }
+    assert(invalid == total_reads);
+    printf("PASS: %u successful reads returning all ones, including final CX vote\n", invalid);
     printf("PASS: SM8845 clocks: %u injected faults (%u writes), calibration, retention, votes, mux and CX power\n",
            total_steps, total_writes);
     return 0;
