@@ -13,8 +13,9 @@ def write_header(source, target):
     if config['project']['soc'] != 'sm8845' or 'power' in config or values['gauge'] != 'qbg':
         raise ValueError('Expected the SM8845 QBG observer')
     series, capacity, interval = (values[name] for name in ('series', 'capacity_mah', 'interval_ms'))
+    # PowerSourceMap.h bounds the cell. IvyGauge::Work::delayMs is unsigned and zero would retry immediately.
     if (any(type(n) is not int for n in (series, capacity, interval)) or series != 1 or
-            not 4000 <= capacity <= 20000 or not 1000 <= interval <= 0xffffffff):
+            not 4000 <= capacity <= 20000 or not 0 < interval <= 0xffffffff):
         raise ValueError('Invalid single-cell gauge configuration')
     target.write_text('// SPDX-License-Identifier: BSD-2-Clause-Patent\n#pragma once\n'
                       'namespace erhaipower {\n'

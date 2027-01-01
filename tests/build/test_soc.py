@@ -124,12 +124,21 @@ class PlatformBuild(unittest.TestCase):
         source, header = self.root / 'board.toml', self.root / 'ErhaiPowerBoard.h'
         cfg = board['TOML'].read_text()
         for mutation in (cfg + '\n[power]\n', cfg.replace('"qbg"', '"external"'),
-                         cfg.replace('series = 1', 'series = 2'), cfg.replace('interval_ms = 5000', 'interval_ms = 0')):
+                         cfg.replace('series = 1', 'series = 2')):
             source.write_text(mutation)
             with self.assertRaises(ValueError):
                 write(source, header)
+        for bad in ('0', '-1', '4294967296', 'true', '1.5'):
+            source.write_text(cfg.replace('interval_ms = 5000', 'interval_ms = ' + bad))
+            with self.assertRaises(ValueError):
+                write(source, header)
+        for limit in (1, 0xffffffff):
+            source.write_text(cfg.replace('interval_ms = 5000', f'interval_ms = {limit}'))
+            write(source, header)
+            self.assertIn(f'kGaugeIntervalMs = {limit};', header.read_text())
         write(board['TOML'], header)
         self.assertIn('8000', header.read_text())
+        self.assertIn('kGaugeIntervalMs = 5000;', header.read_text())
 
     def test_ivy_uses_the_alor_dsp_without_a_soccp_image(self):
         values = runpy.run_path(str(ROOT / 'drivers/soc/adsp/compile.py'))['board_values']
