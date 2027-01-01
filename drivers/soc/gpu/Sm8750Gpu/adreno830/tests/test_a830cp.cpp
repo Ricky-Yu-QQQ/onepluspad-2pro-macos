@@ -25,7 +25,7 @@
 namespace {
 uint32_t ringMem[8192],memptrs[1024];
 #if defined(XNU_SOC_SM8845)
-constexpr uint32_t expectedGmem=0x02600000, expectedMode=0x80080000;
+constexpr uint32_t expectedGmem=0x02600000, expectedMode=0x80080000, apertureMask=0x1f000u;
 static_assert(A830_PREEMPT_RECORD_BYTES==0x39f000);
 
 /* KGSL adreno.c:124-177. The staged SQE omits the leading file word. The
@@ -49,7 +49,7 @@ bool alorRecord(const uint8_t *data,size_t copied)
     return matches==1;
 }
 #else
-constexpr uint32_t expectedGmem=0x0c000000, expectedMode=0x00080000;
+constexpr uint32_t expectedGmem=0x0c000000, expectedMode=0x00080000, apertureMask=0xf000u;
 static_assert(A830_PREEMPT_RECORD_BYTES==0xd38000);
 #endif
 struct Write {uint32_t reg,value,pipe;bool locked,secure;};
@@ -105,7 +105,7 @@ int write32(void *cookie,uint32_t reg,uint32_t value)
     m.log.push_back({'w',reg,m.depth==1});
     if(reg==A8XX_CP_APERTURE_CNTL_HOST) {
         CHECK(m.depth==1);   /* the aperture only moves under the device MMIO lock */
-        CHECK(!(value&~0x1f000u) && pipeOf(value)<=7);
+        CHECK(!(value&~apertureMask) && pipeOf(value)<=7);
         CHECK(pipeOf(value) || !value);
         m.aperture=value;
     }
@@ -430,6 +430,9 @@ int main()
         }
 #endif
         const size_t dyn=4+2*(ifpc+preempt);
+#if !defined(XNU_SOC_SM8845)
+        CHECK(word(dyn)==0x1000 && word(dyn+1)==0x8b4 && word(dyn+2)==0x77f);   /* BR HW fault mask as programmed */
+#endif
         bool sawLpac=false,sawGmem=false,sawMask=false;
         for(size_t t=0;t<triples;++t) {
             const uint32_t pipe=word(dyn+3*t)>>12,reg=word(dyn+3*t+1),value=word(dyn+3*t+2);
