@@ -15,8 +15,12 @@ class Sm8750BandwidthVotes final {
 public:
     enum : uint32_t {
         Channels=Sm8750RpmhDdrChannels,
-        LowestPeak=547*4000,                           /* sun.dtsi ddr-freq-table: 547 MHz, 4 bytes wide */
-        HighestPeak=4761*4000,
+        LowestPeak=547*4000,                           /* ddr-freq-table: 547 MHz, 4 bytes per channel */
+#if defined(XNU_SOC_SM8845)
+        GoldPeak=3686*4000,PrimePeak=4780*4000,         /* alor.dtsi qcom_memlat/ddr, last entry of each cluster */
+#else
+        GoldPeak=4761*4000,PrimePeak=GoldPeak,
+#endif
         /* A cluster's rise counts after this: memlat.c dev_data->sample_ms, which this tablet's stock memlat.ko has too. */
         WindowMs=8,
         HoldMs=64,                                     /* Linux icc-bwmon.c: lower after 16 windows of 4 ms below the threshold */
@@ -34,7 +38,7 @@ public:
 private:
     enum State : uint8_t {Boot,Running,Parked};
     /* average<<32 | peak. A cluster's is the most it can need until its driver speaks. */
-    uint64_t needs_[SM8750_BANDWIDTH_USERS]={0,0,0,HighestPeak,HighestPeak};
+    uint64_t needs_[SM8750_BANDWIDTH_USERS]={0,0,0,GoldPeak,PrimePeak};
     State state_=Boot;
     GpuMutex sending_;                                 /* one vote at a time */
     GpuSpin lock_;                                     /* of what follows */

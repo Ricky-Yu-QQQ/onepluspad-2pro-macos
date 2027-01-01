@@ -632,7 +632,7 @@ done
 
 [[test]]
 name = "gpu-bandwidth-votes"
-paths = ["drivers/soc/gpu/", "pins/turnipmetal.lock.toml", "tools/build-support/turnipmetal.py", "drivers/common/include/Sm8750Bandwidth.h", "drivers/common/rpmh/"]
+paths = ["drivers/soc/gpu/", "pins/turnipmetal.lock.toml", "tools/build-support/turnipmetal.py", "drivers/common/include/Sm8750Bandwidth.h", "drivers/common/rpmh/", "drivers/soc/thermal/Governor.h", "drivers/soc/thermal/Scmi.h"]
 needs = ["TURNIPMETAL"]
 run = '''
 t=$(tools/build-support/turnipmetal.py "$OUT")
@@ -641,9 +641,11 @@ p=$g/adreno830/platform/sm8750
 mkdir -p "$OUT/host/IOKit"
 echo '#include "GpuHost.h"' > "$OUT/host/IOKit/IOTypes.h"
 flags="-O1 -DGPU_HOST_TEST -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -isystem $OUT/host -I$t/tests/kernel -Idrivers/common/include -Idrivers/common/rpmh -I$t/kernel -I$g/adreno830 -I$p"
-cc -std=c11 $flags -c "$p/Sm8750Rpmh.c" -o "$OUT/rpmh.o"
-c++ -std=c++23 $flags drivers/soc/gpu/tests/bandwidth-votes.cpp "$p/Sm8750BandwidthVotes.cpp" "$OUT/rpmh.o" -pthread -o "$OUT/t"
-ASAN_OPTIONS=detect_leaks=0 "$OUT/t"
+for soc in SM8750 SM8845; do
+  cc -std=c11 $flags -D"XNU_SOC_$soc=1" -c "$p/Sm8750Rpmh.c" -o "$OUT/rpmh.o"
+  c++ -std=c++23 $flags -D"XNU_SOC_$soc=1" drivers/soc/gpu/tests/bandwidth-votes.cpp "$p/Sm8750BandwidthVotes.cpp" "$OUT/rpmh.o" -pthread -o "$OUT/t"
+  ASAN_OPTIONS=detect_leaks=0 "$OUT/t"
+done
 '''
 
 # Without -Werror: the upstream A830 headers it includes do not build warning-free with GCC.

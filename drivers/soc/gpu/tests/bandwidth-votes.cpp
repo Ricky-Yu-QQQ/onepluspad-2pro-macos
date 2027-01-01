@@ -3,6 +3,8 @@
 #include "GpuHost.h"
 #include "Sm8750BandwidthVotes.h"
 #include "Sm8750RpmhVote.h"
+#include "../../thermal/Governor.h"
+#include <algorithm>
 #include <atomic>
 #include <thread>
 
@@ -42,11 +44,16 @@ extern "C" int sm8750_rpmh_write_batch(uint32_t state,const sm8750_rpmh_cmd *c,u
 static uint32_t x(const std::array<uint32_t,3> &vote,unsigned bcm) {return vote[bcm]>>14&0x3fff;}
 static uint32_t y(const std::array<uint32_t,3> &vote,unsigned bcm) {return vote[bcm]&0x3fff;}
 
-/* An SM8750's cmd-db: 4800000 Hz a unit, SH0 64 and MC0 16 bytes wide. */
 static Sm8750RpmhResources resources()
 {
     Sm8750RpmhResources r{};
+#if defined(XNU_SOC_SM8845)
+    /* Synthetic Alor resources from test_sm8845_votes.cpp. */
+    r.sh0={0x50008,4000000,32,0};r.mc0={0x50004,4000000,4,1};r.acv={0x50000,1,1,1};
+#else
+    /* An SM8750's cmd-db: 4800000 Hz a unit, SH0 64 and MC0 16 bytes wide. */
     r.sh0={0x50008,4800000,64,1};r.mc0={0x50004,4800000,16,0};r.acv={0x50000,0,0,0};
+#endif
     return r;
 }
 static const Sm8750RpmhResources res=resources();
@@ -67,14 +74,35 @@ struct Quiet {
     }
 };
 
+/* The diagnostic can read needs before the host takes the boot firmware's vote. */
+static void beforeStart()
+{
+    using sm8750thermal::governor::memoryKbps;
+    for(unsigned reported=0;reported<4;++reported) {
+        Sm8750BandwidthVotes votes;
+        const uint32_t gold=memoryKbps(0,(reported&1)?1u:UINT32_MAX),prime=memoryKbps(1,(reported&2)?1u:UINT32_MAX);
+        if(reported&1)votes.need(SM8750_BANDWIDTH_CPU0,{0,Lowest});
+        if(reported&2)votes.need(SM8750_BANDWIDTH_CPU1,{0,Lowest});
+        CHECK((votes.needOf(SM8750_BANDWIDTH_CPU0)==Rate{0,gold}));
+        CHECK((votes.needOf(SM8750_BANDWIDTH_CPU1)==Rate{0,prime}));
+        CHECK(!votes.settle() && sent.empty() && votes.report().sent==Rate{});
+        CHECK(!votes.start(&io,&res) && sent.size()==1);
+        CHECK((votes.report().sent==Rate{0,std::max(gold,prime)}));
+        sent.clear();
+    }
+}
 static void boot()
 {
     Sm8750BandwidthVotes votes;
     votes.need(SM8750_BANDWIDTH_DISPLAY,Panel);
     CHECK(sent.empty() && !votes.settle() && sent.empty());
     CHECK(!votes.start(&io,&res) && sent.size()==1);
+#if defined(XNU_SOC_SM8845)
+    CHECK(x(sent[0],0)==649 && x(sent[0],1)==324 && y(sent[0],0)==9560 && y(sent[0],1)==4780 && sent[0][2]==0x40000000);
+#else
     /* What Linux votes for the same: 5193179 kB/s in units of 4800, and 4761 MHz of 4 bytes in each of 4 channels, also in units of 4800. */
     CHECK(x(sent[0],0)==1081 && x(sent[0],1)==1081 && y(sent[0],0)==15870 && y(sent[0],1)==15870 && sent[0][2]==0x60000001);
+#endif
     /* A cluster nobody speaks for may need the most. */
     votes.need(SM8750_BANDWIDTH_CPU0,{0,Lowest});
     pass(2*Hold);
@@ -83,7 +111,11 @@ static void boot()
     pass(Hold-1);
     CHECK(sent.size()==1);
     pass(1);
+#if defined(XNU_SOC_SM8845)
+    CHECK(sent.size()==2 && x(sent[1],1)==324 && y(sent[1],1)==547);
+#else
     CHECK(sent.size()==2 && x(sent[1],1)==1081 && y(sent[1],1)==1823);
+#endif
     pass(10*Hold);
     CHECK(sent.size()==2);
 }
@@ -226,7 +258,7 @@ static void together()
 
 int main()
 {
-    boot();moreOnceItLasts();bursts();riseThenDrop();sums();storage();refused();sleep();together();
+    beforeStart();boot();moreOnceItLasts();bursts();riseThenDrop();sums();storage();refused();sleep();together();
     if(!failures)std::puts("bandwidth votes: ok");
     return failures!=0;
 }
