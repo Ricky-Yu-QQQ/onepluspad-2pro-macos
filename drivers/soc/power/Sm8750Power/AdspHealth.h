@@ -1,11 +1,12 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
-/* The pieces of the DSP's health (sm8750_adsp_health) that are decisions rather than reads: when the DSP counts as up and how the
- * link generation moves.
- * Portable C, header only, host-tested (tests/ports_host.cpp). */
+/* ADSP boot admission and health: when the DSP counts as idle or up,
+ * and how the link generation moves. Portable C, host-tested in
+ * tests/{smem_host.c,smp2p_host.c,ports_host.cpp}. */
 #ifndef ADSP_HEALTH_H
 #define ADSP_HEALTH_H
 #include <stdint.h>
 #include "QcomSmp2p.h"
+#include "QcomSmem.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -25,6 +26,40 @@ static inline int adsp_can_load(const QcomSmp2p *view, volatile int32_t *bits)
     const uint32_t value = qcom_smp2p_in_value(view, index);
     *bits = (int32_t)value;
     return !value;
+}
+
+/* alor.dtsi and sm8750.dtsi, smp2p-adsp. A missing input item is a cold
+ * boot. An existing item of the wrong size or alignment is not. */
+enum { AdspPid = 2, AdspPeerItem = 443, AdspMasterItem = 429 };
+
+static inline int adsp_boot_input(const QcomSmem *mem, const QcomSmemPartition *part,
+                                  QcomSmp2p *view, volatile int32_t *bits)
+{
+    view->local_pid = QCOM_SMEM_HOST_APPS;
+    view->remote_pid = AdspPid;
+    view->in = qcom_smem_words(mem, part, AdspPeerItem, QCOM_SMP2P_ITEM_BYTES);
+    if (!view->in) {
+        uint32_t off, size;
+        return qcom_smem_find(mem, part, AdspPeerItem, &off, &size) == QcomSmemMissing ? 0 : QcomSmemCorrupt;
+    }
+    return adsp_can_load(view, bits) ? 0 : QcomSmemCorrupt;
+}
+
+/* Under the SMEM allocation lock, after the firmware wait. The lock
+ * stabilizes the item layout. It does not freeze the remote processor. */
+static inline int adsp_prepare_master(const QcomSmem *mem, const QcomSmemPartition *part,
+                                      QcomSmp2p *ap, volatile int32_t *bits)
+{
+    QcomSmp2p view = {};
+    int rc = adsp_boot_input(mem, part, &view, bits);
+    if (rc) return rc;
+    rc = qcom_smem_alloc(mem, part, AdspMasterItem, QCOM_SMP2P_ITEM_BYTES);
+    if (rc && rc != QcomSmemExists) return rc;
+    volatile uint32_t *out = qcom_smem_words(mem, part, AdspMasterItem, QCOM_SMP2P_ITEM_BYTES);
+    if (!out || qcom_smp2p_init_out(ap, out, view.local_pid, view.remote_pid, view.in) ||
+        qcom_smp2p_add_entry(ap, "master-kernel") != 0)
+        return QcomSmemCorrupt;
+    return 0;
 }
 
 /* Up: past the ready stage (not failed), ready and not fatal on SMP2P, GLINK agreed and not broken, the router's link has its hello. */

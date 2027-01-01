@@ -963,8 +963,10 @@ name = "adsp-smem"
 paths = ["drivers/soc/power/Sm8750Power/"]
 run = '''
 src=drivers/soc/power/Sm8750Power
-cc -std=c17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I"$src" "$src/tests/smem_host.c" "$src/QcomSmem.c" -o "$OUT/t"
-"$OUT/t"
+for soc in SM8750 SM8845; do
+  cc -std=c17 -DXNU_SOC_$soc=1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I"$src" "$src/tests/smem_host.c" "$src/QcomSmem.c" "$src/QcomSmp2p.c" -o "$OUT/t"
+  "$OUT/t"
+done
 '''
 
 [[test]]

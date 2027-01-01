@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "QcomSmem.h"
+#include "AdspHealth.h"
 
 enum { A = 0x1000, B = 0x2000, Toc = 0x3000, Info = Toc + 32 + 2 * 48 };
 static uint32_t ram[0x4000 / 4];
@@ -47,8 +48,57 @@ static void unchanged(uint16_t id, uint32_t n, int expected)
     assert(!memcmp(before, ram, sizeof ram));
 }
 
+/* A quiet survey can precede the peer's first publication. Recheck at
+ * allocation time. A rejected peer must leave the entire SMEM intact. */
+static void late_peer(void)
+{
+    enum { Absent, Blank, Ready, Duplicate, NoSlave, CountsOnly, Short, Quiet, Version2, BadTail };
+    for (int input = Absent; input <= BadTail; ++input) {
+        init();
+        assert(!qcom_smem_partition(&mem, 0, 2, &part));
+        QcomSmp2p ap = {0}, peer = {0}, view = {0};
+        int32_t bits = -1;
+        assert(!adsp_boot_input(&mem, &part, &view, &bits) && !view.in);
+        volatile uint32_t *in = NULL;
+        if (input == BadTail) {
+            WORD(A + 12) = 33;
+        } else if (input != Absent) {
+            const unsigned n = input == Short ? 20 : 340;
+            assert(!qcom_smem_alloc(&mem, &part, 443, n));
+            in = qcom_smem_words(&mem, &part, 443, n);
+            assert(in);
+            if (input == CountsOnly) {
+                in[3] = 1;
+            } else if (input != Blank && input != Short) {
+                assert(!qcom_smp2p_init_out(&peer, in, 2, 0, NULL));
+                if (input != NoSlave) assert(!qcom_smp2p_add_entry(&peer, "slave-kernel"));
+                if (input == Ready) in[9] = 2;
+                if (input == Duplicate) assert(qcom_smp2p_add_entry(&peer, "slave-kernel") == 1);
+                if (input == Version2) in[1] = 2;
+            }
+        }
+        int allowed = input == Absent || input == Blank || input == Quiet;
+#if defined(XNU_SOC_SM8845)
+        allowed |= input == Version2;
+#endif
+        uint32_t before[sizeof ram / 4];
+        memcpy(before, ram, sizeof ram);
+        int rc = adsp_prepare_master(&mem, &part, &ap, &bits);
+        if (!allowed) {
+            assert(rc && !ap.out && !memcmp(before, ram, sizeof ram));
+            if (input == Ready) assert(bits == 2);
+            continue;
+        }
+        assert(!rc && ap.in == in && ap.out && ap.out == qcom_smem_words(&mem, &part, 429, 340));
+        assert(ap.out[0] == QCOM_SMP2P_MAGIC && (ap.out[1] & 0xff) == (input == Version2 ? 2u : 1u));
+        peer.in = ap.out;
+        assert(qcom_smp2p_find_in(&peer, "master-kernel") == 0);
+    }
+}
+
 int main(void)
 {
+    late_peer();
     init();
     WORD(Toc + 36) = 0x1004;
     unchanged(616, 340, QcomSmemBadPartition);

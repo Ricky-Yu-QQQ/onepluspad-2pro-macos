@@ -83,7 +83,7 @@ constexpr uint64_t kIpcc = ERHAI_ADSP_IPCC, kAoss = ERHAI_ADSP_AOSS;
 static_assert(kIpcc == SM8750_IPCC_PHYS, "IPCC window must match the XNU sleep path");
 constexpr uint64_t kAdspBase = ERHAI_ADSP_IMAGE_BASE, kAdspSize = ERHAI_ADSP_IMAGE_SIZE;
 constexpr uint64_t kDtbBase = ERHAI_ADSP_DTB_BASE, kDtbSize = ERHAI_ADSP_DTB_SIZE;
-constexpr uint32_t kPasAdsp = 1, kPasDtb = 36, kRemotePid = 2, kItemIn = 443, kItemOut = 429, kItemCrash = 423, kItemGaugeAuth = 418;
+constexpr uint32_t kPasAdsp = 1, kPasDtb = 36, kItemCrash = 423, kItemGaugeAuth = 418;
 constexpr uint32_t kFatal = 1u << 0, kReady = 1u << 1, kHandover = 1u << 2;
 // Six channels: IPCRTR and the board's power channel, then the clients' (Sm8750AdspContract.h).
 constexpr unsigned kClients = SM8750_ADSP_CHANNELS, kQueue = 16;
@@ -422,14 +422,9 @@ int mapAll() {
 
 // What the boot stages left, reads only: the partition we share with the DSP, and whether the DSP runs already.
 bool findDsp() {
-    if (qcom_smem_partition(&gSmem, QCOM_SMEM_HOST_APPS, kRemotePid, &gPart)) return false;
-    uint32_t at, size;
-    const int rc = qcom_smem_find(&gSmem, &gPart, kItemIn, &at, &size);
-    if (rc) return rc == QcomSmemMissing;
+    if (qcom_smem_partition(&gSmem, QCOM_SMEM_HOST_APPS, AdspPid, &gPart)) return false;
     QcomSmp2p view = {};
-    view.in = smpItem(gPart, kItemIn);
-    view.remote_pid = kRemotePid;
-    if (adsp_can_load(&view, &gSlaveBits)) return true;
+    if (!adsp_boot_input(&gSmem, &gPart, &view, &gSlaveBits)) return true;
     note("", "cannot confirm an idle DSP");
     return false;
 }
@@ -644,7 +639,7 @@ uint32_t gSlave;
 uint32_t gSlaveChanges, gHandoverAgain;
 void serviceSmp2p() {
     if (!gP2p.out) return;
-    if (!gP2p.in) gP2p.in = smpItem(gPart, kItemIn);
+    if (!gP2p.in) gP2p.in = smpItem(gPart, AdspPeerItem);
     if (!gP2p.in) return;
     uint32_t value = 0, changed = 0;
     if (qcom_smp2p_service(&gP2p, "slave-kernel", &value, &changed)) kickSmp2p();
@@ -912,12 +907,14 @@ bool start() {
 
     // Our SMP2P item, before the DSP starts (it looks for it at boot).
     begin(Sm8750AdspSmp2p, "SMEM item 429 under TCSR mutex 3 (0x1f43000)");
-    rc = allocItemIn(gPart, kItemOut, QCOM_SMP2P_ITEM_BYTES);
-    auto *out = rc ? nullptr : smpItem(gPart, kItemOut);
-    if (!out || qcom_smp2p_init_out(&gP2p, out, 0, kRemotePid, smpItem(gPart, kItemIn))) {
-        fail(Sm8750AdspSmp2p, rc ? rc : QcomSmemCorrupt); release(dtb); release(adsp); return false;
+    rc = -EBUSY;
+    if (lockSmem()) {
+        rc = adsp_prepare_master(&gSmem, &gPart, &gP2p, &gSlaveBits);
+        unlockSmem();
     }
-    (void)qcom_smp2p_add_entry(&gP2p, "master-kernel");
+    if (rc) {
+        fail(Sm8750AdspSmp2p, rc); release(dtb); release(adsp); return false;
+    }
     stage(Sm8750AdspSmp2p);
     begin(Sm8750AdspDoorbells, "IPCC: receive LPASS SMP2P/GLINK and AOP, ring LPASS SMP2P");
     if (!gDoorbellsOn && !enableDoorbells()) {fail(Sm8750AdspDoorbells, -5); release(dtb); release(adsp); return false;}
