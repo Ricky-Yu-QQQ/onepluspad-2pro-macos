@@ -6,6 +6,7 @@
 namespace sm8750wifi {
 
 constexpr uint32_t kWlfwService = 0x45, kWlfwVersion = 1;
+constexpr uint32_t kFirmwareModeNormal = 0, kFirmwareModeOff = 4;
 enum WlfwMessage : uint16_t {
   kWlfwIndRegister = 0x0020, kWlfwReadyInd = 0x0021, kWlfwWlanMode = 0x0022, kWlfwWlanCfg = 0x0023, kWlfwCap = 0x0024,
   kWlfwBdfDownload = 0x0025, kWlfwWlanIni = 0x002f, kWlfwHostCap = 0x0034, kWlfwRequestMemInd = 0x0035,

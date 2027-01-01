@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
-// ICNSS2 cold-start transcript. One serialized, offline session per fresh QRTR client port, never a live radio.
+// ICNSS2 cold start and optional mission-mode request. One serialized, offline session per fresh QRTR client port, never a live radio.
 #pragma once
-#include "IvyMemory.h"
+#include "IvyConfig.h"
 
 namespace ivy::wlan {
 
@@ -19,11 +19,12 @@ struct Storage {
 class Session {
 public:
     enum class Step { Register, HostCap, Capability, Device, Regdb, Board, Phy, Aux, Trace, WaitInit,
-                      Calibrate, WaitDone, Complete, Stopped };
+                      Calibrate, WaitDone, Complete, Configure, Enable, Mission, Stopped };
     Session(Peer peer, Host host, FatVolume &volume, Storage &buffers, uint64_t phy, uint64_t aux)
         : endpoint(peer), inputs(host), fat(volume), ram(buffers), phyAddress(phy), auxAddress(aux) {}
 
     Step step() const { return current; }
+    bool finished() const { return current == Step::Complete || current == Step::Mission; }
     bool waiting() const { return pending != 0; }
 
     // Carry only the observed firmware inputs across the cold-start boundary. The host still
@@ -42,7 +43,7 @@ public:
     uint32_t next() {
         using namespace sm8750wifi;
         if (pending || current == Step::WaitInit || current == Step::WaitDone ||
-            current == Step::Complete || current == Step::Stopped) return 0;
+            finished() || current == Step::Stopped) return 0;
         QmiWriter w;
         auto begin = [&](uint16_t mid) {
             pending = mid;
@@ -73,7 +74,9 @@ public:
             wlfwUcode(w, a ? auxAddress : phyAddress, f.size);
             break;
         }
-        case Step::Calibrate: begin(kWlfwWlanMode); inputs.calibration(w); break;
+        case Step::Configure: pending = kWlfwWlanCfg; return configBytes;
+        case Step::Enable: begin(kWlfwWlanMode); inputs.mode(w, Host::Mission); break;
+        case Step::Calibrate: begin(kWlfwWlanMode); inputs.mode(w, Host::Calibration); break;
         default: return 0;
         }
         uint32_t n = qmiEnd(w);
@@ -84,7 +87,7 @@ public:
     // WifiQrtr routes by local port. Check the sender too, including on indications with no matching transaction.
     void receive(Peer from, const uint8_t *bytes, uint32_t length) {
         using namespace sm8750wifi;
-        if (current == Step::Stopped || current == Step::Complete || endpoint.node != from.node ||
+        if (current == Step::Stopped || finished() || endpoint.node != from.node ||
             endpoint.server != from.server || endpoint.client != from.client) return;
         QmiMessage m{};
         if (!bytes || !qmiParse(bytes, length, m)) { cancel(); return; }
@@ -110,7 +113,7 @@ public:
 private:
     friend class Link;  // binds the exact peer and transmits the caller's packet in place
     const Peer endpoint;
-    const Host inputs;
+    Host inputs;
     FatVolume &fat;
     Storage &ram;
     const uint64_t phyAddress, auxAddress;
@@ -120,6 +123,25 @@ private:
     uint32_t board = 0, part = 0;
     uint16_t pending = 0, tx = 0;
     bool mandatory = false, initialized = false, calibrated = false, ready = false;
+
+    // Called only at the drained cold boundary. Encode while the caller's version and layout
+    // are still in scope. Only next() can arm a reply, and Link blocks it until the send succeeds.
+    uint32_t configBytes = 0;
+    bool stageConfig(const Memory &mem, const char *version, const int *milliC) {
+        using namespace sm8750wifi;
+        if (current != Step::Complete || !mem.matches(capabilities, phyAddress, files.aux.size ? auxAddress : 0))
+            return false;
+        QmiWriter w;
+        qmiBegin(w, ram.packet + QCOM_QRTR_HEADER, sizeof ram.packet - QCOM_QRTR_HEADER,
+                 kQmiRequest, uint16_t(tx + 1), kWlfwWlanCfg);
+        configuration(w, mem, version);
+        configBytes = qmiEnd(w);
+        if (!configBytes) return false;
+        inputs.sample(milliC);
+        ++tx;
+        current = Step::Configure;
+        return true;
+    }
 
     const FatFile &download() const {
         return current == Step::Board ? files.bdf : current == Step::Regdb ? files.regdb : files.trace;
@@ -159,7 +181,7 @@ private:
             if (!finalCode && current != Step::Trace && current != Step::WaitInit) return;
             if (!optional(m, 0x10, 4) || !optional(m, 0x11, 2) || !optional(m, 0x12, 8)) cancel();
             else initialized = true;
-        } else if (pending == kWlfwWlanMode || current == Step::WaitDone) {
+        } else if ((current == Step::Calibrate && pending == kWlfwWlanMode) || current == Step::WaitDone) {
             if (m.message == kWlfwCalDoneInd) {
                 if (!optional(m, 0x10, 8)) cancel();
                 else calibrated = true;
@@ -218,6 +240,9 @@ private:
             [[fallthrough]];
         case Step::Aux: current = files.trace.size ? Step::Trace : Step::WaitInit; break;
         case Step::Calibrate: current = Step::WaitDone; break;
+        // ICNSS2 qmi.c:1736–1753,1930–1983,3698–3706. CFG and MODE both require success.
+        case Step::Configure: current = Step::Enable; break;
+        case Step::Enable: current = Step::Mission; break;
         default: return false;
         }
         return true;

@@ -26,7 +26,12 @@ struct Host {
     // ICNSS2 main.c:130–131,994–1019,1218–1224,1349–1355,6655. Missing thermal or DDR observations stay absent.
     int ddr;
     uint32_t delay;
-    Host(int ddrType, const int *milliC) : ddr(ddrType), delay(milliC && *milliC < 5000 ? 500 : 0) {}
+    Host(int ddrType, const int *milliC) : ddr(ddrType), delay(0) { sample(milliC); }
+
+    // main.c:1218–1224,1349–1355,4816–4824. A later warm sample does not clear a cold delay.
+    void sample(const int *milliC) {
+        if (milliC && *milliC < 5000) delay = 500;
+    }
 
     void capabilities(sm8750wifi::QmiWriter &w) const {
         // ICNSS2 qmi.c:3724–3757,3820–3910. The first exchange precedes calibration.
@@ -65,9 +70,10 @@ struct Host {
         qmiTlvEnd(w);
     }
 
-    void calibration(sm8750wifi::QmiWriter &w) const {
-        // ICNSS2 main.c:2118–2140,6755, qmi.c:1699–1710. FW_INIT_DONE leads to calibration mode, not normal mode.
-        sm8750wifi::qmiU32(w, 0x01, 7);
+    // ICNSS2 main.c:2118–2140,6755, qmi.c:1699–1710,3702–3706 and service header:188–196.
+    enum Mode { Mission = sm8750wifi::kFirmwareModeNormal, Calibration = 7 };
+    void mode(sm8750wifi::QmiWriter &w, Mode selected) const {
+        sm8750wifi::qmiU32(w, 0x01, selected);
         sm8750wifi::qmiU8(w, 0x10, 0);
         if (delay) sm8750wifi::qmiU32(w, 0x12, delay);
     }

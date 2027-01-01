@@ -92,7 +92,8 @@ public:
 
     // Both the storage and this object live off stack. The caller owns the backing exclusively and keeps
     // it alive for the lifetime of this object. Discard even partially cleared backing on failure.
-    Memory(uint8_t *storage, size_t capacity, Windows windows) {
+    Memory(uint8_t *storage, size_t capacity, Windows windows)
+        : caps(windows.firmwareCaps), phy(windows.phy), aux(windows.aux) {
         const auto address = reinterpret_cast<uintptr_t>(storage), self = reinterpret_cast<uintptr_t>(this);
         if (!storage || (address & 7) || !windows.valid(capacity) || capacity > UINTPTR_MAX - address ||
             (address < self + sizeof *this && self < address + capacity)) return;
@@ -104,6 +105,9 @@ public:
     Memory &operator=(const Memory &) = delete;
 
     uint32_t bytesUsed() const { return used; }
+    bool matches(uint64_t mask, uint64_t primary, uint64_t auxiliary) const {
+        return used && caps == mask && phy == primary && aux == auxiliary;
+    }
     bool direct() const { return used && channels[0].shape.delegated; }
     const Channel *channel(unsigned i) const {
         return used && i < pipeCount && channels[i].shape.entries ? &channels[i] : nullptr;
@@ -124,6 +128,7 @@ private:
     }();
     Channel channels[pipeCount]{};
     sm8750wifi::CeBuffer payload[buffers]{};
+    const uint64_t caps, phy, aux;
     uint32_t used = 0;
 
     bool prepare(sm8750wifi::Arena &arena, const Windows &windows) {

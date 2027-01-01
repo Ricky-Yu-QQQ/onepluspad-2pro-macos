@@ -77,7 +77,7 @@ static void start() {
             field(b, 1, 7, 4);
             field(b, 16, 0, 1);
             if (delayed) field(b, 18, 500, 4);
-            check(kWlfwWlanMode, 0x22, b, [&](auto &w) { host.calibration(w); });
+            check(kWlfwWlanMode, 0x22, b, [&](auto &w) { host.mode(w, Host::Calibration); });
         }
     }
     b.clear();

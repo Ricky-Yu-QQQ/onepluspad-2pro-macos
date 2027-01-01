@@ -384,7 +384,6 @@ enum WlfwMemType : uint32_t {
 constexpr uint32_t kWlfwMaxMemSegments = 52, kWlfwMaxMemCfg = 2;
 constexpr uint32_t kBoardFileLimit = 256 * 1024; // this chip's board-file size cap
 constexpr uint8_t kBoardIdDefault = 0xff;        // the file identifier when the firmware reports no board identifier
-constexpr uint32_t kFirmwareModeNormal = 0, kFirmwareModeOff = 4;
 constexpr const char *kHostVersionString = "WIN";   // the host version string the service expects
 constexpr uint32_t kWlfwTimeoutMs = 10000;          // the service's own request timeout
 // The firmware files level 5 reads from the same stock partition level 4 reads (never from this repository): the board file is the

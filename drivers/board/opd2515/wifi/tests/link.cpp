@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 #include "IvyPeer.h"
+#include "IvyFrames.h"
+#include <memory>
 
 using namespace bench;
 using namespace sm8750wifi;
@@ -23,9 +25,11 @@ int fat_read(FatVolume *, const FatFile *file, uint64_t at, void *to, size_t n) 
 }
 
 struct Run : Pair {
-    Session s{address, Host(0, nullptr), volume, scratch, iova, iova + 0x80000};
-    bool aux = true;
-    Run() {
+    Session s;
+    bool aux = true, direct = false;
+    uint64_t extra = 0;
+    explicit Run(const int *temp = nullptr)
+        : s(address, Host(0, temp), volume, scratch, iova, iova + 0x80000) {
         assert(!link.attach(s));
         open();
         assert(link.attach(s) && !link.attach(s));
@@ -34,14 +38,14 @@ struct Run : Pair {
         const uint8_t msg[7] = {4, 0, 0, id};
         post(msg, sizeof msg, confirmed);
     }
-    void result(uint16_t tx, uint16_t id) {
+    void result(uint16_t tx, uint16_t id, uint16_t status = 0) {
         uint8_t bytes[256];
         QmiWriter w;
         qmiBegin(w, bytes, sizeof bytes, 2, tx, id);
-        qmiU32(w, 2, 0);
+        qmiU32(w, 2, status);
         if (id == 0x24) {
             qmiU32(w, 0x11, 1);
-            if (aux) qmiU64(w, 0x1a, 4);
+            if (aux || direct || extra) qmiU64(w, 0x1a, extra | (aux ? 4 : 0) | (direct ? 2 : 0));
         }
         if (id == 0x4c) {
             qmiU64(w, 0x10, 0x100000000ull);
@@ -398,7 +402,101 @@ static void deferred() {
     assert(b.link.drained());
 }
 
+// Reach the explicit enable boundary with the same CE allocation used later by the HTC peer.
+static void mission(unsigned bits, const int *boot, const int *probe, bool delayed, unsigned fault = 0) {
+    Run b(boot);
+    b.aux = bits & 4;
+    b.direct = bits & 2;
+    if (boot) b.extra = uint64_t(1) << 40;
+    auto windows = test::Radio::standard;
+    b.reach(Step::WaitInit);
+    b.event(0x38);
+    b.turn();
+    const unsigned calibration = b.count;
+    b.reply();
+    b.event(0x3e);
+    b.turn();
+    b.event(0x21, true);
+    b.tx.leave(0);
+    b.link.poll();
+    assert(b.s.step() == Step::Complete && !b.link.drained() && b.s.handoff(windows));
+    assert(windows.firmwareCaps == (bits | b.extra));
+    auto radio = std::make_unique<test::Radio>(windows);
+    const auto &mem = radio->queues.layout();
+    assert(mem.bytesUsed() && !b.link.beginEnable(mem, "ivy", probe));
+    b.other();
+    b.turn(5);
+    assert(b.link.drained() && !b.link.beginEnable(mem, "", probe));
+    if (!bits && !fault) {
+        for (unsigned bad : {0, 1, 2, 3}) {
+            auto w = windows;
+            if (!bad) w.phy += 0x100000;
+            if (bad == 1) w.firmwareCaps ^= uint64_t(1) << 40;
+            if (bad == 2) w.ce = w.phy;
+            if (bad == 3) { w.firmwareCaps = 4; w.aux = iova + 0x80000; }
+            auto mismatch = std::make_unique<test::Radio>(w);
+            const auto &wrong = mismatch->queues.layout();
+            assert(bool(wrong.bytesUsed()) == (bad != 2) && !b.link.beginEnable(wrong, "ivy", probe));
+        }
+    }
+    if (bits == 4 && !fault) {
+        auto w = windows;
+        w.aux += 0x100000;
+        auto other = std::make_unique<test::Radio>(w);
+        assert(other->queues.layout().bytesUsed() && !b.link.beginEnable(other->queues.layout(), "ivy", probe));
+    }
+    char name[] = "ivy";
+    assert(b.link.beginEnable(mem, name, probe));
+    name[0] = 'X';
+    assert(!b.s.waiting() && b.s.step() == Step::Configure && !b.s.handoff(windows));
+    assert(!b.link.drained() && !b.link.beginEnable(mem, name, probe));
+    b.result(calibration + 1, 0x23); // no request sent
+    b.tx.leave(0);
+    b.link.poll();
+    assert(b.count == calibration && b.s.waiting() && b.s.step() == Step::Configure);
+    b.result(calibration + 1, 0x23); // blocked in GLINK
+    b.link.poll();
+    b.other();
+    b.turn();
+    assert(b.count == calibration + 1 && b.s.waiting() && b.s.step() == Step::Configure);
+    assert(b.request.size() == (b.direct ? 573u : 541u) && b.request[3] == 0x23);
+    assert(!memcmp(b.request.data() + 10, "ivy", 3) && b.request[b.request.size() - (b.direct ? 153 : 145)] == (b.direct ? 38 : 36));
+    if (fault == 1) { b.result(b.count, 0x23, 1); b.stopped(); return; }
+    if (fault == 2) { b.control(5); b.stopped(); return; }
+    b.reply();
+    b.turn();
+    assert(b.count == calibration + 2 && b.s.step() == Step::Enable && b.s.waiting());
+    assert(b.request.size() == (delayed ? 25u : 18u) && b.request[3] == 0x22);
+    QmiMessage msg;
+    uint32_t mode, delay;
+    uint8_t debug;
+    assert(qmiParse(b.request.data(), b.request.size(), msg));
+    assert(qmiReadU32(msg, 1, &mode) && !mode && qmiReadU8(msg, 0x10, &debug) && !debug);
+    assert(qmiReadU32(msg, 0x12, &delay) == delayed && (!delayed || delay == 500));
+    b.result(calibration, 0x22);
+    b.result(b.count, 0x23);
+    b.turn(2);
+    assert(b.s.step() == Step::Enable && b.s.waiting());
+    if (fault == 3) { b.result(b.count, 0x22, 1); b.stopped(); return; }
+    if (fault == 4) { b.control(5); b.stopped(); return; }
+    b.reply();
+    b.turn(3);
+    assert(b.s.step() == Step::Mission && !b.s.waiting() && b.link.drained());
+    assert(!b.link.beginEnable(mem, name, probe) && !b.s.handoff(windows));
+    radio->connect();
+    b.control(5);
+    b.stopped();
+}
+
 int main() {
+    const int warm = 5000, cold = 4999;
+    for (unsigned bits : {0, 2, 4, 6}) {
+        mission(bits, nullptr, nullptr, false);
+        mission(bits, &warm, &warm, false);
+        mission(bits, &cold, &warm, true);
+        mission(bits, &warm, &cold, true);
+    }
+    for (unsigned fault : {1, 2, 3, 4}) mission(6, nullptr, nullptr, false, fault);
     detach();
     standalone();
     deferred();

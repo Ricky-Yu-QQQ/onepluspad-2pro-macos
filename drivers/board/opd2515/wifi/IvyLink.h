@@ -62,6 +62,13 @@ public:
         return true;
     }
 
+    // ICNSS2 main.c:1557–1589,2069–2111 and if_ipci.c:100–135. The simulation must explicitly
+    // reach hif_wlan_enable inside the probe after cold power-off/on. No register or power operation
+    // here. Mission acknowledges MODE only. CE setup, IRQs and probe completion are separate.
+    bool beginEnable(const Memory &mem, const char *version, const int *milliC) {
+        return drained() && session->stageConfig(mem, version, milliC);
+    }
+
     // One bounded GLINK poll, existing flow-control work, at most one QMI request. QcomGlinkAgain retains
     // the same packet in caller memory. On a fresh owner event only the QRTR header and padding are rewritten.
     void poll() {
@@ -80,7 +87,7 @@ public:
     // A final confirmed indication can finish the exchange while both the GLINK return and QRTR response
     // are blocked. Keep servicing the two endpoints until the peer has drained all returns as well.
     bool drained() const {
-        if (stopped || !session || session->step() != Session::Step::Complete || !channel->up || bus.broken ||
+        if (stopped || !session || !session->finished() || !channel->up || bus.broken ||
             outgoing || router.resume_owed || bus.reply_due ||
             *bus.tx.head != *bus.tx.tail || *bus.rx.head != *bus.rx.tail) return false;
         for (unsigned i = 0; i < channel->intent_count; ++i)

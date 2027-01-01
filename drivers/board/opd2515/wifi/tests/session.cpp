@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // Synthetic FAT files and real QRTR decoding. The volume test exercises the actual FAT name and directory reader.
 #include "IvySession.h"
-#include "IvyFrames.h"
-#include <memory>
 #include <algorithm>
 #include <cassert>
 #include <cstring>
@@ -380,8 +378,7 @@ static void handoff() {
         Trial x(phy, aux);
         x.aux = bits & 4;
         x.extraCaps = (uint64_t(1) << 40) | (bits & 2);
-        auto windows = test::Radio::standard;
-        windows.phy = 0;
+        Windows windows{0xb0200000, 0, 0, 0xb01fe000, 4096, 0};
         x.run(Step::WaitInit);
         assert(!x.s.handoff(windows) && !windows.phy);
         x.event(0x38);
@@ -392,9 +389,8 @@ static void handoff() {
         x.event(0x21);
         assert(x.s.handoff(windows) && windows.firmwareCaps == ((uint64_t(1) << 40) | bits));
         assert(windows.phy == phy && windows.aux == (x.aux ? aux : 0));
-        auto r = std::make_unique<test::Radio>(windows);
-        assert(r->put(2, test::ready()).state == Message::Advanced);
-        r->take(bits & 2 ? 4 : 0, 0, {2, 0, 0, 3, 8, 0, 0, 0}, 0);
+        assert(windows.ce == 0xb0200000 && windows.msiBase == 0xb01fe000 && windows.resourceRequest == 4096);
+        assert(windows.valid(3 * 1024 * 1024));
         x.s.cancel();
         assert(!x.s.handoff(windows));
     }
