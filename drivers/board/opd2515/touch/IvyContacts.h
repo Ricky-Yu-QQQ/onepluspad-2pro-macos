@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
-// Offline DIFF replay for Ivy. Never pass the normal HBP payload here.
+// Offline difference replay for Ivy. Never classify raw HBP values as differences.
 // This is a testable model of the panel, not a calibrated live classifier.
 #pragma once
 #include "IvyDiff.h"
@@ -48,6 +48,15 @@ public:
     bool replay(Mutual grid, Screen &screen)
     {
         if (!grid) return interrupt(screen);
+        return route(grid, screen);
+    }
+
+private:
+    friend class LegacyReplay;
+
+    template <typename Grid, typename Screen>
+    bool route(const Grid &grid, Screen &screen)
+    {
         unsigned strong = 0;
         for (unsigned i = 0; i < cells; ++i) {
             const int value = grid.signal(i / rxCount, i % rxCount);
