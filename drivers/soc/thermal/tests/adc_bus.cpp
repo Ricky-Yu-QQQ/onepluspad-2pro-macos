@@ -67,6 +67,9 @@ int main()
   dev.map(0, 3);
   denied(Err::notOwned);
   dev.map(Device::last, 0);
+  dev.core[1] = ~0u;
+  denied(Err::badArbiter);
+  dev.core[1] = (1u << 31) | (Device::last + 1u);
   Adc adc;
   assert(adc.find(io, dev.core, dev.owner) == Err::none && adc.bus.apid == int(Device::last));
   uint8_t value = 0;

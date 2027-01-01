@@ -208,10 +208,10 @@ index 1e78807..ba8bc52 100644
  	}
 diff --git a/osfmk/arm64/qcom_spmi.h b/osfmk/arm64/qcom_spmi.h
 new file mode 100644
-index 0000000..8f156a6
+index 0000000..c571943
 --- /dev/null
 +++ b/osfmk/arm64/qcom_spmi.h
-@@ -0,0 +1,138 @@
+@@ -0,0 +1,142 @@
 +/* SPDX-License-Identifier: BSD-2-Clause-Patent */
 +/* Bus 0, HLOS (EE 0). See sm8750.dtsi, alor.dtsi and drivers/spmi/spmi-pmic-arb.c. */
 +#ifndef QCOM_SPMI_H
@@ -264,6 +264,10 @@ index 0000000..8f156a6
 +static inline uint32_t
 +qcom_spmi_count(uint32_t version, uint32_t features)
 +{
++	/* Reject an all-ones read before the v8 mask turns it into a valid bus size. */
++	if (features == ~0u) {
++		return 0;
++	}
 +	const uint32_t count = features & QCOM_SPMI_FEATURES_MASK;
 +	return version >> 28 == QCOM_SPMI_MAJOR && count <= QCOM_SPMI_MAX_APIDS ? count : 0;
 +}

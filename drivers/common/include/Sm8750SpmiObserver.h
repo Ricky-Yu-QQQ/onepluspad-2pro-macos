@@ -43,8 +43,7 @@ inline Arbiter spmiArbiter(const Io &io)
   a.version = io.rd(io.ctx, Window::core, 0);
 #if defined(XNU_SOC_SM8845)
   // Keep v7-only consumers disabled on this target, even on a mismatched arbiter.
-  const uint32_t features = io.rd(io.ctx, Window::core, 4);
-  if (features != ~0u) a.count = qcom_spmi_count(a.version, features);
+  a.count = qcom_spmi_count(a.version, io.rd(io.ctx, Window::core, 4));
 #else
   a.count = io.rd(io.ctx, Window::core, 4) & 0x7ffu;
   a.v7 = a.version >= 0x70000000u && a.version < 0x80000000u && a.count && a.count <= kSpmiMaxApids;

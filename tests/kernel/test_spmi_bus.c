@@ -36,12 +36,13 @@ _Static_assert(QCOM_SPMI_SDAM, "Erhai SDAM");
 #endif
 
 static _Alignas(16384) uint32_t core[0xc000 / 4], owners[0xc000 / 4];
-static size_t maps[2], fail;
+static size_t maps[2], fail, owner_attempts;
 
 static vm_offset_t
 ml_io_map_unmappable(uint64_t pa, size_t size, unsigned flags)
 {
 	const unsigned i = pa != 0x0c400000;
+	owner_attempts += i;
 	assert(!maps[i] && flags == VM_WIMG_IO);
 	assert(pa == (i ? OWNERS : 0x0c400000));
 	assert(size == (i ? 0u : map_off) + (version == 7 ? 4096u : 32768u));
@@ -83,6 +84,10 @@ check_bus(void)
 	core[0] = (uint32_t)version << 28;
 	core[1] = 0;
 	assert(qcom_spmi_open(&bus) == -2 && !maps[0] && !maps[1]);
+	core[1] = ~0u;
+	const size_t before = owner_attempts;
+	assert(qcom_spmi_open(&bus) == -2 && !maps[0] && !maps[1]);
+	assert(!bus.count && owner_attempts == before);
 	if (version == 7) {
 		assert(!qcom_spmi_count(core[0], 1025));
 	}
