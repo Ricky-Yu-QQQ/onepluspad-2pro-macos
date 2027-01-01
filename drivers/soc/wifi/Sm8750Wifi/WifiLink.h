@@ -291,23 +291,6 @@ inline void chooseVdevMac(Link &link)
 
 inline void afterPre(Link &link, int from, uint64_t nowMs);
 
-// The pipes a service uses are not negotiated: they are the entries level 5 sent the firmware (WifiHw.h kCeServices).
-inline bool pipesOf(uint32_t service, uint8_t &ulPipe, uint8_t &dlPipe)
-{
-  bool haveOut = false, haveIn = false;
-  for (const CeServiceConfig &entry : kCeServices) {
-    if (entry.service != service) continue;
-    if (entry.dir == kCeDirOut) {
-      ulPipe = uint8_t(entry.pipe);
-      haveOut = true;
-    } else if (entry.dir == kCeDirIn) {
-      dlPipe = uint8_t(entry.pipe);
-      haveIn = true;
-    }
-  }
-  return haveOut && haveIn;
-}
-
 // One message out on an endpoint: a claimed buffer, the message built after the transport's header, the credits taken (an
 // endpoint under credit flow control), the header written and one descriptor on the endpoint's outbound pipe.
 // Returns 1 sent, 0 "not now" (no credits, no buffer of ours free), -1 failed for good.

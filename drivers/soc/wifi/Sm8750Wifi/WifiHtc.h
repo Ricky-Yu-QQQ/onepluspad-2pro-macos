@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // Sm8750Wifi level 6, the host transport (HTC): the control protocol the firmware speaks on top of the copy engine, as a portable
 // piece the owner steps (host tests: tests/wmi_host.cpp against a firmware model). New code for this repository; the header, the
-// four messages, the trailer's credit records and the connection flags are wire facts of WifiHw.h, read from the Ubuntu kernel of
-// docs/drivers/wifi.md section 3 for those facts only — no code, comment or table of it is here.
+// four messages, the trailer's credit records and the connection flags are wire facts in WifiHtcIds.h.
+// See UPSTREAM:120–126 for the Ubuntu kernel references. No code, comment or table of it is here.
 //
 // What it is: every message on any pipe carries an 8-byte header naming an endpoint, and endpoint 0 is the transport's own.
 // The exchange, once the copy engine's rings run:
@@ -10,7 +10,7 @@
 //      credit's worth of message is). Nothing can be sent before it;
 //   2. the host connects each service it wants: a "connect service" on endpoint 0, answered with a status, the endpoint number
 //      the service got and the largest message it takes. The pipes a service uses are not negotiated — they are the service
-//      table level 5 already sent the firmware (WifiHw.h kCeServices);
+//      table level 5 already sent the firmware (WifiHtcIds.h kCeServices);
 //   3. the host says "set-up complete", and the firmware's own messages may flow;
 //   4. from then on a message to a service goes out on its pipe with its endpoint in the header, and the firmware's answers come
 //      back on the service's inbound pipe. A message of a service with credit flow control (the firmware's message interface is
@@ -18,9 +18,31 @@
 // Nothing here allocates, maps or sleeps: the owner owns the buffers, and every wait is the owner's bounded poll.
 #pragma once
 #include <stdint.h>
-#include "WifiHw.h"
+#include "WifiValue.h"
+#include "WifiHtcIds.h"
 
 namespace sm8750wifi {
+
+namespace linkdetail {
+
+// The pipes a service uses are not negotiated: they are the entries level 5 sent the firmware (WifiHtcIds.h kCeServices).
+inline bool pipesOf(uint32_t service, uint8_t &ulPipe, uint8_t &dlPipe)
+{
+  bool haveOut = false, haveIn = false;
+  for (const CeServiceConfig &entry : kCeServices) {
+    if (entry.service != service) continue;
+    if (entry.dir == kCeDirOut) {
+      ulPipe = uint8_t(entry.pipe);
+      haveOut = true;
+    } else if (entry.dir == kCeDirIn) {
+      dlPipe = uint8_t(entry.pipe);
+      haveIn = true;
+    }
+  }
+  return haveOut && haveIn;
+}
+
+}  // namespace linkdetail
 
 struct HtcEndpoint {
   uint16_t service = 0;
