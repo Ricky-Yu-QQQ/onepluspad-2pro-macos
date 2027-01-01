@@ -193,6 +193,7 @@ def ensure_display_abi(output, inputs, *, need_header=True):
              and (not need_header or header.is_file()))
     if ready:
         return
+    stamp.unlink(missing_ok=True)
     pc = product_cache_tools()
     cache_root = pc['resolve'](inputs)
     mapping = [
@@ -221,6 +222,9 @@ def ensure_display_abi(output, inputs, *, need_header=True):
         sys.exit(f'Wrong {member["file"]} digest. Supply the pinned input at {local}')
     if not need_header:
         # Linking takes only the decompressed collection; the header needs the container's LLVM demangler.
+        # A cache restore may have hardlinked the base. The old header no longer describes it.
+        base_bin.unlink(missing_ok=True)
+        header.unlink(missing_ok=True)
         run(sys.executable, REPO / 'tools/build-support/decompress-kernelcache.py', target, base_bin, '--sha256', pin['sha256'])
         stamp.write_text(key)
         return
@@ -470,6 +474,10 @@ def ensure_driver_groups(output, inputs, groups, versions, persistent=False):
         stamp = _driver_stamp(output, group, persistent)
         if stamp.is_file() and stamp.read_text() == ver and _artifacts_present(items):
             continue
+        # Both restore and compilation mutate in place. A later group may fail.
+        stamp.unlink(missing_ok=True)
+        if group == 'storage':  # both UFS variants write the same four common modules
+            _driver_stamp(output, group, not persistent).unlink(missing_ok=True)
         if pc['restore_tree'](cache_root, _driver_cache_category(group, persistent), ver, items) is not None:
             stamp.parent.mkdir(parents=True, exist_ok=True)
             stamp.write_text(ver)
@@ -544,6 +552,7 @@ def collection(output, inputs, persistent):
         (f'kernelcollection{suffix}.natives.json', output / f'kernelcollection{suffix}.natives.json'),
         (f'collection{suffix}.log', output / f'collection{suffix}.log'),
     ]
+    link_stamp.unlink(missing_ok=True)
     if pc['restore_tree'](cache_root, 'collection', link_ver, coll_items,
                           hardlink_items=(f'kernelcollection{suffix}.bin',), private=True) is not None:
         link_stamp.write_text(link_ver)
@@ -557,7 +566,8 @@ def collection(output, inputs, persistent):
     header = output / 'builder/out/k27/xnu/security/mac_policy.h'
     if header.is_file():  # a prebuilt kernel has no headers; the build it came from made this check
         run(sys.executable, REPO / 'tools/build-support/kc/kc-hooks.py', output / f'kernelcollection{suffix}.bin', header)
-    if driver_versions() != versions or collection_link_version(persistent, kernel_sha, versions) != link_ver:
+    linked = collection_link_version(persistent, digest(output / 'builder/out/k27/kernel.macho'), versions)
+    if driver_versions() != versions or linked != link_ver:
         sys.exit('Driver inputs changed during compilation. Run the collection build again.')
     pc['store_tree'](cache_root, 'collection', link_ver, coll_items,
                      hardlink_items=(f'kernelcollection{suffix}.bin',), private=True)
@@ -646,6 +656,7 @@ def restore_kernel_cache(output, inputs, kver):
     sources = output / 'builder'
     checkout('builder', PIN['builder'], inputs, sources)
     macho = sources / 'out/k27/kernel.macho'
+    macho.with_name('kernel.inputs.sha256').unlink(missing_ok=True)
     if pc['restore_tree'](cache_root, 'kernel', kver,
                           [('kernel.macho', macho)],
                           hardlink_items=('kernel.macho',), private=True) is None:
@@ -704,10 +715,11 @@ def ensure_kernel_sdk(output, inputs):
         ('sdk/iokit-dev', dev / 'iokit/DEVELOPMENT'),
         ('sdk/bsd-dev', dev / 'bsd/DEVELOPMENT'),
     ]
+    sdk_stamp.unlink(missing_ok=True)
+    (sources / 'out/k27/kernel.toolchain.sha256').unlink(missing_ok=True)
     if pc['restore_tree'](cache_root, 'kernel', kver, sdk_items, private=True) is not None:
         checkout('builder', PIN['builder'], inputs, sources)
         (sources / 'out/k27/kernel.from-cache').write_text(kver)
-        (sources / 'out/k27/kernel.toolchain.sha256').unlink(missing_ok=True)
         _sync_xnu_headers(output, inputs)
         sdk_stamp.write_text(kver)
         return
@@ -717,6 +729,11 @@ def ensure_kernel_sdk(output, inputs):
 def kernel_kdk_version():
     """Inputs of the extracted KDK header subset reused across XNU builds."""
     return product_key({k: PIN[k] for k in ('container', 'kdk')}, REPO / 'tools/build-support/kdk-headers.py')
+
+
+def _invalidate_kernel_tree(output):
+    for component in ('inputs', 'local-sdk', 'toolchain'):
+        (output / f'builder/out/k27/kernel.{component}.sha256').unlink(missing_ok=True)
 
 
 def build_kernel_fresh(output, inputs, *, replace=False):
@@ -729,8 +746,10 @@ def build_kernel_fresh(output, inputs, *, replace=False):
         sys.exit(f'Copy the iPhoneOS 26.5 SDK from Xcode to {sdk}')
     output.mkdir(parents=True, exist_ok=True)
     if replace:
+        _invalidate_kernel_tree(output)
         for name in ('builder', 'downloads'):
-            shutil.rmtree(output / name, ignore_errors=True)
+            if (output / name).exists():
+                shutil.rmtree(output / name)
     elif any((output / name).exists() for name in ('builder', 'downloads')):
         sys.exit(f'Choose a fresh output for a clean kernel build: {output}')
     sources = output / 'builder'
@@ -824,6 +843,7 @@ def update_kernel(output, inputs):
             # later commit differs), and a fast-forward-only merge refused such updates. It has no local changes (checked above)
             # and only C/C++/asm sources or non-KDK XNU headers differ, so take the new tree; git rewrites only the files that
             # differ, which keeps the build incremental.
+            _invalidate_kernel_tree(output)
             run(*git, 'reset', '-q', '--hard', 'FETCH_HEAD')
             run(*git, 'update-ref', 'refs/xnu-tree/applied', 'HEAD')
     if mode == 'full':
@@ -834,6 +854,7 @@ def update_kernel(output, inputs):
     (output / 'builder/out/k27/kernel.from-cache').unlink(missing_ok=True)
     (output / 'builder/out/k27/kernel.inputs.sha256').write_text(kver)
     (output / 'builder/out/k27/kernel.local-sdk.sha256').write_text(kver)
+    (output / 'builder/out/k27/kernel.toolchain.sha256').write_text(kernel_toolchain_version())
     store_kernel_cache(output, inputs, kver)
     print(output / 'builder/out/k27/kernel.macho')
 
@@ -915,6 +936,7 @@ def build_firmware(output, inputs, src, esp):
     pc = product_cache_tools()
     cache_root = pc['resolve'](inputs)
     cache_items = [(path.name, path) for path, _ in products]
+    stamp.unlink(missing_ok=True)
     if pc['restore_tree'](cache_root, 'firmware', version, cache_items) is not None:
         stamp.write_text(version)
         print(*(path for path, _ in products), sep='\n')
@@ -973,7 +995,6 @@ def build_firmware(output, inputs, src, esp):
             shutil.copyfile(build / 'Build/erhaiPkg/DEBUG_CLANGPDB' / built, Path(publication) / path.name)
         completed_stamp = Path(publication) / stamp.name
         completed_stamp.write_text(version)
-        stamp.unlink(missing_ok=True)
         for path, _ in products:
             (Path(publication) / path.name).replace(path)
         completed_stamp.replace(stamp)
@@ -1339,6 +1360,7 @@ def stage0(output, inputs, reboot_to_bootloader=False):
         return
     pc = product_cache_tools()
     cache_root = pc['resolve'](inputs)
+    stamp.unlink(missing_ok=True)
     if pc['restore_tree'](cache_root, 'stage0', key, [('stage0.bin', target)]) is not None and target.is_file():
         stamp.write_text(key)
         print(target)

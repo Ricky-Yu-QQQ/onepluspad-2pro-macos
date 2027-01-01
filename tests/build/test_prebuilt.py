@@ -204,6 +204,31 @@ class PrebuiltTests(unittest.TestCase):
                 with self.assertRaises(apfs_vm.Failed):
                     apfs_vm.Tools(root / 'vm-work2').mkapfs()
 
+            # A previous board's multi-object driver is not in this manifest. One surviving
+            # object would satisfy the old presence check after an interrupted removal.
+            group = hydrated / 'native-kexts/IvyBattery'
+            group.mkdir()
+            for name in ('gauge.o', 'service.o'):
+                (group / name).touch()
+            (group.parent / 'IvyBattery.json').touch()
+            old = group.parent / 'battery-inputs.sha256'
+            old.write_text('old')
+            persistent = hydrated / 'persistent-kexts/storage-inputs.sha256'
+
+            remove = shutil.rmtree
+
+            def abort(path, *args, **kwargs):
+                if Path(path) != group.parent:
+                    return remove(path, *args, **kwargs)
+                (group / 'gauge.o').unlink()
+                raise OSError('interrupted removal')
+
+            with patch.object(shutil, 'rmtree', side_effect=abort), self.assertRaisesRegex(OSError, 'interrupted removal'):
+                self.prebuilt['hydrate'](str(dist), inputs, hydrated, self.build)
+            self.assertTrue((group / 'service.o').exists())
+            for stamp in (old, persistent, hydrated / 'erhai-esp.inputs.sha256', hydrated / 'builder/out/k27/kernel.inputs.sha256'):
+                self.assertFalse(stamp.exists(), stamp)
+
     def _inject_and_rehash(self, dist, role, extra_name, extra_bytes):
         filename = self.prebuilt['ARCHIVE_NAMES'][role]
         zst_path = dist / filename

@@ -794,12 +794,35 @@ def _write_install_tar(root, entries, dest_tar):
     tmp.replace(dest_tar)
 
 
+# Also used by the tablet unpacker. No previous stamp may certify part of a new archive.
+PRODUCT_STAMPS = {
+    'builder/out/k27/kernel.inputs.sha256': 'kernel',
+    'erhai-esp.inputs.sha256': 'firmware_esp',
+    '.stage0-version': 'stage0',
+    'boot-inputs/.parts-version': 'boot_parts',
+    'graphics.inputs.sha256': 'graphics',
+    'utilities/.utilities-version': 'utilities',
+    'wifi/.artifacts-version': 'wifi_user',
+    'rotate/.rotate-version': 'rotate',
+    'krunkit/.version': 'krunkit',
+}
+
+
 def unpack(dist, output):
     """Unpack the verified archives in DIST into OUTPUT, with the stock Wi-Fi firmware and the install tars beside them."""
     output = Path(output)
+    for name in PRODUCT_STAMPS:
+        (output / name).unlink(missing_ok=True)
+    (output / 'builder/out/k27/kernel.toolchain.sha256').unlink(missing_ok=True)
+    for directory in (output / 'native-kexts', output / 'persistent-kexts'):
+        if directory.is_dir():
+            for stamp in directory.iterdir():
+                if stamp.name.endswith('-inputs.sha256'):
+                    stamp.unlink()
     for rel in ('graphics', 'utilities/install', 'wifi/install', 'rotate/install', 'krunkit/install',
                 'native-kexts', 'persistent-kexts', 'prebuilt-host-tools'):
-        shutil.rmtree(output / rel, ignore_errors=True)
+        if (output / rel).exists():
+            shutil.rmtree(output / rel)
 
     with tempfile.TemporaryDirectory(dir=output, prefix='.hydrate-') as tmp:
         tmp_dir = Path(tmp)
@@ -837,25 +860,19 @@ def hydrate(source, inputs, output, build):
     comp = manifest['components']
     unpack(dist, output)
     (output / 'ram-installer').mkdir(exist_ok=True)
+    installer_stamp = output / 'ram-installer/.installer-version'
+    installer_stamp.unlink(missing_ok=True)
     shutil.copyfile(dist / INSTALLER_NAME, output / 'ram-installer/installer.img')
 
     # Write build stamps matching the verified manifest components.
-    kdir = output / 'builder/out/k27'
-    (kdir / 'kernel.inputs.sha256').write_text(comp['kernel'])
-    (kdir / 'kernel.from-cache').write_text(comp['kernel'])
-    (kdir / 'kernel.toolchain.sha256').unlink(missing_ok=True)
+    (output / 'builder/out/k27/kernel.from-cache').write_text(comp['kernel'])
+    for name, key in PRODUCT_STAMPS.items():
+        suffix = '\nprebuilt' if key == 'graphics' else ''
+        (output / name).write_text(comp[key] + suffix)
+    installer_stamp.write_text(comp['installer'])
     for group in build['driver_groups']():
         stamp = build['_driver_stamp'](output, group, persistent=True)
         stamp.parent.mkdir(parents=True, exist_ok=True)
         stamp.write_text(comp['drivers'][group])
-    (output / 'erhai-esp.inputs.sha256').write_text(comp['firmware_esp'])
-    (output / '.stage0-version').write_text(comp['stage0'])
-    (output / 'boot-inputs/.parts-version').write_text(comp['boot_parts'])
-    (output / 'ram-installer/.installer-version').write_text(comp['installer'])
-    (output / 'graphics.inputs.sha256').write_text(f"{comp['graphics']}\nprebuilt")
-    (output / 'utilities/.utilities-version').write_text(comp['utilities'])
-    (output / 'wifi/.artifacts-version').write_text(comp['wifi_user'])
-    (output / 'rotate/.rotate-version').write_text(comp['rotate'])
-    (output / 'krunkit/.version').write_text(comp['krunkit'])
     print(f'==> Hydrated prebuilt artifacts ({manifest["version"]}) from {dist}', flush=True)
     return output / 'prebuilt-host-tools'

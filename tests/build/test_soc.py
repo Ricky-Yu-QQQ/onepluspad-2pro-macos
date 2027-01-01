@@ -389,5 +389,178 @@ class PlatformBuild(unittest.TestCase):
             self.assertIn(str(self.kernel), message.getvalue())
 
 
+class InterruptedBuild(unittest.TestCase):
+    def setUp(self):
+        out = tempfile.TemporaryDirectory()
+        self.addCleanup(out.cleanup)
+        self.root = Path(out.name).resolve()
+        self.kdir = self.root / 'builder/out/k27'
+        self.kdir.mkdir(parents=True)
+        self.macho = self.kdir / 'kernel.macho'
+        self.macho.write_bytes(b'A')
+        self.kstamps = [self.kdir / f'kernel.{k}.sha256' for k in ('inputs', 'local-sdk', 'toolchain')]
+        for stamp in self.kstamps:
+            stamp.write_text('A')
+        self.cache = dict(resolve=lambda _: self.root, store_tree=unittest.mock.Mock(), restore_tree=lambda *a, **kw: None)
+        self.build = runpy.run_path(str(ROOT / 'tools/build'))['ensure_driver_groups'].__globals__
+        self.build.update(product_cache_tools=lambda: self.cache, kernel_version=lambda: 'B',
+                          ensure_driver_compile_env=lambda *a: None, container_image=lambda *a: 'image')
+
+    def driver(self, group, value):
+        for _, path in self.build['_driver_artifacts'](self.root, group):
+            if path.suffix != '.json':
+                path.mkdir(parents=True, exist_ok=True)
+                path /= 'test.o'
+            path.write_text(value)
+
+    def test_failure_after_first_group_then_switch_back(self):
+        groups = ('gpu', 'adsp')
+        versions = dict.fromkeys(groups, 'A')
+        for group in groups:
+            self.driver(group, 'A')
+            self.build['_driver_stamp'](self.root, group).write_text('A')
+        history = []
+
+        def compile_group(output, inputs, image, script, *args, **kwargs):
+            group = 'gpu' if script == 'drivers.py' else 'adsp'
+            history.append(group)
+            if group == 'adsp' and versions[group] == 'B':
+                raise OSError('late failure')
+            self.driver(group, versions[group])
+
+        self.build.update(in_container=compile_group, turnipmetal_source=lambda *a: self.root)
+        ensure = self.build['ensure_driver_groups']
+        ensure(self.root, self.root, groups, versions)
+        self.assertEqual(history, [])
+        versions.update(dict.fromkeys(groups, 'B'))
+        with self.assertRaisesRegex(OSError, 'late failure'):
+            ensure(self.root, self.root, groups, versions)
+        obj = self.root / 'native-kexts/Sm8750Gpu/test.o'
+        self.assertEqual(obj.read_text(), 'B')
+        versions.update(dict.fromkeys(groups, 'A'))
+        ensure(self.root, self.root, groups, versions)
+        self.assertEqual(obj.read_text(), 'A')
+        ensure(self.root, self.root, groups, versions)
+        self.assertEqual(history, ['gpu', 'adsp', 'gpu', 'adsp'])
+
+    def test_partial_storage_restore_invalidates_both_modes(self):
+        self.driver('storage', 'A')
+        stamps = [self.build['_driver_stamp'](self.root, 'storage', p) for p in (False, True)]
+        for stamp in stamps:
+            stamp.parent.mkdir(exist_ok=True)
+            stamp.write_text('A')
+
+        def partial(root, category, key, items):
+            (items[0][1] / 'test.o').write_text('B')
+            raise OSError('partial')
+
+        self.cache['restore_tree'] = partial
+        with self.assertRaisesRegex(OSError, 'partial'):
+            self.build['ensure_driver_groups'](self.root, self.root, ('storage',), {'storage': 'B'}, True)
+        self.assertFalse(any(stamp.exists() for stamp in stamps))
+
+    def test_sdk_sync_interrupted(self):
+        self.cache['restore_tree'] = lambda *a, **kw: {}
+        self.build.update(checkout=lambda *a: None, _sync_xnu_headers=unittest.mock.Mock(side_effect=OSError))
+        with self.assertRaises(OSError):
+            self.build['ensure_kernel_sdk'](self.root, self.root)
+        self.assertFalse(self.kstamps[1].exists())
+        self.assertFalse(self.kstamps[2].exists())
+
+    def test_replace_aborted_during_cleanup(self):
+        pin = self.build['PIN']['sdk']
+        settings = self.root / pin['directory'] / 'SDKSettings.json'
+        settings.parent.mkdir()
+        settings.touch()
+        self.build['digest'] = lambda _: pin['settings_sha256']
+        header = self.root / 'builder/out/x12377/fakeroot/api.h'
+        header.parent.mkdir(parents=True)
+        header.touch()
+
+        def interrupt(path, **kw):
+            header.unlink()
+            raise OSError('interrupted')
+
+        with patch.object(shutil, 'rmtree', side_effect=interrupt), self.assertRaisesRegex(OSError, 'interrupted'):
+            self.build['build_kernel_fresh'](self.root, self.root, replace=True)
+        self.assertFalse(any(stamp.exists() for stamp in self.kstamps))
+
+    def test_incremental_header_refresh_interrupted(self):
+        self.build.update(restore_kernel_cache=lambda *a: False, has_local_kernel_tree=lambda _: True, run=lambda *a: None,
+                          in_container=unittest.mock.Mock(side_effect=OSError))
+        with patch.object(subprocess, 'check_output', side_effect=['', 'osfmk/arm64/header.h\n']), self.assertRaises(OSError):
+            self.build['update_kernel'](self.root, self.root)
+        self.assertFalse(any(stamp.exists() for stamp in self.kstamps))
+
+    def test_link_failure_or_changed_kernel_never_publishes(self):
+        stamp = self.root / 'kernelcollection.link-version'
+        self.build.update(driver_versions=lambda: {}, collection_link_version=lambda mode, digest, drivers: digest,
+                          ensure_collection_env=lambda *a: None, ensure_driver_groups=lambda *a: None)
+        stamp.write_text('A')
+        self.build['run'] = unittest.mock.Mock(side_effect=OSError)
+        with self.assertRaises(OSError):
+            self.build['collection'](self.root, self.root, False)
+        self.assertFalse(stamp.exists())
+        self.build.update(run=lambda *a, **kw: None, ensure_driver_groups=lambda *a: self.macho.write_bytes(b'changed'))
+        with self.assertRaises(SystemExit):
+            self.build['collection'](self.root, self.root, False)
+        self.cache['store_tree'].assert_not_called()
+        self.assertFalse(stamp.exists())
+
+    def test_link_only_abi_never_certifies_old_header(self):
+        directory = self.root / 'driver-inputs'
+        directory.mkdir()
+        base = directory / 'desktop_collection.bin'
+        stamp = directory / '.display-abi.sha256'
+        header = self.root / 'native-kexts/include/IOMobileFramebufferABI.h'
+        header.parent.mkdir(parents=True)
+        header.write_text('A')
+        stamp.write_text('A')
+        base.write_text('A')
+        cached = self.root / 'cached-A'
+        cached.hardlink_to(base)
+        pin = self.build['PIN']['desktop_collection']
+        local = self.root / 'apple' / pin['build'] / pin['member']
+        local.parent.mkdir(parents=True)
+        local.touch()
+
+        def decompress(python, script, source, target, *args):
+            self.assertEqual(script.name, 'decompress-kernelcache.py')
+            target.write_text('B')
+
+        self.build.update(display_abi_version=lambda: 'B', digest=lambda _: 'verified', run=decompress)
+        member = {'file': pin['member'], 'source': pin['build'], 'sha256': 'verified'}
+        ensure = self.build['ensure_display_abi']
+        self.cache['restore_tree'] = unittest.mock.Mock(side_effect=OSError)
+        with self.assertRaises(OSError):
+            ensure(self.root, self.root)
+        self.assertFalse(stamp.exists())
+        self.cache['restore_tree'] = lambda *a, **kw: None
+        with patch.object(self.build['tomllib'], 'loads', return_value={'member': [member]}):
+            ensure(self.root, self.root, need_header=False)
+        self.assertEqual((base.read_text(), stamp.read_text(), cached.read_text()), ('B', 'B', 'A'))
+        self.assertFalse(header.exists())
+
+    def test_partial_firmware_restores(self):
+        self.build.update(stage0_version=lambda _: 'B', firmware_version=lambda _: 'B')
+        self.cache['restore_tree'] = unittest.mock.Mock(side_effect=OSError)
+        for name, entry, args in (('erhai-esp.inputs.sha256', 'build_firmware', (self.root, True)),
+                                  ('.stage0-version', 'stage0', ())):
+            with self.subTest(entry=entry):
+                stamp = self.root / name
+                stamp.write_text('A')
+                with self.assertRaises(OSError):
+                    self.build[entry](self.root, self.root, *args)
+                self.assertFalse(stamp.exists())
+
+    def test_kernel_restore_interrupted(self):
+        (self.root / 'kernel/B').mkdir(parents=True)
+        self.build['checkout'] = lambda *a: None
+        self.cache.update(_verify_entry=lambda *a, **kw: {}, restore_tree=unittest.mock.Mock(side_effect=OSError))
+        with self.assertRaises(OSError):
+            self.build['restore_kernel_cache'](self.root, self.root, 'B')
+        self.assertFalse(self.kstamps[0].exists())
+
+
 if __name__ == '__main__':
     unittest.main()
