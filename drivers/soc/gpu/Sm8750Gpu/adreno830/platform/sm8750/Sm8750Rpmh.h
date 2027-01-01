@@ -16,7 +16,7 @@ extern "C" {
  *    never revoked (4.2.3 D5, 4.3.3).
  * Two BCM encoders exist on purpose and must not be mixed (4.3.2): the GMU bandwidth table
  * (HFI M2, voted by the GMU through the GPU RSC; Linux a8xx: valid 0 at 0 kBps, ACV BIT(2)) and
- * the host votes (Linux HLOS interconnect: SH0/MC0/CN0 keepalive, never valid 0; ACV BIT(0)).
+ * the host votes (SH0/MC0/CN0 keepalive, with ACV BIT(0) on SM8750 only).
  * Formats follow Linux drivers/soc/qcom/rpmh-rsc.c, include/soc/qcom/tcs.h,
  * interconnect/qcom/bcm-voter.c, sm8750.c and KGSL adreno_rpmh.c. No allocation and no logging. Only the ACTIVE set is ever
  * written; sleep/wake TCSes are never touched. */
@@ -54,14 +54,14 @@ enum {
     Sm8750RpmhMc0BusWidth = 4,
     Sm8750RpmhDdrChannels = 4,              /* Linux sm8750.c qns_llcc and ebi */
     Sm8750RpmhAcvGpuPerfmode = 1 << 2,      /* GMU bandwidth table only */
-    Sm8750RpmhAcvPerfmodeKbps = 10687500,   /* GMU table: DDR level 7 and above */
+    Sm8750RpmhAcvPerfmodeKbps = 10687500,   /* GMU threshold in kB/s, independent of the table index */
 #if defined(XNU_SOC_SM8845)
     Sm8750RpmhAcvHlosEnable = 0,             /* alor.c: no enable_mask */
 #else
     Sm8750RpmhAcvHlosEnable = 1 << 0,       /* host ACV: Linux sm8750.c bcm_acv.enable_mask */
 #endif
     Sm8750RpmhBcmVoteMask = 0x3fff,
-    Sm8750RpmhDdrDefaultLevel = A830_DDR_BOOT,         /* pagani-gpu-ddr default (author's measured vote); floor = same */
+    Sm8750RpmhDdrDefaultLevel = A830_DDR_BOOT,         /* S2 host default from the selected profile */
 };
 
 enum {
@@ -101,10 +101,10 @@ typedef struct Sm8750RpmhResult {
     uint32_t step;                          /* Sm8750RpmhStep reached, or where it failed */
 } Sm8750RpmhResult;
 
-/* Look up every resource of Sm8750RpmhResources. SH0, MC0 and ACV need their aux data, and SH0/MC0 a width
- * (their votes scale by the width and divide by the unit). CN0 needs only its entry: the host vote and the
- * GMU CNOC rows are constants. The resources found must have distinct addresses. On failure `out` keeps what
- * was found and `failed` names the resource (for a repeated address, the later one). */
+/* SH0, MC0 and ACV need units, SH0 and MC0 also need widths. The host CN0 vote is constant.
+ * Parsing checks that CN0 exists. Alor also requires its unit and width when encoding the GMU CNOC rows.
+ * The resources found must have distinct addresses. On failure `out` keeps what was found and
+ * `failed` names the resource (for a repeated address, the later one). */
 int Sm8750RpmhResourcesParse(const uint8_t *db, Sm8750RpmhResources *out);
 
 /* --- levels and encoding ------------------------------------------------------------------ */
@@ -149,8 +149,8 @@ int Sm8750RpmhSend(const Sm8750RpmhIo *drv2, const Sm8750RpmhRequest *request, S
 
 /* --- votes held by this driver (ARCHITECTURE 4.3.3), all ACTIVE ---------------------------- */
 
-/* Defaults are the author's measured votes: rails at the table top, CN0 0x60000001, DDR level 11
- * with ACV BIT(0), floor = boot level. Nothing is ever revoked: apps DRV-2 holds one vote per
+/* Adreno830KnobDefaults selects the S2 host boot level and S5 floor for this board.
+ * The driver keeps these votes active because apps DRV-2 holds one vote per
  * resource, everybody else's need is in them, and boot-time votes cannot be read back
  * (4.2.3 D5, 4.3.3). Every call sends nothing when the same vote is already held, so the S5
  * floor equal to the boot level costs no TCS. A failed send leaves `held` and the recorded
@@ -180,9 +180,9 @@ void Sm8750RpmhHostInit(Sm8750RpmhHost *host, const Sm8750RpmhIo *drv2, const Sm
 int Sm8750RpmhHostRails(Sm8750RpmhHost *host, int highest);
 /* S2, after GPU_INIT_REGS: CN0 0x60000001, once. */
 int Sm8750RpmhHostCn0(Sm8750RpmhHost *host);
-/* S2: DDR boot level (pagani-gpu-ddr, kBps of DT level 11 by default, a peak); S5: the floor
- * (pagani-gpu-ddr-floor, = boot level by default, so nothing is sent; 0 = keepalive minimum). From S10 on
- * Sm8750BandwidthVotes votes the DDR, through a host of its own. */
+/* S2 uses pagani-gpu-ddr. S5 can lower it to pagani-gpu-ddr-floor (0 requests keepalive).
+ * From S10 on Sm8750BandwidthVotes votes the DDR through a host of its own. The first GMU
+ * bandwidth vote follows the initial GPU level separately. */
 int Sm8750RpmhHostDdr(Sm8750RpmhHost *host, uint32_t average_kbps, uint32_t peak_kbps);
 /* The GPU CX GDSC's other supplies, gfx.lvl and gmxc.lvl, at their enable levels (on) or 0 (off), in one TCS that waits on
  * both. Linux powers the CX GDSC inside a power-domain hierarchy whose gxclkctl consumer takes GFX and GMXC (sm8750.dtsi

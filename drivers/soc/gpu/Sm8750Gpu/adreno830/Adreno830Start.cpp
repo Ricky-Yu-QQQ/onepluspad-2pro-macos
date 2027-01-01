@@ -746,7 +746,7 @@ IOReturn stagePower(Adreno830Device *d,Adreno830Failure *f)
     }
     IOReturn r=mapPowerWindows(d,f);
     if(r!=kIOReturnSuccess)return r;
-    /* The host mx/cx votes (4.3.3), mx first when raising: the table top (pagani-gpu-rails=1, measured) or LOW_SVS. */
+    /* Host mx/cx votes (4.3.3) use the table top (pagani-gpu-rails=1) or LOW_SVS, mx first when raising. */
     adreno830_status_step(A830S1StepRails);
     d->drv2_io={reinterpret_cast<void *>(uintptr_t(A830WinRscDrv2)),rpmhRead,rpmhWrite,rpmhDelay};
     Sm8750RpmhHostInit(&d->host,&d->drv2_io,&d->rpmh);
@@ -817,7 +817,7 @@ IOReturn stageSecureCx(Adreno830Device *d,Adreno830Failure *f)
     if(scm!=Sm8750ScmOk)
         return refuse(f,A830S2StepInitRegs,A830ReasonSmc,SM8750_SCM_GPU_INIT_REGS,uint64_t(init.x0),init.x1,
                       scm==Sm8750ScmTimeout?kIOReturnTimeout:kIOReturnIOError);
-    /* Host CN0 (keepalive 0x60000001) and the DDR boot vote (pagani-gpu-ddr, level 11 measured), ACV BIT(0) (4.3.3). */
+    /* Host CN0 keepalive and the board-selected DDR boot vote (pagani-gpu-ddr, 4.3.3). */
     adreno830_status_step(A830S2StepCn0);
     int rc=Sm8750RpmhHostCn0(&d->host);
     recordTcs(d->host.last);
@@ -1084,8 +1084,8 @@ IOReturn gmuStartOnce(Adreno830Device *d,uint8_t level,uint8_t bus,bool ifpc,Adr
               adreno830_status.qmp==A830QmpDone?"accepted":adreno830_status.qmp==A830QmpTimeout?"TIMED OUT":
               adreno830_status.qmp==A830QmpRefused?"REFUSED":"not sent",unsigned(b->knobs.acd),unsigned(d->votes.acd_levels),
               unsigned(d->votes.acd_mask),d->acd_running?"took the ACD table: ACD on":d->acd_ready?"not asked (no ACD level)":"ACD off");
-    /* After the first GX_BW_PERF_VOTE answer: the host DDR floor (default = the boot level: nothing is sent), then the
-     * software fuse once more (4.3.3, 4.7.6). */
+    /* After the first GX_BW_PERF_VOTE reply, lower the host vote if the selected floor is below the
+     * boot level, then check the software fuse again (4.3.3, 4.7.6). */
     if(!d->floor_done) {
         adreno830_status_step(A830S5StepDdrFloor);
         if(b->knobs.ddr_floor<b->knobs.ddr_boot) {

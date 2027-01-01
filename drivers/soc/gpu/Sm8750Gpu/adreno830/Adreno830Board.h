@@ -48,20 +48,20 @@ struct Adreno830Board {
     uint32_t magic,version;
     Adreno830Window gpu,rscc,cx_dbgc,cx_misc,gmu,gmu_ao,gpucc,gcc,smmu,smem,zap,qfprom,rsc_drv2,
                     aoss_msgram,ipcc,tsens_tm;           /* the last three are optional: the M3 QMP step, M11 thermal */
-    uint32_t chip_id,soc_id;                          /* 0x44050001, 618 */
-    uint32_t irq_gpu,irq_cx_host,irq_hfi,irq_gmu;    /* 332, 112, 336, 337 */
-    uint32_t irq_smmu_global,irq_smmu_cb[4];         /* 706, 710..713 */
-    uint32_t irq_scm_waitq;                          /* 994 */
-    uint16_t sid_gpu,sid_lpac,sid_gmu;               /* 0, 1, 5 */
-    uint8_t slot_gpu,slot_lpac,slot_gmu;             /* preferred 0, 3, 1 */
-    uint8_t cb_gpu,cb_gmu;                           /* 0, 2 */
-    uint32_t smmu_actlr;                             /* 0x303 */
+    uint32_t chip_id,soc_id;
+    uint32_t irq_gpu,irq_cx_host,irq_hfi,irq_gmu;
+    uint32_t irq_smmu_global,irq_smmu_cb[4];
+    uint32_t irq_scm_waitq;
+    uint16_t sid_gpu,sid_lpac,sid_gmu;
+    uint8_t slot_gpu,slot_lpac,slot_gmu;
+    uint8_t cb_gpu,cb_gmu;
+    uint32_t smmu_actlr;
     uint32_t memory_mib,render_reserve_mib;          /* what the GPU may hold wired, and the part only the render server gets */
-    uint32_t qfprom_speedbin_offset,speedbin_bits;   /* 0x138, 9 */
+    uint32_t qfprom_speedbin_offset,speedbin_bits;
     const Adreno830Level *levels[Adreno830BinCount];uint8_t level_count[Adreno830BinCount];uint8_t initial_level[Adreno830BinCount];
     uint32_t bin_speed[Adreno830BinCount],bin_sku_count[Adreno830BinCount],bin_sku[Adreno830BinCount][Adreno830BinSkus];
-    uint32_t common_level_count;                     /* 11: the <= 900 MHz levels every bin has */
-    const uint32_t *ddr_kbps;uint8_t ddr_levels;     /* 12 levels */
+    uint32_t common_level_count;                     /* levels available across bins in this profile */
+    const uint32_t *ddr_kbps;uint8_t ddr_levels;     /* board DDR table, including the off entry */
     uint32_t cnoc_levels[2];                         /* {0, 100} */
     uint32_t gmu_khz[A830_GMU_CLOCKS],gmu_vlvl[A830_GMU_CLOCKS];
     uint32_t ubwc_mode,highest_bank_bit,min_access_length;
@@ -101,9 +101,9 @@ inline constexpr struct {const char *name;Adreno830KnobField field;} Adreno830Kn
     {"pagani-gpu-irq",&Adreno830Board::Adreno830Knobs::irq},
     {"pagani-screenoff",&Adreno830Board::Adreno830Knobs::screenoff}};
 
-/* Defaults of ARCHITECTURE 3.6: the host rail and DDR votes the author's build was measured with (rails 1, DDR level 11 on SM8750,
- * floor = the boot level), the fixed GMU level 2 (222 MHz) of pagani-gpu-dcvs=0. pagani-gpu-irq 0:
- * polled fences (the erhai board passes 1). */
+/* The SM8750 host defaults to DDR level 11 and keeps the boot level as its floor.
+ * Alor takes level 1 from the initial OPP and defaults to the keepalive floor. Fixed GPU level 2
+ * (pagani-gpu-dcvs=0) uses the selected board's table. pagani-gpu-irq=0 selects polled fences. */
 static inline void Adreno830KnobDefaults(Adreno830Board::Adreno830Knobs *knobs)
 {
     *knobs={};
@@ -129,7 +129,7 @@ static inline void Adreno830ParseKnobs(Adreno830Board *board,bool (*get)(void *c
         if(get(cookie,Adreno830KnobTable[i].name,&value)) {board->knobs.*Adreno830KnobTable[i].field=value;board->flags|=1u<<i;}
     }
 #if !defined(XNU_SOC_SM8845)
-    /* Gen8.9 drops the host boot vote after HFI has taken over, even with an explicit boot level. */
+    /* Only SM8750 tracks an explicit boot level when the floor is unspecified. */
     if(!(board->flags&(1u<<Adreno830KnobDdrFloor)))board->knobs.ddr_floor=board->knobs.ddr_boot;
 #endif
 }

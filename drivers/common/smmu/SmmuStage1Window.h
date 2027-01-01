@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // Portable ARM SMMUv2 multi-stream 32-bit coherent stage-1 window (VMSAv8-64, 4 KiB granule).
-// Shared by SM8750 DSP clients (Sm8750Sensors compute-cb@3 and Sm8750Cdsp compute-cb@2) that map
-// normal XNU DRAM above 4 GiB into a contiguous 32-bit IOVA window without touching PIL carveouts.
+// Sm8750Sensors uses this for the compute-cb@3 streams, mapping normal XNU DRAM above
+// 4 GiB into a contiguous 32-bit IOVA window without touching PIL carveouts.
 // Register definitions and coherent attributes follow ARM IHI 0062, Linux io-pgtable-arm.c,
 // drivers/soc/wifi/Sm8750Wifi/WifiSmmuWindow.h, and drivers/soc/audio/StreamMap.h.
 #pragma once
