@@ -98,14 +98,22 @@ struct Session {
       if (!guard.held || !window.attach(h, tables, tablePa, arenaPa)) return false;
     }
     return h.stopped() && ready() && gadget.init() && h.stopped() && ready() &&
-           gadget.run(50) && !h.failed;
+           ownsRing() && gadget.run(50) && !h.failed;
+  }
+
+  // A different event address or mask can mean another owner, even
+  // while the same SID still points at our memory. Latch the loss.
+  bool ownsRing() {
+    using namespace dwc3;
+    if (h.rd(GEVNTADRLO) != h.dmaPhys() || h.rd(GEVNTADRHI) ||
+        h.rd(GEVNTSIZ) != (GEVNTSIZ_INTMASK | Layout::kEventBytes)) h.failed = true;
+    return !h.failed;
   }
 
   bool service() {
     using namespace dwc3;
     if (!h.accessible() || !ready() || (h.rd(DCTL) & (DCTL_RUN_STOP | DCTL_CSFTRST)) != DCTL_RUN_STOP ||
-        (h.rd(DSTS) & DSTS_DEVCTRLHLT) || h.rd(GEVNTADRLO) != h.dmaPhys() ||
-        h.rd(GEVNTADRHI) || h.rd(GEVNTSIZ) != (GEVNTSIZ_INTMASK | Layout::kEventBytes)) return false;
+        (h.rd(DSTS) & DSTS_DEVCTRLHLT) || !ownsRing()) return false;
     gadget.poll();
     if (h.failed || gadget.wedged() || gadget.stats.erratic || gadget.stats.overflows) return false;
     h.service(gadget);
@@ -116,10 +124,10 @@ struct Session {
   // halt, retain the allocations for the rest of this RAM boot.
   bool end() {
     if (!window.pinned) return true;
-    if (!owns() || !h.accessible() || (h.rd(dwc3::DCTL) & dwc3::DCTL_CSFTRST) ||
+    if (!owns() || !h.accessible() || !ownsRing() || (h.rd(dwc3::DCTL) & dwc3::DCTL_CSFTRST) ||
         !gadget.halt(100) || !h.stopped()) return false;
     typename Io::Guard guard(0x55534231u);
-    return guard.held && window.detach(h);
+    return guard.held && h.stopped() && ownsRing() && window.detach(h);
   }
 };
 } // namespace sm8750usb::alor

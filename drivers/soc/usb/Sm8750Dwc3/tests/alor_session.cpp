@@ -201,7 +201,26 @@ static void failedLive() {
     Io::Guard::denied=false;
   }
 }
+static void ringChanged() {
+  for (uint32_t reg : {GEVNTADRLO, GEVNTADRHI, GEVNTSIZ}) {
+    for (bool duringPoll : {true, false}) {
+      Test t;
+      assert(t.beginSession());
+      auto &h=t.h;
+      auto writes=h.coreWrites, maps=h.smmuWrites;
+      h.regs[reg]^=4;
+      if (duringPoll) {
+        assert(!t.service());
+        h.regs[reg]^=4; // a transient change still loses ownership
+      }
+      assert(!t.end() && t.window.pinned);
+      assert(h.coreWrites==writes && h.smmuWrites==maps);
+    }
+  }
+}
+
 int main() {
+  ringChanged();
   online();
   refuse();
   failedStart();
