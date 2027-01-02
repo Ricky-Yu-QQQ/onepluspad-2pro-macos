@@ -139,7 +139,9 @@ def compile_driver(name, sources, includes=(), defines=(), descriptor=None, dest
     if name in ('NativeUfs', 'Sm8750Dwc3'):
         spec.setdefault('libraries', {})['org.erhai.driver.ARMPlatformStandIn'] = '1.0.0'
     if name == 'Sm8750Dwc3' and BOARD['SOC'] == 'sm8845':
-        del spec['personalities']['Sm8750UsbHIDEventDriver']  # survey, no HID function
+        del spec['personalities']['Sm8750UsbHIDEventDriver']
+        del spec['libraries']['com.apple.iokit.IOHIDFamily'], spec['libraries']['com.apple.iokit.IONetworkingFamily']
+        del spec['vtable'], spec['extra_vtables']  # Sm8750UsbHID and Sm8750UsbNet are absent
     spec['objects'] = str(objects)
     (destination / (name + '.json')).write_text(json.dumps(spec, indent=2) + '\n')
 
@@ -269,7 +271,10 @@ def usb_driver():
         raise ValueError('[usb.gadget] mac is the first five bytes')
     headers = MACOS_SDK / 'System/Library/Frameworks/Kernel.framework/Headers'
     usb = DRIVERS / 'soc/usb'
-    compile_driver('Sm8750Dwc3', [usb / 'Sm8750Dwc3/Sm8750Dwc3.cpp', usb / 'Sm8750Dwc3/Sm8750UsbNet.cpp'],
+    sources = [usb / 'Sm8750Dwc3/Sm8750Dwc3.cpp']
+    if BOARD['SOC'] != 'sm8845':
+        sources.append(usb / 'Sm8750Dwc3/Sm8750UsbNet.cpp')
+    compile_driver('Sm8750Dwc3', sources,
                    [usb / 'Sm8750Dwc3', DRIVERS / 'soc/bluetooth', INCLUDE, headers],
                    ['U:TARGET_OS_OSX', 'TARGET_OS_OSX=1', f'ERHAI_USB_NAME="{name}"', f'ERHAI_USB_SERIAL="{name.upper()}DBG"',
                     f'ERHAI_USB_MAC={",".join(map(hex, mac))}'], descriptor=usb / 'Sm8750Dwc3.json')

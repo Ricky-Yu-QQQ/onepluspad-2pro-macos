@@ -118,8 +118,10 @@ struct Args {
   uint32_t handoff;   // sm8750-usb-handoff=1: Sm8750UsbHost may borrow the controller for host mode (UsbHandoff.h; default 0)
 };
 Args gArgs;
+#if !defined(XNU_SOC_SM8845)
 constexpr uint32_t kTraceEvents = 400;    // events logged one by one after each bus reset
 constexpr uint32_t kHidHoldMs = 3000;     // keys and buttons still down this long after the last command are released
+#endif
 
 void readArgs()
 {
@@ -145,8 +147,10 @@ inline uint32_t rd32(uintptr_t a)
   __asm__ volatile("ldr %w0, [%1]" : "=r"(v) : "r"(a) : "memory");
   return v;
 }
+#if !defined(XNU_SOC_SM8845)
 inline void wr32(uintptr_t a, uint32_t v) { __asm__ volatile("str %w0, [%1]" ::"r"(v), "r"(a) : "memory"); }
 inline void dsb() { __asm__ volatile("dsb sy" ::: "memory"); }
+#endif
 
 struct Region {
   IOMemoryMap *map;
@@ -203,7 +207,7 @@ bool surveyAlor(IOService *service)
   service->registerService();
   return true;
 }
-#endif
+#else
 
 void note(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void note(const char *fmt, ...)
@@ -2515,6 +2519,7 @@ bool publishHid(IOService *owner)
   }
   return true;
 }
+#endif
 }  // namespace
 
 // ------------------------------------------------------------------------------------------------------------- the service
@@ -2523,13 +2528,23 @@ class Sm8750Dwc3 : public IOService {
 public:
   IOService *probe(IOService *provider, SInt32 *score) override;
   bool start(IOService *provider) override;
+#if !defined(XNU_SOC_SM8845)
   IOReturn setPowerState(unsigned long state, IOService *device) override;
   IOReturn callPlatformFunction(const OSSymbol *functionName, bool waitForFunction, void *param1, void *param2, void *param3,
                                 void *param4) override;
+#endif
 };
 
 OSDefineMetaClassAndStructors(Sm8750Dwc3, IOService)
 
+IOService *Sm8750Dwc3::probe(IOService *provider, SInt32 *score)
+{
+  readArgs();
+  if (!gArgs.level || !OSDynamicCast(IOPlatformExpertDevice, provider)) return nullptr;
+  return IOService::probe(provider, score);
+}
+
+#if !defined(XNU_SOC_SM8845)
 // "sm8750-usb-handoff" (UsbHandoff.h): param1 the ask, param2 uint32_t * for the state after, param3 the wait in ms (at most 5000).
 // Unsupported without sm8750-usb-handoff=1 (the controller stays Sm8750Dwc3's).
 IOReturn Sm8750Dwc3::callPlatformFunction(const OSSymbol *functionName, bool waitForFunction, void *param1, void *param2, void *param3,
@@ -2591,19 +2606,13 @@ IOReturn Sm8750Dwc3::callPlatformFunction(const OSSymbol *functionName, bool wai
   return kIOReturnSuccess;
 }
 
-IOService *Sm8750Dwc3::probe(IOService *provider, SInt32 *score)
-{
-  readArgs();
-  if (!gArgs.level || !OSDynamicCast(IOPlatformExpertDevice, provider)) return nullptr;
-  return IOService::probe(provider, score);
-}
-
 // ErhaiPower's USB-C port word is there: the USB thread's next pass follows it.
 bool usbcPublished(void *, void *, IOService *, IONotifier *)
 {
   usbKick();
   return true;
 }
+#endif
 
 bool Sm8750Dwc3::start(IOService *provider)
 {
@@ -2611,7 +2620,7 @@ bool Sm8750Dwc3::start(IOService *provider)
 #if defined(XNU_SOC_SM8845)
   // Even manually starting a nub must not activate the unported cold/PHY and SPMI paths.
   return gArgs.level == 1 && surveyAlor(this);
-#endif
+#else
   note("start: sm8750-usb=%u smmu=%u shell=%u hid=%u net=%u (DWC3 %#llx, SMMU stream %#x)", gArgs.level, gArgs.smmu, gArgs.shell,
        gArgs.hid, gArgs.net, sm8750hw::kDwc3, sm8750hw::kUsbStream);
   note("start: controller recovery (USB-WEDGE.md): EP0 left with SET STALL; a command that does not complete -> RUN_STOP off, DCTL.CSFTRST, "
@@ -2722,8 +2731,10 @@ bool Sm8750Dwc3::start(IOService *provider)
        sm8750power::join(this));
   registerService();   // Sm8750UsbHost's platform function (UsbHandoff.h), and Sm8750Dp's power parent
   return true;
+#endif
 }
 
+#if !defined(XNU_SOC_SM8845)
 // Off is serialized on the USB thread; on requests one complete hardware restore.
 IOReturn Sm8750Dwc3::setPowerState(unsigned long state, IOService *)
 {
@@ -2768,3 +2779,4 @@ IOReturn Sm8750Dwc3::setPowerState(unsigned long state, IOService *)
   usbKick();
   return sm8750power::kAckNow;
 }
+#endif

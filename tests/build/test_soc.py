@@ -501,15 +501,23 @@ class PlatformBuild(unittest.TestCase):
             build = usb.__globals__['compile_driver']
             stage = self.root / board.name
             stage.mkdir()
+            compile_sources = unittest.mock.Mock()
             host_build = unittest.mock.Mock()
             with patch.dict(usb.__globals__, INCLUDE=stage, MACOS_SDK=stage / 'absent',
-                            stage_common_headers=unittest.mock.Mock(), _compile_objects=unittest.mock.Mock(),
+                            stage_common_headers=unittest.mock.Mock(), _compile_objects=compile_sources,
                             compile_driver=lambda *a, **kw: build(*a, **kw, destination=stage), usb_host=host_build):
                 usb()
             self.assertEqual(host_build.call_count, int(host))
             spec = json.loads((stage / 'Sm8750Dwc3.json').read_text())
             self.assertIn('Sm8750Dwc3', spec['personalities'])
             self.assertEqual('Sm8750UsbHIDEventDriver' in spec['personalities'], host)
+            self.assertEqual(spec['personalities']['Sm8750Dwc3']['IOProviderClass'], 'IOPlatformExpertDevice')
+            sources = [p.name for p in compile_sources.call_args.args[1]]
+            self.assertEqual(sources, ['Sm8750Dwc3.cpp'] + (['Sm8750UsbNet.cpp'] if host else []) + ['NativeKextGlue.cpp'])
+            for key in ('vtable', 'extra_vtables'):
+                self.assertEqual(key in spec, host)
+            for library in ('IOHIDFamily', 'IONetworkingFamily'):
+                self.assertEqual('com.apple.iokit.' + library in spec['libraries'], host)
         self.assertNotEqual(*keys)
 
     def test_partial_driver_cache_keeps_desktop_abi_for_radio_and_usb(self):
