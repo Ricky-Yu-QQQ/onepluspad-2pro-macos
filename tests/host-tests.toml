@@ -2413,6 +2413,8 @@ paths = [
   "boot/darwin/Handoff.h",
   "firmware/diagnostic/Checkpoint.h",
   "firmware/erhai/DiagnosticMemory.c.inc",
+  "boot/darwin/MemoryHandoff.inc",
+  "boot/darwin/DarwinLoader.c",
   "tools/fw-stage-profile.py",
   "tests/boot/test_ram_console.c",
   "tests/boot/test_dynamic_memory.c",

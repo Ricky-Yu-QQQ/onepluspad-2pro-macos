@@ -247,8 +247,73 @@ static int cmd_find_gunyah(const char *dtb_path)
     return 0;
 }
 
+#ifdef ERHAI_INLINE_CONSOLE_SIZE
+#define CONST const
+#define MAX_UINT64 UINT64_MAX
+#define EFI_PAGE_SHIFT 12
+#define EFI_MEMORY_RUNTIME (UINT64_C(1) << 63)
+#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+#define ALIGN_VALUE(v, a) (((v) + ((a) - 1)) & ~((UINTN)(a) - 1))
+#define AsciiStrCmp strcmp
+#define AsciiStrLen strlen
+#define CompareMem memcmp
+#define ZeroMem(p, n) memset(p, 0, n)
+#define CopyMem memcpy
+enum { EfiConventionalMemory, EfiBootServicesCode, EfiBootServicesData, EfiLoaderCode, EfiLoaderData };
+typedef struct {
+    UINT32 Type;
+    UINT64 Attribute, PhysicalStart, NumberOfPages;
+} EFI_MEMORY_DESCRIPTOR;
+static UINT32 U32(const void *p) { UINT32 x; memcpy(&x, p, 4); return x; }
+#include "MemoryHandoff.inc"
+
+// Inputs are the generated host ADT and a test DBGC record, after AdtNode in the actual boot.
+static int ram_trace(const char *adt, const char *dbgc, const char *out)
+{
+    UINTN n, bytes, pos = 0, len = 0;
+    UINT8 *tree = read_file(adt, &n);
+    UINT32 *log = (void *)read_file(dbgc, &bytes);
+    assert(tree && log && bytes >= 12);
+    if (chosen_property(tree, &pos, 0, RAM_LOG_KEY, &len)) {
+        free(tree);
+        free(log);
+        return 3;
+    }
+    UINTN cap = n + 36 + ALIGN_VALUE(sizeof(ram_log) - 1, 4);
+    tree = realloc(tree, cap);
+    assert(tree);
+    if (ram_log_complete(log, bytes - 12)) {
+        UINT8 outside[EM_MAX_OUTSIDE * sizeof(struct em_run)];
+        struct em_run range = {0xa8000000, 4096};
+        EFI_MEMORY_DESCRIPTOR map = {EfiBootServicesData, 0, range.base, 1};
+        assert(finalize_outside(outside, &range, 1, &map, sizeof(map), sizeof(map)));
+        pos = 0;
+        UINT8 *run = chosen_property(tree, &pos, 0, "darwinboot-memory-outside", &len);
+        assert(run && len == sizeof(outside));
+        memcpy(run, outside, len);
+        assert(!darwin_adt_set_chosen_property(tree, &n, cap - 1, RAM_LOG_KEY, (const UINT8 *)ram_log, sizeof(ram_log)-1));
+        assert(darwin_adt_set_chosen_property(tree, &n, cap, RAM_LOG_KEY, (const UINT8 *)ram_log, sizeof(ram_log)-1));
+        assert(n == cap);
+        pos = 0;
+        UINT8 *child = chosen_child_property(tree, &pos, 0, false, "marker", "field", &len);
+        assert(child && len == 3 && !memcmp(child, "abc", 3));
+    }
+    FILE *stream = fopen(out, "wb");
+    assert(stream && fwrite(tree, 1, n, stream) == n);
+    fclose(stream);
+    free(tree);
+    free(log);
+    return 0;
+}
+#endif
+
 int main(int argc, char **argv)
 {
+#ifdef ERHAI_INLINE_CONSOLE_SIZE
+    if (argc == 5 && strcmp(argv[1], "ram-trace") == 0)
+        return ram_trace(argv[2], argv[3], argv[4]);
+#endif
     if (argc >= 3 && strcmp(argv[1], "parse") == 0) {
         return cmd_parse(argv[2], argc >= 4 ? argv[3] : NULL);
     }

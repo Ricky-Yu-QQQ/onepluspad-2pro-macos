@@ -113,3 +113,37 @@ static BOOLEAN finalize_outside(
     CopyMem(out, runs, count * sizeof(*runs));
     return TRUE;
 }
+
+#ifdef ERHAI_INLINE_CONSOLE_SIZE
+// The Image is reclaimable after DarwinEnter. Only these complete, fixed
+// milestones can be forwarded, never an address or arbitrary console text.
+#define RAM_LOG_KEY "erhai-ram-log"
+#define RAM_LOG_PREFIX "UEFI SHIM armed\nFD enter\nSEC enter\n"
+static CONST CHAR8 ram_log[] = RAM_LOG_PREFIX
+    "DarwinBoot enter\nDarwinBoot KC loaded\nDarwinBoot ADT ready\n"
+    "DarwinBoot before ExitBootServices\nDarwinBoot XNU entry\n";
+
+static BOOLEAN ram_log_complete(CONST UINT32 *header, UINTN written)
+{
+    if (!header || written < sizeof(ram_log) - 1U || written > ERHAI_INLINE_CONSOLE_SIZE - 3U * sizeof(*header) ||
+        header[0] != 0x43474244U || header[1] != written || header[2] != written) return FALSE;
+    CONST UINT8 *log = (CONST UINT8 *)(header + 3);
+    if (CompareMem(log, RAM_LOG_PREFIX, sizeof(RAM_LOG_PREFIX) - 1U)) return FALSE;
+
+    UINTN next = 0;
+    for (UINTN at = 0; at < written; ) {
+        UINTN line = at;
+        while (at < written && log[at++] != '\n') {}
+        for (UINTN i = 0; i < sizeof(ram_log) - 1U; ) {
+            UINTN first = i;
+            while (ram_log[i++] != '\n') {}
+            if (i - first != at - line || CompareMem(log + line, ram_log + first, at - line)) continue;
+            if (first != next) return FALSE;
+            next = i;
+            break;
+        }
+        if (next == sizeof(ram_log) - 1U) return at == written;
+    }
+    return FALSE;
+}
+#endif

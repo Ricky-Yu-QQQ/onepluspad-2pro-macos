@@ -257,6 +257,44 @@ class IvyMemoryTest(MemoryProbe):
         with patch.dict(fw, console_size=0x10000):
             self.assertIn('#define ERHAI_INLINE_CONSOLE_SIZE 0x10000U\n', header(cfg))
 
+    def test_ram_log_is_an_ordered_excerpt(self):
+        begin = b'UEFI SHIM armed\nFD enter\nSEC enter\n'
+        middle = b'DarwinBoot enter\nDarwinBoot KC loaded\nDarwinBoot ADT ready\n'
+        end = b'DarwinBoot before ExitBootServices\nDarwinBoot XNU entry\n'
+        raw, tree, out = (self.root / s for s in ('log.bin', 'input.adt', 'out.adt'))
+        key = 'erhai-ram-log'
+        child = make_adt_node([('name', b'marker\0'), ('field', b'abc')])
+        props = [('name', b'chosen\0'), ('darwinboot-memory-outside', bytes(128 * 16))]
+        cmd = [self.bin, 'ram-trace', tree, raw, out]
+
+        def prepare(extra=()):
+            chosen = make_adt_node(props + list(extra), [child])
+            tree.write_bytes(make_adt_node([('name', b'device-tree\0')], [chosen, make_adt_node([('name', b'soc\0')])]))
+
+        def run(payload, magic=0x43474244, d1=0, d2=0):
+            raw.write_bytes(struct.pack('<III', magic, len(payload) + d1, len(payload) + d2) + payload)
+            subprocess.run(cmd, check=True)
+            return parse_adt_chosen(out.read_bytes())
+
+        prepare()
+        capacity = 0x40000 - 12
+        room = capacity - len(begin + middle + end)
+        for extra in (b'', b'Menu installed\nprivate value\n', b'Z' * (room - 1) + b'\n'):
+            chosen = run(begin + extra + middle + end)
+            self.assertEqual(chosen[key], begin + middle + end)
+            self.assertEqual(len(out.read_bytes()) - len(tree.read_bytes()), 188)
+            self.assertEqual(chosen['darwinboot-memory-outside'][:16], struct.pack('<QQ', 0xa8000000, 4096))
+        good = begin + middle + end
+        for bad in (good + b'x', good[:-1], b'x\n' + good, begin + b'x' + middle + end,
+                    begin + end + middle + end, begin + middle * 2 + end, begin + middle + end * 2,
+                    begin + b'Z' * room + b'\n' + middle + end):
+            self.assertNotIn(key, run(bad))
+        for kwargs in ({'magic': 1}, {'d1': -1}, {'d2': 1}):
+            self.assertNotIn(key, run(good, **kwargs))
+        for extra in ([(key, b'')], [(key, good)], [(key, good), (key, b'')]):
+            prepare(extra)
+            self.assertEqual(subprocess.run(cmd).returncode, 3)
+
     def test_ivy_base_map_and_gic(self):
         def device_info_exposed(rows):
             return any(a < 0xa7f08000 and 0xa7f00000 < b and 'BsData' in attrs

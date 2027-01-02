@@ -418,6 +418,15 @@ TryBundle:
             }
         }
     }
+#ifdef ERHAI_INLINE_CONSOLE_SIZE
+    // Only this loader may publish the record, including on a malformed log.
+    UINTN rpos = 0, rlen = 0;
+    if (chosen_property(tree, &rpos, 0, RAM_LOG_KEY, &rlen)) {
+        checkpoint(box, "ADT contains reserved RAM log key\n");
+        status = EFI_COMPROMISED_DATA;
+        goto FailBeforeExit;
+    }
+#endif
     UINTN opos = 0, olen = 0;
     UINT8 *outside = chosen_property(tree, &opos, 0, "darwinboot-memory-outside", &olen);
     if (owned != memLayout.main_span || !outside || olen != sizeof(outside_runs)) {
@@ -510,6 +519,13 @@ TryBundle:
     if (!finalize_outside(outside, fdPlan.outside_eligible, fdPlan.eligible_count, map, size, stride))
         post_exit_failure(box, "outside memory map full or invalid\n");
     checkpoint(box, "DarwinBoot XNU entry\n");
+#ifdef ERHAI_INLINE_CONSOLE_SIZE
+    // Final in-place edit. No previously saved ADT pointer is used after this.
+    if (ram_log_complete((CONST UINT32 *)(UINTN)box->base, box->written) &&
+        darwin_adt_set_chosen_property(tree, &tree_bytes, tree_cap, RAM_LOG_KEY,
+                                       (CONST UINT8 *)ram_log, sizeof(ram_log) - 1U))
+        args->DeviceTreeLength = (UINT32)tree_bytes;
+#endif
     DarwinEnter(args_pa, address + kernel.Entry - kernel.Base, address, top - address);
     system_reset();
 
