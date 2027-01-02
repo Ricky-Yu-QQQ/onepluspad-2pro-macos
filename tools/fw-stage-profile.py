@@ -58,7 +58,8 @@ edit(
 )
 edit(mem_dir / "MemoryMapLib.inf", "  MemoryMapLib.c", "  MemoryMapLib.c\n  ErhaiMemoryFdt.c")
 shutil.copyfile(diag.parent / "erhai/DiagnosticMemory.c.inc", mem_dir / "DiagnosticMemory.c.inc")
-for name in ("ErhaiMemoryFdt.h", "ErhaiMemoryFdt.c"):
+shutil.copyfile(diag / "Checkpoint.h", mem_dir / "Checkpoint.h")
+for name in ("ErhaiMemoryFdt.h", "ErhaiMemoryFdt.c", "Handoff.h"):
     shutil.copyfile(REPO / "boot/darwin" / name, mem_dir / name)
 
 sec = qcom / "PakalaPkg/Library/PlatformSecLib/PlatformSec.c"
@@ -67,23 +68,15 @@ edit(inf, "  ArmSmmuDetachLib", "  MemoryMapLib")
 trim(sec, "#include <Library/ArmSmmuDetachLib.h>", """#include "Checkpoint.h"
 #include "Handoff.h"
 extern UINT64 gSecEntryArg0;
-BOOLEAN BuildDynamicMemoryMap(CONST VOID *Fdt, UINT64 Base, UINT32 Bytes);
+BOOLEAN BuildDynamicMemoryMap(struct handoff *handoff);
 
 VOID
 PlatformInitialize (VOID)
 {
   // Preserve the scanout and stream configuration installed by the bootloader.
   struct handoff *handoff = (struct handoff *)(UINTN)gSecEntryArg0;
-  struct mailbox *box = &handoff->console;
-  checkpoint(box, "SEC enter\\n");
-  if (!HANDOFF_HAS(handoff, fdt) || handoff->fdt == NULL) {
-    checkpoint(box, "SEC FDT missing\\n");
+  if (!BuildDynamicMemoryMap(handoff))
     system_reset();
-  }
-  if (!BuildDynamicMemoryMap(handoff->fdt, box->base, box->size)) {
-    checkpoint(box, "SEC dynamic memory map failed\\n");
-    system_reset();
-  }
 }
 """)
 shutil.copyfile(diag / "Checkpoint.h", sec.with_name("Checkpoint.h"))

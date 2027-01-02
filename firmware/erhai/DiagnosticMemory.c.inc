@@ -3,6 +3,7 @@
 // before MMU setup; DXE consumers (UniXNU.efi) read the static base table.
 #include "ErhaiMemoryFdt.h"
 #include "ErhaiBoardReserved.h"
+#include "Handoff.h"
 
 STATIC EFI_MEMORY_REGION_DESCRIPTOR gMemoryDescriptor[MAX_ARM_MEMORY_REGION_DESCRIPTOR_COUNT];
 STATIC UINT8 mRegionCount = 0;
@@ -34,6 +35,59 @@ static VOID em_format_name(CHAR8 dst[MAX_MEMORY_REGION_NAME_LENGTH], const CHAR8
     while (p < MAX_MEMORY_REGION_NAME_LENGTH) dst[p++] = '\0';
 }
 
+#ifdef ERHAI_INLINE_CONSOLE_SIZE
+// The shim's x0 prefix and live FDT are SEC inputs. Before using the
+// extension or its pointers, locate the object in the Kernel boot grant.
+// Never convert held memory, the PIL area or general BsData to a console.
+static BOOLEAN ValidateRamImage(CONST struct handoff *h, CONST struct em_fd_plan *plan,
+                                UINT64 fdtStart, UINT64 fdtEnd)
+{
+    UINT64 arg = (UINTN)h;
+    UINT64 base = h->console.base;
+    if (h->size != sizeof(struct ram_handoff) || h->panel_gpio ||
+        h->console.size != ERHAI_INLINE_CONSOLE_SIZE || (base & 4095ULL) ||
+        base > MAX_UINT64 - ERHAI_INLINE_CONSOLE_SIZE || base + ERHAI_INLINE_CONSOLE_SIZE != arg)
+        return FALSE;
+
+    CONST struct em_fd_entry *grant = NULL;
+    for (UINT32 i = 0; i < plan->entry_count; ++i) {
+        CONST struct em_fd_entry *e = &plan->entries[i];
+        if (e->source == EM_FD_SPLIT_BOOT && base >= e->start && arg < e->end &&
+            e->end - arg >= sizeof(struct ram_handoff) &&
+            em_name_eq(mBaseMemoryDescriptor[e->base_index].Name, "Kernel")) {
+            grant = e;
+            break;
+        }
+    }
+    if (!grant)
+        return FALSE;
+
+    CONST struct ram_handoff *ram = (CONST struct ram_handoff *)h;
+    UINT64 start = (UINTN)ram->image;
+    if (start < grant->start || (start & 0x1fffffULL) || start > base || base - start < 64 ||
+        ram->image_bytes > grant->end - start)
+        return FALSE;
+    UINT64 end = start + ram->image_bytes;
+    UINT64 pos = (UINTN)h->bundle;
+    if ((start < fdtEnd && end > fdtStart) || pos < arg + sizeof(*ram) || (pos & 7U) ||
+        pos >= end || end - pos < sizeof(struct boot_bundle) + 16 ||
+        *(CONST diag_u32 *)(ram->image + 56) != 0x644d5241U ||
+        *(CONST diag_u64 *)(ram->image + 16) != ram->image_bytes)
+        return FALSE;
+
+    CONST struct boot_bundle *bundle = h->bundle;
+    if (!bundle->kernel_bytes || !bundle->tree_bytes || bundle->seed_bytes || bundle->trust_bytes ||
+        bundle->command_line[sizeof(bundle->command_line) - 1] != '\0')
+        return FALSE;
+    UINT64 bytes = sizeof(*bundle) + (UINT64)bundle->kernel_bytes + bundle->tree_bytes;
+    UINT64 offset = (bytes + 7ULL) & ~7ULL;
+    if (end - pos != offset + 16)
+        return FALSE;
+    // The launcher probes these two words even without an appended manager.
+    CONST diag_u64 *trailer = (CONST diag_u64 *)(UINTN)(pos + offset);
+    return trailer[0] == 0 && trailer[1] == 0;
+}
+#else
 BOOLEAN
 MapDiagnosticMailbox(UINT64 Base, UINT32 Bytes)
 {
@@ -61,9 +115,11 @@ MapDiagnosticMailbox(UINT64 Base, UINT32 Bytes)
     return TRUE;
 }
 
-BOOLEAN
-BuildDynamicMemoryMap(CONST VOID *Fdt, UINT64 MailboxBase, UINT32 MailboxBytes)
+#endif
+
+static BOOLEAN PlanDiagnosticMemory(CONST struct handoff *handoff)
 {
+    CONST VOID *Fdt = handoff->fdt;
     struct em_memory_layout layout;
     if (!em_parse_fdt(Fdt, EM_MAX_FDT_SIZE, kErhaiBoardReserved, ERHAI_BOARD_RESERVED_COUNT, &layout))
         return FALSE;
@@ -156,9 +212,6 @@ BuildDynamicMemoryMap(CONST VOID *Fdt, UINT64 MailboxBase, UINT32 MailboxBytes)
     }
     mRegionCount = count;
 
-    if (!MapDiagnosticMailbox(MailboxBase, MailboxBytes))
-        return FALSE;
-
     // Ensure ABL's live FDT stays mapped after MMU enable so DXE (DarwinLoader + LinuxFdtTransplant) can read it.
     UINT64 fdtAddr = (UINT64)(UINTN)Fdt;
     UINT64 fdtStart = fdtAddr & ~4095ULL;
@@ -168,6 +221,12 @@ BuildDynamicMemoryMap(CONST VOID *Fdt, UINT64 MailboxBase, UINT32 MailboxBytes)
     if (fdtRawEnd > MAX_UINT64 - 4095ULL)
         return FALSE;
     UINT64 fdtEnd = (fdtRawEnd + 4095ULL) & ~4095ULL;
+#ifdef ERHAI_INLINE_CONSOLE_SIZE
+    if (!ValidateRamImage(handoff, &plan, fdtStart, fdtEnd))
+#else
+    if (!MapDiagnosticMailbox(handoff->console.base, handoff->console.size))
+#endif
+        return FALSE;
     struct em_range mapped[MAX_ARM_MEMORY_REGION_DESCRIPTOR_COUNT];
     for (UINT8 i = 0; i < mRegionCount; ++i) {
         mapped[i].start = gMemoryDescriptor[i].Address;
@@ -188,5 +247,29 @@ BuildDynamicMemoryMap(CONST VOID *Fdt, UINT64 MailboxBase, UINT32 MailboxBytes)
         dst->MemoryType = Reserv;
         dst->ArmAttributes = WRITE_BACK_XN;
     }
+    return TRUE;
+}
+
+// Only the fixed profile has a separate console for reporting a bad map.
+BOOLEAN
+BuildDynamicMemoryMap(struct handoff *handoff)
+{
+    if (!handoff) return FALSE;
+    struct mailbox *box = &handoff->console;
+#ifdef ERHAI_INLINE_CONSOLE_SIZE
+    if (!HANDOFF_HAS(handoff, fdt) || !handoff->fdt || !PlanDiagnosticMemory(handoff))
+        return FALSE;
+    checkpoint(box, "SEC enter\n");
+#else
+    checkpoint(box, "SEC enter\n");
+    if (!HANDOFF_HAS(handoff, fdt) || !handoff->fdt) {
+        checkpoint(box, "SEC FDT missing\n");
+        return FALSE;
+    }
+    if (!PlanDiagnosticMemory(handoff)) {
+        checkpoint(box, "SEC dynamic memory map failed\n");
+        return FALSE;
+    }
+#endif
     return TRUE;
 }

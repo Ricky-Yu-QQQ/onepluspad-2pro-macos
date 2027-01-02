@@ -163,6 +163,18 @@ class MemoryProbe(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
+    def test_diagnostic_memory(self):
+        probe = self.root / 'test_ram_console'
+        subprocess.run([
+            'cc', '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror',
+            '-fsanitize=address,undefined', '-fno-sanitize-recover=all',
+            '-I', REPO / 'boot/darwin', '-I', self.root,
+            '-I', REPO / 'firmware/diagnostic', '-I', REPO / 'firmware/erhai',
+            REPO / 'boot/darwin/ErhaiMemoryFdt.c', REPO / 'tests/boot/test_ram_console.c',
+            '-o', probe,
+        ], check=True)
+        subprocess.run([probe], check=True)
+
     def run_parse(self, dtb_path):
         out = subprocess.check_output([str(self.bin), 'parse', str(dtb_path), str(self.base_file)], text=True)
         return json.loads(out)
