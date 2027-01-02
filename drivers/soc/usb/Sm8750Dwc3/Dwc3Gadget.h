@@ -76,6 +76,11 @@ struct GadgetStats {
 
 template <class Hal>
 class Gadget {
+#if defined(XNU_SOC_SM8845)
+  static constexpr bool kRamLog = true;  // one output-only port, no controller recovery
+#else
+  static constexpr bool kRamLog = false;
+#endif
 public:
   GadgetStats stats;
   ncm::NetStats netStats;   // the network function's counters (kept across bus resets)
@@ -256,6 +261,7 @@ public:
   // Process the pending events; returns how many.
   unsigned poll()
   {
+    if (kRamLog && wedged_) return 0;
     using namespace dwc3;
     uint32_t count = h->rd(GEVNTCOUNT) & 0xffffu;
     if (!count) return 0;
@@ -270,6 +276,7 @@ public:
       const uint32_t e = ring[ringPos / 4];
       ringPos = (ringPos + 4) % Layout::kEventBytes;
       handle(e);
+      if (kRamLog && wedged_) break;
     }
     h->wr(GEVNTCOUNT, count);
     return count / 4;
@@ -278,7 +285,7 @@ public:
   // Keep one bulk OUT and one bulk IN transfer queued per port while configured.
   void pump()
   {
-    if (!configured()) return;
+    if (!configured() || (kRamLog && wedged_)) return;
     for (unsigned p = 0; p < portCount; ++p) {
       const unsigned out = physOf(bulkEp(p), false), in = physOf(bulkEp(p), true);
       // Arm one maxpacket per ACM bulk OUT transfer (matching Linux u_serial.c ep->maxpacket):
@@ -583,6 +590,7 @@ private:
           ++stats.cmdErrors;
           stats.lastCmdFailure = phys << 24 | (command & 0xf) << 16 | depcmdStatus(v);
           h->note("ep %u command %#x: status %u (%08x)", phys, command, depcmdStatus(v), v);
+          if (kRamLog) markWedged("command rejected", stats.lastCmdFailure);
           return false;
         }
         return true;
@@ -612,6 +620,7 @@ private:
   bool startXfer(unsigned phys, uint32_t off, uint32_t len, unsigned ctl, bool zlp)
   {
     using namespace dwc3;
+    if (kRamLog && wedged_) return false;
     volatile uint32_t *t = trb(phys);
     const uint64_t buffer = h->dmaPhys() + off, zero = h->dmaPhys() + Layout::kZero;
     t[0] = uint32_t(buffer);
@@ -655,13 +664,15 @@ private:
     if (!ep[phys].busy) return;
     for (unsigned p = 0; p < kPorts; ++p)   // a port's bulk IN ended unfinished: its bytes may not have reached the host
       if (phys == physOf(bulkEp(p), true)) inEnded[p] += ep[phys].posted;
-    cmd(phys, CMD_ENDTRANSFER | DEPCMD_FORCERM | depcmdParam(ep[phys].resource), 0, 0, 0, nullptr);
+    if (!cmd(phys, CMD_ENDTRANSFER | DEPCMD_FORCERM | depcmdParam(ep[phys].resource), 0, 0, 0, nullptr) &&
+        kRamLog) return;   // retain the in-flight TRB until the controller stops
     h->udelay(1000);
     ep[phys].busy = false;
   }
 
   bool armSetup()
   {
+    if (kRamLog && wedged_) return false;
     phase = kSetup;
     ep0Since = h->nowUs();
     volatile uint8_t *s = h->dma() + Layout::kSetup;
@@ -879,6 +890,12 @@ private:
         return;
       case kStatus:
         if (phys != statusPhys) { ++stats.stale; return; }
+        // As at bus reset, release a held SETUP before ENDTRANSFER.
+        if (kRamLog && pendLinePort >= 0 && !(pendLineValue & 1)) {
+          if (armSetup()) endXfer(physOf(bulkEp(unsigned(pendLinePort)), true));
+          statusDone();
+          return;
+        }
         statusDone();
         armSetup();
         return;
@@ -1089,6 +1106,7 @@ private:
         for (unsigned i = 0; i < 7; ++i) data[i] = lineCoding[port][i];
         return {kIn, 7};
       case 0x22:   // SET_CONTROL_LINE_STATE
+        if (kRamLog && (!configured() || (index & 1) || value > 3)) return stall;
         if ((type & 0x80) || length) return stall;
         pendLinePort = int(port);
         pendLineValue = value;
@@ -1349,6 +1367,11 @@ private:
 
   void unconfigure()
   {
+    if (kRamLog) {
+      stats.configuration = 0;
+      for (unsigned p = 0; p < portCount; ++p)
+        if (lineState[p]) { lineState[p] = 0; h->lineState(p, 0); }
+    }
     for (unsigned phys = 2; phys < kPhys; ++phys) {
       endXfer(phys);
       ep[phys].configured = false;
