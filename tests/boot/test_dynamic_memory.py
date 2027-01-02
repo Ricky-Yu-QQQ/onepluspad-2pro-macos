@@ -226,6 +226,25 @@ class IvyMemoryTest(MemoryProbe):
                        input=(cls.board / 'uefi.patch').read_bytes(), check=True)
         return (package / memory).read_text()
 
+    def test_inline_console_has_no_physical_reservation(self):
+        cfg = runpy.run_path(str(REPO / 'tools/board.py'))['CONFIG']
+        fw = cfg['boot']['firmware']
+        header = MEMORY['render_board_reserved_header']
+        for offset in ({'console_offset': 0}, {'ramoops_base': 0}):
+            with self.subTest(offset=offset), patch.dict(fw, offset), self.assertRaises(ValueError):
+                header(cfg)
+        for value in (None, False, 0, -4096, 0x8000, 0x40001, 0x1001000):
+            with self.subTest(size=value), patch.dict(fw), self.assertRaises(ValueError):
+                if value is None:
+                    fw.pop('console_size', None)
+                else:
+                    fw['console_size'] = value
+                header(cfg)
+        self.assertIn('#define ERHAI_INLINE_CONSOLE_SIZE 0x40000U\n', header())
+        self.assertEqual(MEMORY['board_reserved_regions']()[:2], (0, 0))
+        with patch.dict(fw, console_size=0x10000):
+            self.assertIn('#define ERHAI_INLINE_CONSOLE_SIZE 0x10000U\n', header(cfg))
+
     def test_ivy_base_map_and_gic(self):
         def device_info_exposed(rows):
             return any(a < 0xa7f08000 and 0xa7f00000 < b and 'BsData' in attrs

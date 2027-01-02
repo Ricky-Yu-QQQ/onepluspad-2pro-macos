@@ -148,9 +148,23 @@ def board_reserved_regions(board_cfg=None):
     return *consoles[0], regions
 
 
+def inline_console_size(config):
+    """An image-local mailbox, never a persistent or physical console."""
+    fw = config['boot']['firmware']
+    size = fw.get('console_size')
+    # DiagnosticMemory.c.inc:MapDiagnosticMailbox accepts 64 KiB to 16 MiB in EFI pages.
+    if ('ramoops_base' in fw or 'console_offset' in fw or type(size) is not int or
+            not 0x10000 <= size <= 0x1000000 or size % PAGE):
+        raise ValueError('Invalid inline boot console')
+    return size
+
+
 def render_board_reserved_header(board_cfg=None):
     """Generate the shared UEFI and DarwinLoader reservations."""
+    if board_cfg is None:
+        board_cfg = runpy.run_path(str(ROOT / 'tools/board.py'))['CONFIG']
     ra, rsize, regions = board_reserved_regions(board_cfg)
+    inline = '' if rsize else f'#define ERHAI_INLINE_CONSOLE_SIZE {inline_console_size(board_cfg):#x}U\n'
     rows = ',\n'.join(f'    {{{a:#x}ULL, {b:#x}ULL}}' for a, b in regions)
     return (
         '// SPDX-License-Identifier: BSD-2-Clause-Patent\n'
@@ -159,6 +173,7 @@ def render_board_reserved_header(board_cfg=None):
         '#include "ErhaiMemoryFdt.h"\n\n'
         f'#define ERHAI_RAMOOPS_BASE {ra:#x}ULL\n'
         f'#define ERHAI_RAMOOPS_SIZE {rsize:#x}ULL\n'
+        f'{inline}'
         f'#define ERHAI_BOARD_RESERVED_COUNT {len(regions)}U\n\n'
         'static const struct em_range kErhaiBoardReserved[ERHAI_BOARD_RESERVED_COUNT] = {\n'
         f'{rows}\n'

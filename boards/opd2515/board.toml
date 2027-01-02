@@ -10,6 +10,8 @@ product_zh = "OPPO Pad Mini"
 [boot.firmware]
 base = 0xA7000000
 size = 0x2A8000
+# alor.dtsi qcom_ramoops console-size. Only the capacity applies to the temporary image.
+console_size = 0x40000
 secpart_sha256 = "6970a330bd67203e7d6c05046ad5bf2f2f5e15cb239bfbbe0f33a556339d1c5e"
 
 [payload.adt]
