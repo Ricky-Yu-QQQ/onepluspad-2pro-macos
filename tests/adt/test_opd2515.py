@@ -127,6 +127,19 @@ class MiniRamImage(unittest.TestCase):
             self.assertIn('system-firmware-version', nodes['chosen'][0])
             self.assertTrue({'bluetooth', 'gop-display'}.isdisjoint(nodes['arm-io'][1]))
 
+    def test_ram_acm_requires_complete_profile(self):
+        args = '-v msgbuf=1048576 erhai-reset-after=300 sm8750-usb=2'
+        image = self.package('--boot-args=' + args)
+        pos = 8192 + self.fd.stat().st_size
+        line = struct.unpack_from('<4I1024s', image, pos)[4]
+        self.assertEqual(line.rstrip(b'\0'), args.encode())
+        with redirect_stderr(io.StringIO()):
+            for bad in ('sm8750-usb=2', '-v sm8750-usb=2', '-v msgbuf=1048576 sm8750-usb=2',
+                        args + ' sm8750-usb=1', args + ' sm8750-usb=2', args.replace('=2', '=3'),
+                        args + ' sm8750-usb-net=1', args + ' sm8750-usb-shell=1', ' ' + args, args + ' '):
+                with self.subTest(bad=bad), self.assertRaises(SystemExit):
+                    self.package('--boot-args=' + bad)
+
     def test_no_alternate_payload_or_installed_profile(self):
         invalid = [
             ('--esp-bundle', 'bundle'), ('--shim', 'loader', '--esp-bundle', 'bundle'),

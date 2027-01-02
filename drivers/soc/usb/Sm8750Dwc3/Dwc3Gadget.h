@@ -266,6 +266,7 @@ public:
     uint32_t count = h->rd(GEVNTCOUNT) & 0xffffu;
     if (!count) return 0;
     if (count > Layout::kEventBytes || (count & 3)) {
+      if (kRamLog) { markWedged("invalid event count", count); return 0; }
       h->note("event count %#x out of range", count);
       count = count > Layout::kEventBytes ? Layout::kEventBytes : count & ~3u;
       if (!count) return 0;

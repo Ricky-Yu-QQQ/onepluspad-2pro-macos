@@ -22,7 +22,12 @@ struct UsbWindow {
   bool owns(Read rd) const {
     if (!active) return false;
     const auto &m = plan.matches[0];
-    return rd(s1::smrOffset(m.slot)) == m.desired && (rd(s1::s2crOffset(m.slot)) & 0x300ffu) == plan.bank &&
+    return sm8750smmu::alorStreamGroups(rd(s1::kIdr0), rd(s1::kScr0)) == plan.groups &&
+           rd(s1::cba2rOffset(plan.bank)) == 1u && rd(s1::cbarOffset(plan.bank)) == s1::kCbarStage1 &&
+           rd(plan.cb + s1::kCbTcr) == s1::kTcrCoherent &&
+           (rd(plan.cb + s1::kCbTcr2) & 0x3801fu) == s1::tcr2For(plan.pasize) &&
+           rd(plan.cb + s1::kCbMair0) == s1::kMair0Coherent &&
+           rd(s1::smrOffset(m.slot)) == m.desired && (rd(s1::s2crOffset(m.slot)) & 0x300ffu) == plan.bank &&
            (rd(plan.cb + s1::kCbSctlr) & s1::kSctlrRequired) == s1::kSctlrRequired &&
            rd(plan.cb + s1::kCbTtbr0Lo) == uint32_t(tablePa) &&
            rd(plan.cb + s1::kCbTtbr0Hi) == s1::ttbrHi(tablePa, plan.bank);

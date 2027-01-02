@@ -75,7 +75,11 @@ using sm8750smmu::planSmmuStream;
 #include "UsbHandoff.h"       // the controller hand-off to Sm8750UsbHost (sm8750-usb-handoff=1)
 #include "UsbCold.h"          // the cold start
 #if defined(XNU_SOC_SM8845)
-#include "AlorUsbSurvey.h"
+#include "AlorUsbSession.h"
+#include <IOKit/IODeviceTreeSupport.h>
+#include <libkern/c++/OSData.h>
+extern "C" void bsd_log_lock_safe(void);
+extern "C" void bsd_log_unlock(void);
 #endif
 #include "LogCursor.h"        // the console's reader of the kernel log ring
 #include <Sm8750RpmhVote.h>
@@ -128,6 +132,7 @@ void readArgs()
 #if defined(XNU_SOC_SM8845)
   gArgs = {};
   if (alor::requested(PE_boot_args())) gArgs.level = 1;
+  else if (PE_boot_args() && !strcmp(PE_boot_args(), alor::kArgs)) gArgs.level = 2;
 #else
   gArgs.level = bootArg("sm8750-usb", 0);
   gArgs.smmu = bootArg("sm8750-usb-smmu", 1);
@@ -147,10 +152,8 @@ inline uint32_t rd32(uintptr_t a)
   __asm__ volatile("ldr %w0, [%1]" : "=r"(v) : "r"(a) : "memory");
   return v;
 }
-#if !defined(XNU_SOC_SM8845)
 inline void wr32(uintptr_t a, uint32_t v) { __asm__ volatile("str %w0, [%1]" ::"r"(v), "r"(a) : "memory"); }
 inline void dsb() { __asm__ volatile("dsb sy" ::: "memory"); }
-#endif
 
 struct Region {
   IOMemoryMap *map;
@@ -169,6 +172,8 @@ bool mapRegion(Region &r, uint64_t pa, uint64_t bytes, IOOptionBits cache = kIOM
 }
 
 #if defined(XNU_SOC_SM8845)
+#include "AlorUsbIo.inc"
+
 bool surveyAlor(IOService *service)
 {
   // Only keep the current register page mapped, including on early returns.
@@ -2619,7 +2624,8 @@ bool Sm8750Dwc3::start(IOService *provider)
   if (!IOService::start(provider)) return false;
 #if defined(XNU_SOC_SM8845)
   // Even manually starting a nub must not activate the unported cold/PHY and SPMI paths.
-  return gArgs.level == 1 && surveyAlor(this);
+  if (gArgs.level == 1) return surveyAlor(this);
+  return gArgs.level == 2 && startRamUsb(this);
 #else
   note("start: sm8750-usb=%u smmu=%u shell=%u hid=%u net=%u (DWC3 %#llx, SMMU stream %#x)", gArgs.level, gArgs.smmu, gArgs.shell,
        gArgs.hid, gArgs.net, sm8750hw::kDwc3, sm8750hw::kUsbStream);

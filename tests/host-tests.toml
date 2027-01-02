@@ -1353,6 +1353,16 @@ c++ -std=c++20 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanit
 """
 
 [[test]]
+name = "usb-alor-session"
+paths = ["drivers/soc/usb/Sm8750Dwc3/", "drivers/common/smmu/"]
+run = """
+: > "$OUT/ErhaiUsbRepeater.inc"
+d=drivers/soc/usb/Sm8750Dwc3
+c++ -std=c++20 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -DXNU_SOC_SM8845=1 -I"$OUT" -I"$d" -Idrivers/common/smmu "$d/tests/alor_session.cpp" -o "$OUT/t"
+"$OUT/t"
+"""
+
+[[test]]
 name = "usb-alor-survey"
 paths = ["drivers/soc/usb/Sm8750Dwc3/"]
 run = '''

@@ -251,8 +251,13 @@ def main():
             parser.error("RAM diagnostics only accept an embedded KC and the generated hardware ADT")
         tokens = args.boot_args.split()
         allowed = {"-v", "msgbuf=1048576", "erhai-reset-after=300", "sm8750-usb=1"}
-        if "-v" not in tokens or len(tokens) != len(set(tokens)) or set(tokens) - allowed:
-            parser.error("Expected -v and optional RAM diagnostic arguments: " + " ".join(sorted(allowed - {"-v"})))
+        # Active ACM log requires the same whole command line at the
+        # driver, plus the inline loader's actual /chosen progress record.
+        log_profile = "-v msgbuf=1048576 erhai-reset-after=300 sm8750-usb=2"
+        probe = "-v" in tokens and len(tokens) == len(set(tokens)) and not set(tokens) - allowed
+        if not probe and args.boot_args != log_profile:
+            parser.error("Expected -v and optional RAM survey arguments " + " ".join(sorted(allowed - {"-v"})) +
+                         " or the exact RAM log profile " + log_profile)
     if args.project_image and "project-image=1" not in args.boot_args.split():
         args.boot_args += " project-image=1"
     tools = runpy.run_path(str(ROOT / "tools/boot-build-diagnostics.py"))
