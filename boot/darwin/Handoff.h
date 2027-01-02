@@ -29,6 +29,14 @@ _Static_assert(__builtin_offsetof(struct handoff, console) == 0 &&
     ((h) != 0 && (h)->magic == HANDOFF_MAGIC && \
      (h)->size >= __builtin_offsetof(struct handoff, field) + sizeof((h)->field))
 
+// A RAM-only shim has no persistent console. Its log immediately precedes
+// this extension in the relocated Image. The original prefix is unchanged.
+struct ram_handoff {
+    struct handoff common;
+    const diag_u8 *image;
+    diag_u64 image_bytes;
+};
+
 struct boot_bundle {
     diag_u32 kernel_bytes;
     diag_u32 tree_bytes;

@@ -435,10 +435,10 @@ def write_android_v4(header, kernel, ramdisk):
     return bytes(out)
 
 
-def write_v4_boot(kernel):
+def write_v4_boot(kernel, *, os_version=OS_VERSION):
     """KERNEL alone behind a v4 header; ramdisk, command line and device tree are the ones in the bootloader's own flash."""
     header = bytearray(V4_HEADER_BYTES)
-    struct.pack_into('<8s4I', header, 0, b'ANDROID!', 0, 0, OS_VERSION, V4_HEADER_BYTES)
+    struct.pack_into('<8s4I', header, 0, b'ANDROID!', 0, 0, os_version, V4_HEADER_BYTES)
     struct.pack_into('<I', header, 40, 4)
     return write_android_v4(header, kernel, b'')
 

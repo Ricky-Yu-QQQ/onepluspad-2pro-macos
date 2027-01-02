@@ -55,11 +55,27 @@ def board_dtb(work, output):
     return output
 
 
+def inline_console():
+    config = BOARD["CONFIG"]
+    memory = runpy.run_path(str(ROOT / "tools/erhai-memory.py"))
+    _, fixed_bytes, _ = memory["board_reserved_regions"](config)
+    if fixed_bytes:
+        if not config["boot"]["firmware"].get("ramoops_base"):
+            raise ValueError("Fixed ramoops needs a console address")
+        return False
+    memory["inline_console_size"](config)
+    if "survey" not in config["display"] or BOARD["GOP"].exists():
+        raise ValueError("RAM diagnostics require display survey without gop.toml")
+    return True
+
+
 def loader_shim(work, fd_size, appended_bytes):
     """The loader that starts the FD; it encodes the FD's size and that of a payload appended to it."""
     firmware = BOARD["CONFIG"]["boot"]["firmware"]
     tools = runpy.run_path(str(ROOT / "tools/boot-build-diagnostics.py"))
-    watchdog = SimpleNamespace(ramoops_base=firmware["ramoops_base"], bark=30000, bite=32000,
+    if inline_console() and (fd_size != firmware["size"] or not fd_size or fd_size % 16 or appended_bytes <= 0):
+        raise ValueError("RAM diagnostics require the board FD and an embedded payload")
+    watchdog = SimpleNamespace(ramoops_base=firmware.get("ramoops_base"), bark=30000, bite=32000,
                                sequence="bark,bite,control,ping")
     return tools["shim"](work, fd_size, firmware, watchdog, main=ROOT / "boot/darwin/shim.c", appended_bytes=appended_bytes)
 
@@ -225,6 +241,18 @@ def main():
     if args.shim and not args.esp_bundle:
         parser.error("--shim is the loader of an ESP bundle: an embedded payload changes its size")
     config_path = args.board_config.resolve()
+    inline = inline_console()
+    if inline:
+        if tomllib.loads(config_path.read_text()) != BOARD["CONFIG"]:
+            parser.error("RAM diagnostics require the selected board's configuration")
+        if (args.shim or args.esp_bundle or args.board_dtb or args.dtb or args.abl_splash_region or
+                args.data_seed or args.project_image or args.trust_cache or args.trust_inventory or
+                args.root_image or args.root_volume_uuid or args.product or args.unique_chip_id != PLACEHOLDER_ECID):
+            parser.error("RAM diagnostics only accept an embedded KC and the generated hardware ADT")
+        tokens = args.boot_args.split()
+        allowed = {"-v", "msgbuf=1048576", "erhai-reset-after=300", "sm8750-usb=1"}
+        if "-v" not in tokens or len(tokens) != len(set(tokens)) or set(tokens) - allowed:
+            parser.error("Expected -v and optional RAM diagnostic arguments: " + " ".join(sorted(allowed - {"-v"})))
     if args.project_image and "project-image=1" not in args.boot_args.split():
         args.boot_args += " project-image=1"
     tools = runpy.run_path(str(ROOT / "tools/boot-build-diagnostics.py"))
@@ -234,11 +262,6 @@ def main():
         parser.error("The bundle and Android boot image need distinct output paths")
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         work = Path(tmp)
-        device = work / "board"
-        for sub in ("tooling/adt", "configs"):
-            (device / sub).mkdir(parents=True)
-        generator = device / "tooling/adt/make-erhai-adt.py"
-        shutil.copyfile(ADT / "make-erhai-adt.py", generator)
         try:
             command, boot_args_tail = split_boot_args(args.boot_args)
         except ValueError as err:
@@ -246,17 +269,35 @@ def main():
         identity_path = work / "board-identity.toml"
         persistent = any(a.startswith("data-persist=") and a != "data-persist=0" for a in args.boot_args.split())
         write_identity_with_tail(config_path, identity_path, boot_args_tail, persistent, args.product)
-        (device / "board.toml").symlink_to(identity_path)
-        (device / "configs/k27-gop-display.toml").symlink_to(BOARD["GOP"])
-        stage_adt_sources(work)
         tree = work / "erhai.adt"
         hardware = args.board_dtb or board_dtb(work, work / BOARD_DTB)
-        subprocess.run([sys.executable, generator, tree, "--dtb-in", hardware, "--identity", identity_path,
-                        *(["--root-volume-uuid", args.root_volume_uuid] if args.root_volume_uuid else []),
-                        "--unique-chip-id", args.unique_chip_id,
-                        *(["--data"] if args.data_seed else []), *(["--trust"] if args.trust_cache else [])],
-                       check=True, env=dict(os.environ, UNIXNU_RESEARCH=str(work), PYTHONDONTWRITEBYTECODE="1"))
+        if inline:
+            # The survey uses the hardware ADT just like tools/build hardware:
+            # there is no physical GOP or Bluetooth transport to inject.
+            sys.path.insert(0, str(ADT))
+            try:
+                from unixnu.devicetree import generate
+            finally:
+                sys.path.pop(0)
+            tree.write_bytes(generate(hardware, tomllib.loads(identity_path.read_text()),
+                                      unique_chip_id=args.unique_chip_id))
+        else:
+            device = work / "board"
+            for sub in ("tooling/adt", "configs"):
+                (device / sub).mkdir(parents=True)
+            generator = device / "tooling/adt/make-erhai-adt.py"
+            shutil.copyfile(ADT / "make-erhai-adt.py", generator)
+            (device / "board.toml").symlink_to(identity_path)
+            (device / "configs/k27-gop-display.toml").symlink_to(BOARD["GOP"])
+            stage_adt_sources(work)
+            subprocess.run([sys.executable, generator, tree, "--dtb-in", hardware, "--identity", identity_path,
+                            *(["--root-volume-uuid", args.root_volume_uuid] if args.root_volume_uuid else []),
+                            "--unique-chip-id", args.unique_chip_id,
+                            *(["--data"] if args.data_seed else []), *(["--trust"] if args.trust_cache else [])],
+                           check=True, env=dict(os.environ, UNIXNU_RESEARCH=str(work), PYTHONDONTWRITEBYTECODE="1"))
         fields = [path.read_bytes() if path else b"" for path in (args.kc, tree, args.data_seed, args.trust_cache)]
+        if inline and not all(fields[:2]):
+            parser.error("Empty kernel collection or hardware ADT")
         if args.project_image:
             # The loader hands the seed field to the block driver whole; the driver finds the second packed disk behind the first.
             fields[2] += args.project_image.read_bytes()
@@ -267,6 +308,10 @@ def main():
         hook = runpy.run_path(str(ROOT / "tools/boot-hook.py"))
         dtb = abl_dtb(hook, args.dtb, args.abl_splash_region) if args.dtb else b""
         embedded = b"" if args.esp_bundle else bundle
+        if inline:
+            # Handoff.h probes two words at the 8-byte boundary after the
+            # embedded bundle. Include both even when it ends on a page.
+            embedded += bytes(-len(embedded) % 8 + 16)
         prefix = args.shim.read_bytes() if args.shim else loader_shim(work, len(fd), len(embedded))
         kernel_size = len(prefix) + len(fd) + len(embedded)
         total = 4096 + (kernel_size + 4095 & ~4095) + (len(dtb) + 4095 & ~4095)
@@ -275,6 +320,9 @@ def main():
         candidate = work / "boot.img"
         if dtb:
             tools["write_v2"](candidate, prefix, fd + embedded, dtb)
+        elif inline:
+            # GKI v4 reports the OS version in AVB metadata.
+            candidate.write_bytes(hook["write_v4_boot"](prefix + fd + embedded, os_version=0))
         else:
             candidate.write_bytes(hook["write_v4_boot"](prefix + fd + embedded))
         if args.esp_bundle:

@@ -30,8 +30,13 @@ def shim(work, fd_size, config, args, *, main=None, appended_bytes=0):
              "-ffreestanding", "-fno-stack-protector", "-fpie", "-fvisibility=hidden",
              "-I", ROOT / "firmware/diagnostic", "-I", work,
              f"-DFD_BASE={config['base']}", f"-DFD_BYTES={fd_size}",
-             f"-DCONSOLE_BASE={args.ramoops_base + config['console_offset']}", f"-DCONSOLE_SIZE={config['console_size']}",
-             f"-DPANEL_GPIO_CFG={TLMM + BOARD['CONFIG']['display']['panel']['power']['reset_gpio'] * 0x1000:#x}UL"]
+             f"-DCONSOLE_SIZE={config['console_size']}"]
+    if args.ramoops_base is None:
+        flags.append(f"-DAPPENDED_BYTES={appended_bytes}")
+    else:
+        gpio = BOARD["CONFIG"]["display"]["panel"]["power"]["reset_gpio"]
+        flags += [f"-DCONSOLE_BASE={args.ramoops_base + config['console_offset']}",
+                  f"-DPANEL_GPIO_CFG={TLMM + gpio * 0x1000:#x}UL"]
     objects = []
     for name in ["entry.S", "diagnostic.c"]:
         obj = work / (name + ".o")
